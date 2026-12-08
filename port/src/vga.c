@@ -83,6 +83,8 @@ static void window_begin(void)
     window_active = 1;
 }
 
+static unsigned long blit_calls[5];
+
 /* GWPORT_FPS=1 logs game frames (lbFrameCount) and presents per second
  * every 5 seconds. Called before every present (lbScreenBeforePresent). */
 static void count_frame(void)
@@ -97,7 +99,9 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents", (lbFrameCount - frames0) / secs, presents / secs);
+        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu)", (lbFrameCount - frames0) / secs,
+               presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4]);
+        memset(blit_calls, 0, sizeof(blit_calls));
         presents = 0;
         start = now;
         frames0 = lbFrameCount;
@@ -153,9 +157,13 @@ static void *orig_blit[5];
 
 static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
+    blit_calls[i]++;
     window_begin();
     uint32_t r = wc_call(orig_blit[i], a, d, b, c);
-    LbScreenLimitFrameRate();
+    /* 0xd290 draws the cursor over the frame 0xc4a0 just copied (menu loop
+     * at 0x739ce), so it is not a frame of its own: pacing it too halved
+     * the menu to 15 fps. */
+    if (i != 3) LbScreenLimitFrameRate();
     LbScreenPresent();
     LbWindowsControl();
     return r;
@@ -201,6 +209,6 @@ void video_hooks_install(void)
     orig_blit[0] = hook_wrap(0xc4a0, wct_vid_blit0, 10, c4a0, sizeof(c4a0));  /* 640x480 copy */
     orig_blit[1] = hook_wrap(0xc560, wct_vid_blit1, 9, c560, sizeof(c560));   /* 640x480 clear */
     orig_blit[2] = hook_wrap(0xcfa0, wct_vid_blit2, 6, push6, sizeof(push6)); /* dirty rectangles */
-    orig_blit[3] = hook_wrap(0xd290, wct_vid_blit3, 6, push6, sizeof(push6));
+    orig_blit[3] = hook_wrap(0xd290, wct_vid_blit3, 6, push6, sizeof(push6));   /* cursor overlay */
     orig_blit[4] = hook_wrap(0xd3e0, wct_vid_blit4, 9, d3e0, sizeof(d3e0));   /* 320x200 copy */
 }

@@ -120,7 +120,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0xc4b8 0xc4df 0xc501 0xc523 0xc545 | 0xc4a0 `game_copy_wscreen_640x480` (banked, 5 pages) | patched + wrapped (frame limit, then present) |
 | 0xc57e 0xc599 0xc5b4 0xc5cf 0xc5ea | 0xc560 `game_clear_screen_640x480` | patched + wrapped |
 | 0xd042 0xd04f 0xd12e 0xd1c5 0xd1fb | 0xcfa0 `game_copy_dirty_blocks` (32-pixel blocks, uses the table at 0x9cbf8) | patched + wrapped |
-| — | 0xd290 (calls LbScreenLock; screen update) | wrapped |
+| — | 0xd290 `game_draw_cursor_overlay`: locks the screen (0x8ff60), draws the cursor (0x93c00) at MMouse − 0x15804/08, shows the 64x64 area around it. The menu loop at 0x739ce calls it right after 0xc4a0. | wrapped (presents, no frame limit) |
 | 0xd3e5 | 0xd3e0 `game_copy_320x200` (copies every 2nd pixel) | patched + wrapped |
 | 0x901a3 0x901fa 0x9042e 0x9046e | library SwapBox/SwapClear/DrawHVLineDirect | patched |
 | 0x9e394 0x9e691 0x9e8fa | Smacker playback (screen address argument) | patched |
