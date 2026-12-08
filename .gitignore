@@ -1,0 +1,27 @@
+# Original game files and third-party reference trees: never commit
+Genewars-DOS-EN/
+KeeperFX/
+swars/
+*.EXE
+*.exe
+*.DAT
+*.MAP
+
+# Data derived from the original game (regenerate locally with tools/)
+symbols_*.csv
+
+# Build output
+build/
+dist/
+*.o
+*.a
+*.dll
+
+# EngineRewrite autotools/build leftovers
+EngineRewrite/**/autom4te.cache/
+EngineRewrite/build-win32/
+EngineRewrite/**/*~
+
+# Python
+__pycache__/
+*.pyc
