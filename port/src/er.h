@@ -17,6 +17,9 @@ int LbScreenSetupAnyMode(int mode, long width, long height, unsigned char *palet
 int LbScreenFindVideoModes(void);
 int LbScreenSwap(void);
 int LbScreenWaitVbi(void);
+extern unsigned int lbFrameRateLimit;
+extern unsigned long lbFrameCount;
+void LbScreenLimitFrameRate(void);
 
 /* bfpalette.h */
 int LbPaletteGet(unsigned char *palette);

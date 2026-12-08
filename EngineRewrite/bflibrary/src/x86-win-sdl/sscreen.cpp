@@ -42,6 +42,23 @@ int lbSdlTexWidth, lbSdlTexHeight;
 static unsigned char *physical_buffer;
 
 void (*lbScreenBeforePresent)(void);
+unsigned int lbFrameRateLimit = 30;
+unsigned long lbFrameCount;
+
+void LbScreenLimitFrameRate(void)
+{
+    static uint64_t next;
+    lbFrameCount++;
+    if (!lbFrameRateLimit) return;
+    const uint64_t period = 1000000000ull / lbFrameRateLimit;
+    uint64_t now = SDL_GetTicksNS();
+    if (next < now || next > now + period) next = now;   /* late or reset: no catching up */
+    while ((now = SDL_GetTicksNS()) < next) {
+        uint64_t left = next - now;
+        if (left > 2000000) SDL_DelayNS(left - 1000000);
+    }
+    next += period;
+}
 
 /* GWPORT_SHOTS=1: save the screen as shotNN.bmp every 3 seconds, for checking
  * output without looking at the window. */
@@ -189,6 +206,7 @@ TbResult LbScreenSwap(void)
     if (physical_buffer && n > 0 && n <= LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT)
         memcpy(physical_buffer, lbDisplay.WScreen, n);
     LbMouseRemove();
+    LbScreenLimitFrameRate();
     LbScreenPresent();
     LbWindowsControl();
     return Lb_SUCCESS;

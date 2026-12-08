@@ -82,8 +82,9 @@ Prototypes corrected to the v1.1 signatures: LbScreenSetup (4 args, not 6), LbSc
 | 0x8ff14 | code | `LbScreenReset()` | wc | verified | int 10h back to the old mode. Harmless, left as is. |
 | 0x8ff60 | code | `LbScreenLock/Unlock` | wc → 1 | verified | |
 | 0x8ff90 | code | `LbScreenFindVideoModes()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: marks the 8-bit modes as available. |
-| 0x8ffe0 | code | `LbScreenSwap()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: MousePlace → copy WScreen → MouseRemove → LbScreenPresent → LbWindowsControl. |
+| 0x8ffe0 | code | `LbScreenSwap()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: MousePlace → copy WScreen → MouseRemove → LbScreenLimitFrameRate → LbScreenPresent → LbWindowsControl. |
 | 0x907f8 | code | `LbScreenWaitVbi()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: presents if the palette changed, pumps input, paces to 70 Hz. |
+| — | port | `LbScreenLimitFrameRate()` / `lbFrameRateLimit` / `lbFrameCount` | cdecl | new (ER) | ER `sscreen.cpp`, no v1.1 counterpart. Ends a game frame: waits to keep frames ≤ `lbFrameRateLimit` (default 30, env `GWPORT_FPS_LIMIT`, 0 = off). Called from LbScreenSwap and the vga.c blitter wrappers. The DOS game was paced only by the hardware, so without it per-frame edge scrolling and menu animations ran ~10x too fast (280 fps). |
 | 0x90090 / 0x90248 / 0x90348 | code | `LbScreenSwapBoxClear` / `SwapClear` / `SwapBox` | | guessed | Not hooked yet. They write to PhysicalScreen (our buffer) but do not present. |
 | 0x93a00 / 0x93ad0 / 0x93ba4 | code | VESA set mode / get info / mode available | | verified (by call site) | No longer reached. |
 | 0x93a5c | code | `LbVesaSetPage(page)` | wc → 1 | hooked | Page in 64 KB units; the current page is at data 0x9f488 (u16) and the granularity at 0x9f48a. The port swaps the emulated VGA window to that bank. |
@@ -116,7 +117,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 | Operand offsets | Function | Status |
 |---|---|---|
-| 0xc4b8 0xc4df 0xc501 0xc523 0xc545 | 0xc4a0 `game_copy_wscreen_640x480` (banked, 5 pages) | patched + wrapped (presents afterwards) |
+| 0xc4b8 0xc4df 0xc501 0xc523 0xc545 | 0xc4a0 `game_copy_wscreen_640x480` (banked, 5 pages) | patched + wrapped (frame limit, then present) |
 | 0xc57e 0xc599 0xc5b4 0xc5cf 0xc5ea | 0xc560 `game_clear_screen_640x480` | patched + wrapped |
 | 0xd042 0xd04f 0xd12e 0xd1c5 0xd1fb | 0xcfa0 `game_copy_dirty_blocks` (32-pixel blocks, uses the table at 0x9cbf8) | patched + wrapped |
 | — | 0xd290 (calls LbScreenLock; screen update) | wrapped |

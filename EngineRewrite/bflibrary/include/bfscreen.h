@@ -187,6 +187,16 @@ TbResult LbScreenWaitVbi(void);
 
 /* x86-win-sdl additions (no counterpart in the DOS library) */
 
+/** Frame rate cap applied at the end of each frame (LbScreenSwap and the
+ * game's own blitters); 0 = unlimited. The DOS game was limited by the
+ * hardware, and per-frame things (edge scrolling, menu animations) run too
+ * fast without it. */
+extern unsigned int lbFrameRateLimit;
+/** Frames ended so far (calls to LbScreenLimitFrameRate). */
+extern unsigned long lbFrameCount;
+/** Waits as needed to keep frames at or below lbFrameRateLimit. */
+void LbScreenLimitFrameRate(void);
+
 /** Show the physical screen in the window now. */
 void LbScreenPresent(void);
 /** Called by LbScreenPresent() before it reads the physical screen; lets the

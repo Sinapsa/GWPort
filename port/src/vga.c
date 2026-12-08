@@ -8,6 +8,7 @@
  *     code writes to directly, banked with LbVesaSetPage.
  * The game's own blitters to that window are wrapped so their output is
  * shown. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "er.h"
@@ -82,8 +83,30 @@ static void window_begin(void)
     window_active = 1;
 }
 
+/* GWPORT_FPS=1 logs game frames (lbFrameCount) and presents per second
+ * every 5 seconds. Called before every present (lbScreenBeforePresent). */
+static void count_frame(void)
+{
+    static int enabled = -1, presents;
+    static DWORD start;
+    static unsigned long frames0;
+    if (enabled < 0) enabled = getenv("GWPORT_FPS") != NULL;
+    if (!enabled) return;
+    DWORD now = GetTickCount();
+    if (!start) { start = now; frames0 = lbFrameCount; }
+    presents++;
+    if (now - start >= 5000) {
+        double secs = (now - start) / 1000.0;
+        gw_log("fps: %.1f frames, %.1f presents", (lbFrameCount - frames0) / secs, presents / secs);
+        presents = 0;
+        start = now;
+        frames0 = lbFrameCount;
+    }
+}
+
 static void window_end(void)
 {
+    count_frame();
     if (!window_active) return;
     uint32_t len;
     uint8_t *b = bank_ptr(window_page, &len);
@@ -132,6 +155,7 @@ static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t
 {
     window_begin();
     uint32_t r = wc_call(orig_blit[i], a, d, b, c);
+    LbScreenLimitFrameRate();
     LbScreenPresent();
     LbWindowsControl();
     return r;
@@ -161,6 +185,8 @@ void video_hooks_install(void)
     hook_jump(0x907f8, wct_LbScreenWaitVbi, vbi, sizeof(vbi));
     hook_jump(0x9deac, wcs_LbPaletteSet, pal, sizeof(pal));
     lbScreenBeforePresent = window_end;
+    const char *limit = getenv("GWPORT_FPS_LIMIT");
+    if (limit) lbFrameRateLimit = (unsigned)atoi(limit);
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];
