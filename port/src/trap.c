@@ -252,12 +252,86 @@ static int emulate_bda_read(CONTEXT *c, uint32_t addr)
     return 0;
 }
 
+/* ------------------------------------------------- write sampling (debug)
+ * trap_watch_arm() makes a buffer read-only; the first write to each page
+ * records the writing instruction and unprotects that page. Re-arming at
+ * every frame samples which code writes the buffer. */
+#define WATCH_MAX 256
+static uintptr_t watch_lo, watch_hi;
+static struct { uint32_t eip, ret, count, chain[8]; } watch_hits[WATCH_MAX];
+static int watch_nhits;
+
+void trap_watch_arm(void *base, uint32_t len)
+{
+    uintptr_t lo = (uintptr_t)base & ~(uintptr_t)4095, hi = ((uintptr_t)base + len + 4095) & ~(uintptr_t)4095;
+    DWORD old;
+    watch_lo = lo;
+    watch_hi = hi;
+    if (!VirtualProtect((void *)lo, hi - lo, PAGE_READONLY, &old))
+        gw_log("watch: protect %08lx-%08lx failed (%lu)", (unsigned long)lo, (unsigned long)hi, GetLastError());
+}
+
+void trap_watch_stop(void)
+{
+    DWORD old;
+    if (watch_hi) VirtualProtect((void *)watch_lo, watch_hi - watch_lo, PAGE_READWRITE, &old);
+    watch_lo = watch_hi = 0;
+    for (int i = 0; i < watch_nhits; i++)
+        gw_log("watch: writer %06lx x%lu, stack %06lx %06lx %06lx %06lx %06lx %06lx %06lx %06lx",
+               (unsigned long)watch_hits[i].eip, (unsigned long)watch_hits[i].count,
+               (unsigned long)watch_hits[i].chain[0], (unsigned long)watch_hits[i].chain[1],
+               (unsigned long)watch_hits[i].chain[2], (unsigned long)watch_hits[i].chain[3],
+               (unsigned long)watch_hits[i].chain[4], (unsigned long)watch_hits[i].chain[5],
+               (unsigned long)watch_hits[i].chain[6], (unsigned long)watch_hits[i].chain[7]);
+}
+
+extern uint8_t gw_image[];
+
+static int watch_fault(CONTEXT *c, uintptr_t addr)
+{
+    if (addr < watch_lo || addr >= watch_hi) return 0;
+    uint32_t eip = c->Eip - (uint32_t)(uintptr_t)gw_image;
+    uint32_t ret = *(uint32_t *)(uintptr_t)c->Esp - (uint32_t)(uintptr_t)gw_image;
+    int i;
+    for (i = 0; i < watch_nhits && watch_hits[i].eip != eip; i++) {}
+    if (i == watch_nhits && watch_nhits < WATCH_MAX) {
+        watch_hits[i].eip = eip;
+        watch_hits[i].ret = ret;
+        watch_nhits++;
+        /* likely return addresses on the stack: point just after a call.
+         * No logging here: the timer thread may suspend us while we hold a
+         * C runtime lock (see irq.c). */
+        int found = 0;
+        const uint32_t *sp = (const uint32_t *)(uintptr_t)c->Esp;
+        MEMORY_BASIC_INFORMATION mbi;
+        int limit = 0;
+        if (VirtualQuery(sp, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT) {
+            uintptr_t end = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+            limit = (int)((end - (uintptr_t)sp) / 4);
+            if (limit > 512) limit = 512;
+        }
+        for (int k = 0; k < limit && found < 8; k++) {
+            uint32_t off = sp[k] - (uint32_t)(uintptr_t)gw_image;
+            if (off < 5 || off >= 0xe0000 || gw_image[off - 5] != 0xE8) continue;
+            watch_hits[i].chain[found++] = off;
+        }
+    }
+    if (i < watch_nhits) watch_hits[i].count++;
+    DWORD old;
+    BOOL ok = VirtualProtect((void *)(addr & ~(uintptr_t)4095), 4096, PAGE_READWRITE, &old);
+    (void)ok;
+    return 1;
+}
+
 static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT *c = ep->ContextRecord;
+    if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->ExceptionInformation[0] == 1 &&
+        watch_fault(c, ep->ExceptionRecord->ExceptionInformation[1]))
+        return EXCEPTION_CONTINUE_EXECUTION;
     int n = emulate(c);
     if (n) {
         c->Eip += n;

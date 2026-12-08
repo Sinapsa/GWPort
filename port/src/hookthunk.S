@@ -76,5 +76,26 @@ _wcs_\name:
         WC_THUNK vid_blit3, 4
         WC_THUNK vid_blit4, 4
 
+        /* setup_vecs (0xd8963): four register arguments plus the window
+         * height on the stack, `ret 4`, preserves every register. */
+        .globl  _wct_vid_setup_vecs
+_wct_vid_setup_vecs:
+        push    %eax
+        push    %ecx
+        push    %edx
+        pushl   12(%esp)                /* caller's return address */
+        pushl   20(%esp)                /* window_height */
+        push    %ecx
+        push    %ebx
+        push    %edx
+        push    %eax
+        cld
+        call    _vid_setup_vecs
+        add     $24, %esp
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        ret     $4
+
         /* memory pools (mem.c) */
         WC_THUNK mem_setup_pools, 0

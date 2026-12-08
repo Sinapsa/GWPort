@@ -29,11 +29,12 @@ ER_SRCS := \
     bflibrary/src/x86-win-sdl/sscreen.cpp \
     bflibrary/src/x86-win-sdl/spalette.cpp \
     bflibrary/src/x86-win-sdl/swindows.cpp
+ER_CSRCS :=     bflibrary/src/general/poly_setup.c
 
 SRCS  := $(wildcard src/*.c)
 ASRCS := $(wildcard src/*.S)
 OBJS  := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst src/%.S,$(BUILD)/obj/%.o,$(ASRCS)) \
-         $(patsubst %.cpp,$(BUILD)/obj/er/%.o,$(ER_SRCS)) $(BUILD)/obj/gwv11_calls.o
+         $(patsubst %.cpp,$(BUILD)/obj/er/%.o,$(ER_SRCS)) $(patsubst %.c,$(BUILD)/obj/er/%.o,$(ER_CSRCS))          $(BUILD)/obj/gwv11_calls.o
 
 all: $(OUT)
 
@@ -56,6 +57,10 @@ $(BUILD)/obj/%.o: src/%.S | $(BUILD)/obj
 $(BUILD)/obj/er/%.o: $(ER)/%.cpp $(wildcard $(ER)/bflibrary/include/*.h) $(wildcard $(ER)/bflibrary/src/x86-win-sdl/*.h)
 	mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD)/obj/er/%.o: $(ER)/%.c $(wildcard $(ER)/bflibrary/include/*.h)
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -I$(ER)/bflibrary/include -c -o $@ $<
 
 $(BUILD)/obj $(GEN):
 	mkdir -p $@

@@ -29,6 +29,9 @@ static inline void set_cx(CONTEXT *c, uint16_t v) { c->Ecx = (c->Ecx & 0xFFFF000
 static inline void set_dx(CONTEXT *c, uint16_t v) { c->Edx = (c->Edx & 0xFFFF0000u) | v; }
 
 void trap_install(void);
+/* Debug: sample the code that writes a buffer (see trap.c). */
+void trap_watch_arm(void *base, uint32_t len);
+void trap_watch_stop(void);
 
 /* Emulators. Return 1 if handled. */
 int dos_int21(CONTEXT *c);

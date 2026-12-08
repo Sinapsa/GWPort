@@ -39,7 +39,9 @@ int mgt_jt();
 int add_to_edi();
 extern int vec_window_height;
 extern int vec_screen_width;
-int setup_vecs();
+/** GW.EXE v1.1: rewritten in poly_setup.c */
+void setup_vecs(unsigned char *screen, unsigned char *map, long screen_width,
+    long window_width, long window_height);
 extern int vec_pal;
 extern int dither_map;
 extern int dither_end;

@@ -127,6 +127,22 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0x9e394 0x9e691 0x9e8fa | Smacker playback (screen address argument) | patched |
 | 0xb5384 0xb55c6 0xb565e 0xb5747 | Smacker blitters | patched |
 
+## Polygon renderer (poly.asm)
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0xd8963 | code | `setup_vecs(screen, map, screen_width, window_width, window_height)` | wc + 1 stack arg, ret 4 | rewritten | ER `general/poly_setup.c`. Zero arguments leave the setting unchanged. Called from 32 places, mostly with 640/640/480. The in-game map calls it from 0x6c2cc/0x6c38d/0x6c43c (screen = a background-buffer tile, width 0 = keep) and 0x6c6ae. `vid_setup_vecs` (vga.c) only logs (GWPORT_LOGVECS). |
+| 0xd19c0 | code | `trig` | | guessed | Triangle drawer; jumps through `render_table` (0xd35d3) to the scanline routines. |
+| 0xd4150 | code | `gt_jt` | | verified | Gouraud-textured scanlines; writes the terrain pixels (found with GWPORT_WATCH). |
+| 0x100 | data | `poly_screen` | int | verified | vec_screen − vec_screen_width |
+| 0x104 | data | `vec_screen` | int (u8*) | verified | |
+| 0x108 | data | `vec_map` | int (u8*) | verified | |
+| 0x110 | data | `vec_screen_width` | int | verified | Row pitch. |
+| 0x114 | data | `vec_window_width` | int | verified | |
+| 0x118 | data | `vec_window_height` | int | verified | |
+| 0x11c | data | `dither_map` | int | verified | = map |
+| 0x120 | data | `dither_end` | int | verified | = map + 16 |
+
 ## Palette
 
 | Offset | Obj | Name | Signature | Status | Notes |
@@ -205,7 +221,10 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0x14ca0 | data | `b_screen` | u8* | verified | Background (terrain) screen. Allocated at 0x82b71 as GraphicsScreenWidth × Height. Copied whole to WScreen with a 0x4b000 (640×480) length at 0x590e and 0x5a561. |
 | 0xc440 | code | set W_SCREEN/B_SCREEN buffer sizes | wc | verified | size = mode 13 Width × Height × BitsPerPixel / 8 (lbScreenModeInfo[13] at 0x7d9a) → data 0x3578 (B_SCREEN) and 0x4078 (W_SCREEN). |
 | 0x3554 / 0x4054 | data | setup-table records `*B_SCREEN` / `*W_SCREEN` | 44-byte records: name[28], ptr, ?, size, flags | verified | The pointer variables are 0x14ca0 (b_screen) and 0x9ca5c (lbDisplay.WScreen). Other records: `*VESA` (0x9f484, 0x100), `*SCRATCH`, data files. |
-| 0x590e / 0x5a561 | code | `b_screen` → WScreen full copies | inline | verified | Fixed 0x4b000 (640×480) length; widescreen must size these from the screen. |
+| 0x590e / 0x5a561 | code | `b_screen` → WScreen full copies | inline | verified | Fixed 0x4b000 (640×480) length. 0x590e is in IFCLevel::PlugIn (planet screen), 0x5a561 in the options pull-out. GWPORT_WIDE patches the length to W×H. |
+| 0x5b4a | code | IFCLevel::PlugIn: clip window 0,0–639,479 (fields +0x920..+0x92c) | inline | verified | Planet/briefing screen (front end), not the in-game map. |
+| 0x9340 | code | `IFCLevel::calculate_clipping_window` | wc | verified | Clamps the clip rectangle to 0..639 × 0..479. Planet screen. |
+| 0x6c280–0x6c450 | code | in-game terrain tile blit setup | — | guessed | Per 32-px tile: compares col*32 + view_x with GraphicsScreenWidth. Background-buffer address = b_screen + y*640 + x (640 pitch hard-coded). Calls setup_vecs from 0x6c2cc / 0x6c38d / 0x6c43c. The display object has +0x08/+0x0a = view x/y and +0x33/+0x35 = view w/h. |
 | 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
 | 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 

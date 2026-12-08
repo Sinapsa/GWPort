@@ -76,10 +76,7 @@ int vec_window_height;
 
 int vec_screen_width;
 
-int setup_vecs()
-{
-// code at 0001:000e5a73
-}
+/* setup_vecs(): rewritten in poly_setup.c */
 
 int vec_pal;
 

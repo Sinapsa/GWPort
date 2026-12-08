@@ -151,11 +151,69 @@ static void window_patch(void)
     }
 }
 
+/* GWPORT_DUMP=ms: once, ms after start, write b_screen, WScreen and the
+ * palette as raw files (dump_bscreen.raw, dump_wscreen.raw, dump_pal.raw;
+ * GraphicsScreenWidth x Height bytes each) for offline inspection. */
+static void debug_dump(void)
+{
+    static int at = -1;
+    if (at < 0) {
+        const char *e = getenv("GWPORT_DUMP");
+        at = e ? atoi(e) : 0;
+    }
+    static DWORD start;
+    if (!start) start = GetTickCount();
+    if (!at || GetTickCount() - start < (DWORD)at) return;
+    at = 0;
+    uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
+    struct { const char *name; const void *p; uint32_t len; } f[3] = {
+        { "dump_bscreen.raw", (void *)(uintptr_t)D32(0x14ca0), n },
+        { "dump_wscreen.raw", (void *)(uintptr_t)D32(LBD_WSCREEN), n },
+    };
+    unsigned char pal[768];
+    LbPaletteGet(pal);
+    f[2].name = "dump_pal.raw"; f[2].p = pal; f[2].len = sizeof(pal);
+    for (int i = 0; i < 3; i++) {
+        FILE *fp = f[i].p ? fopen(f[i].name, "wb") : NULL;
+        if (fp) { fwrite(f[i].p, 1, f[i].len, fp); fclose(fp); }
+    }
+    gw_log("dumped screens %ux%u", D32(LBD_GFX_W), D32(LBD_GFX_H));
+    gw_log("vec: screen %08x map %08x screen_width %d window %dx%d poly_screen %08x", D32(0x104), D32(0x108),
+           (int)D32(0x110), (int)D32(0x114), (int)D32(0x118), D32(0x100));
+}
+
+/* GWPORT_WATCH=from,to (ms): between those times, sample which code writes
+ * b_screen (re-armed at every present), then log the writers. */
+static void debug_watch(void)
+{
+    static int from = -1, to;
+    static DWORD start;
+    if (from < 0) {
+        const char *e = getenv("GWPORT_WATCH");
+        if (!e || sscanf(e, "%d,%d", &from, &to) != 2) from = to = 0;
+        start = GetTickCount();
+    }
+    if (!to) return;
+    DWORD t = GetTickCount() - start;
+    if (t < (DWORD)from) return;
+    uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
+    if (t >= (DWORD)to) {
+        trap_watch_stop();
+        to = 0;
+        return;
+    }
+    static int logged;
+    if (!logged++) gw_log("watch: arming b_screen %08lx, %u bytes", (unsigned long)D32(0x14ca0), n);
+    trap_watch_arm((void *)(uintptr_t)D32(0x14ca0), n);
+}
+
 /* lbScreenBeforePresent: write the mapped bank back before the screen is
  * shown, and count presents for GWPORT_FPS. */
 static void before_present(void)
 {
     count_frame();
+    debug_dump();
+    debug_watch();
     window_end();
 }
 
@@ -163,11 +221,55 @@ static void before_present(void)
  * then show the result. */
 static void *orig_blit[5];
 
+extern uint8_t gw_image[];
+static int wide_screen;   /* GWPORT_WIDE experiment active */
+
+/* Replace a 32-bit immediate in the game's code, checking the old value. */
+static __attribute__((unused)) void patch_imm32(uint32_t off, uint32_t expect, uint32_t value)
+{
+    uint32_t *imm = (uint32_t *)CODE(off);
+    if (*imm != expect)
+        gw_fatal("patch at %06x: expected %08x, found %08x", off, expect, *imm);
+    *imm = value;
+}
+
+/* setup_vecs (EngineRewrite poly_setup.c) for the game: in widescreen the
+ * game's 640/480 sizes become the screen's. */
+void setup_vecs(unsigned char *screen, unsigned char *map, long screen_width,
+    long window_width, long window_height);
+void vid_setup_vecs(uint32_t screen, uint32_t map, long screen_width, long window_width,
+    long window_height, uint32_t ret);
+void vid_setup_vecs(uint32_t screen, uint32_t map, long screen_width, long window_width,
+    long window_height, uint32_t ret)
+{
+    if (getenv("GWPORT_LOGVECS")) {
+        static uint32_t seen[64][4];
+        static int nseen;
+        uint32_t key[4] = { ret, (uint32_t)screen_width, (uint32_t)window_width, (uint32_t)window_height };
+        int k;
+        for (k = 0; k < nseen && memcmp(seen[k], key, sizeof(key)); k++) {}
+        if (k == nseen && nseen < 64 && (memcpy(seen[nseen++], key, sizeof(key)), 1))
+            gw_log("setup_vecs(%08lx, %08lx, %ld, %ld, %ld) from %06lx", (unsigned long)screen,
+                   (unsigned long)map, screen_width, window_width, window_height,
+                   (unsigned long)(ret - (uint32_t)(uintptr_t)gw_image));
+    }
+    setup_vecs((unsigned char *)(uintptr_t)screen, (unsigned char *)(uintptr_t)map, screen_width,
+               window_width, window_height);
+}
+
 static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
     blit_calls[i]++;
-    window_begin();
-    uint32_t r = wc_call(orig_blit[i], a, d, b, c);
+    uint32_t r = 0;
+    if (wide_screen && (i == 0 || i == 2)) {
+        /* The full copy (0xc4a0) and the dirty-block copy (0xcfa0) assume
+         * 640x480 and VESA banks; copy the whole work screen instead. */
+        uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
+        memcpy((void *)(uintptr_t)D32(LBD_PHYS_SCREEN), (void *)(uintptr_t)D32(LBD_WSCREEN), n);
+    } else {
+        window_begin();
+        r = wc_call(orig_blit[i], a, d, b, c);
+    }
     /* 0xd290 draws the cursor over the frame 0xc4a0 just copied (menu loop
      * at 0x739ce), so it is not a frame of its own: pacing it too halved
      * the menu to 15 fps. */
@@ -201,6 +303,9 @@ void video_hooks_install(void)
     hook_jump(0x907f8, wct_LbScreenWaitVbi, vbi, sizeof(vbi));
     hook_jump(0x9deac, wcs_LbPaletteSet, pal, sizeof(pal));
     lbScreenBeforePresent = before_present;
+    extern char wct_vid_setup_vecs[];
+    static const uint8_t setup_vecs_start[] = { 0x55, 0x8b, 0xec, 0x83, 0xc4, 0xf0 };
+    hook_jump(0xd8963, wct_vid_setup_vecs, setup_vecs_start, sizeof(setup_vecs_start));
     const char *limit = getenv("GWPORT_FPS_LIMIT");
     if (limit) lbFrameRateLimit = (unsigned)atoi(limit);
     if (getenv("GWPORT_NOGRAB")) lbMouseGrab = 0;
@@ -213,7 +318,16 @@ void video_hooks_install(void)
         D16(LB_SCREEN_MODE_INFO + 13 * 38) = (uint16_t)ww;
         D16(LB_SCREEN_MODE_INFO + 13 * 38 + 2) = (uint16_t)wh;
         lbScreenGraphicsFollowsMode = 1;
+        wide_screen = 1;
         gw_log("widescreen experiment: mode 13 = %dx%d", ww, wh);
+        /* full b_screen -> WScreen copies with a fixed 640x480 length */
+        static const uint32_t screen_copies[] = { 0x590f, 0x5a562 };
+        for (unsigned i = 0; i < sizeof(screen_copies) / sizeof(screen_copies[0]); i++) {
+            uint32_t *imm = (uint32_t *)CODE(screen_copies[i]);
+            if (*imm != 640 * 480)
+                gw_fatal("screen copy at %06x: unexpected length %08x", screen_copies[i], *imm);
+            *imm = (uint32_t)(ww * wh);
+        }
     }
 
     /* VGA window emulation */
