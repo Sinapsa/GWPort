@@ -70,3 +70,9 @@ _wcs_\name:
 
         /* memory pools (mem.c) */
         WC_THUNK mem_setup_pools, 0
+        WC_THUNK vid_vesa_set_page, 1
+        WC_THUNK vid_blit0, 4
+        WC_THUNK vid_blit1, 4
+        WC_THUNK vid_blit2, 4
+        WC_THUNK vid_blit3, 4
+        WC_THUNK vid_blit4, 4

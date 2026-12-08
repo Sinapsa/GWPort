@@ -12,13 +12,10 @@ int bios_int(int num, CONTEXT *c)
             return 1;
         }
         return 1;
-    case 0x16: /* keyboard BIOS: no key */
-        if (AH(c) == 0x01 || AH(c) == 0x11) {
-            c->EFlags |= ZF_FLAG;
-            return 1;
-        }
-        set_ax(c, 0);
-        return 1;
+    case 0x16: { /* keyboard BIOS (video.c) */
+        extern int keyboard_int16(CONTEXT *c);
+        return keyboard_int16(c);
+    }
     case 0x33: { /* mouse driver (video.c) */
         extern int mouse_int33(CONTEXT *c);
         return mouse_int33(c);

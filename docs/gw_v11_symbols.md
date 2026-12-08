@@ -67,7 +67,9 @@ Calling conventions:
 | 0x8ffe0 | code | `LbScreenSwap()` | wc | hooked | MousePlace → copy WScreen → MouseRemove → present → pump input. |
 | 0x907f8 | code | `LbScreenWaitVbi()` | wc | hooked | Presents if the palette changed, pumps input, paces to 70 Hz. |
 | 0x90090 / 0x90248 / 0x90348 | code | `LbScreenSwapBoxClear` / `SwapClear` / `SwapBox` | | guessed | Not hooked yet. They write to PhysicalScreen (our buffer) but do not present. |
-| 0x93a00 / 0x93a5c / 0x93ad0 / 0x93ba4 | code | VESA set mode / set bank / get info / mode available | | verified (by call site) | No longer reached. |
+| 0x93a00 / 0x93ad0 / 0x93ba4 | code | VESA set mode / get info / mode available | | verified (by call site) | No longer reached. |
+| 0x93a5c | code | `LbVesaSetPage(page)` | wc → 1 | hooked | Page in 64 KB units; the current page is at data 0x9f488 (u16) and the granularity at 0x9f48a. The port swaps the emulated VGA window to that bank. |
+| 0x9f488 | data | current VESA page / granularity | u16 + u16 | verified | |
 | 0xaaf10 | code | 3D view window setup (x, y, w, h) | wc | verified (by call site) | Called by SetupAnyMode. |
 | 0x9ca58 | data | `lbDisplay` (TbDisplayStruct, 118 bytes) | struct | verified | Layout as in EngineRewrite `bfscreen.h`. |
 | 0x9ca58 | data | `.PhysicalScreen` | u8\* | patched at setup | |
@@ -87,6 +89,23 @@ Calling conventions:
 | 0x9cd30 | data | screen initialised flag | u32 | verified | |
 | 0x9cd2c | data | `lbScreenDirectAccessActive` | u32 | verified (by use) | |
 | 0x7bac | data | `lbScreenModeInfo[28]` | 38-byte entry {u16 w, u16 h, u16 bpp, i32 available @6, u32 vga mode @10, char desc[24] @14} | verified | 8-bit modes: 1 = 320x200, 10 = 640x400, 13 = 640x480, 16 = 800x600, 19 = 1024x768, 22 = 1280x1024 (listed as 1200x1024). |
+
+## VGA window users (constants patched to the port's window buffer)
+
+Unrelocated 32-bit operands holding 0xA0000 (or 0xA0280) at these code offsets.
+They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
+0x822a4/0x822af/0x82689 also hold 0xA0000 but mean "640 KB DOS limit", so they are **not** window references.
+
+| Operand offsets | Function | Status |
+|---|---|---|
+| 0xc4b8 0xc4df 0xc501 0xc523 0xc545 | 0xc4a0 `game_copy_wscreen_640x480` (banked, 5 pages) | patched + wrapped (presents afterwards) |
+| 0xc57e 0xc599 0xc5b4 0xc5cf 0xc5ea | 0xc560 `game_clear_screen_640x480` | patched + wrapped |
+| 0xd042 0xd04f 0xd12e 0xd1c5 0xd1fb | 0xcfa0 `game_copy_dirty_blocks` (32-pixel blocks, uses the table at 0x9cbf8) | patched + wrapped |
+| — | 0xd290 (calls LbScreenLock; screen update) | wrapped |
+| 0xd3e5 | 0xd3e0 `game_copy_320x200` (copies every 2nd pixel) | patched + wrapped |
+| 0x901a3 0x901fa 0x9042e 0x9046e | library SwapBox/SwapClear/DrawHVLineDirect | patched |
+| 0x9e394 0x9e691 0x9e8fa | Smacker playback (screen address argument) | patched |
+| 0xb5384 0xb55c6 0xb565e 0xb5747 | Smacker blitters | patched |
 
 ## Palette
 
@@ -124,7 +143,7 @@ Calling conventions:
 |---|---|---|---|---|---|
 | 0x9f6c4 | code | `LbKeyboardOpen()` | wc | verified | Clears lbKeyOn and installs int 9 = 0x9f794. |
 | 0x9f708 | code | `LbKeyboardClose()` | wc | verified | |
-| 0x9f72c | code | BIOS keyboard poll (int 16h 12h/11h/10h) | wc | verified | |
+| 0x9f72c | code | BIOS keyboard poll (int 16h 12h/11h/10h) | wc | verified | int 16h is emulated with a key buffer fed by SDL. |
 | 0x9f794 | code | int 9 handler | ISR | verified | Reads port 0x60 and handles E0 prefixes; port 0x61 ack. The port feeds it with SDL key events. |
 | 0x9caec | data | `lbExtendedKeyPress` | u8 | verified | |
 | 0x9caf0 | data | `lbKeyOn[256]` | u8 | verified | |
@@ -146,11 +165,24 @@ Calling conventions:
 | 0xa0f08 / 0xa1094 / 0xa1220 | data | track start / length / audio flag tables | verified |
 | 0xa1283 / 0xa1284 / 0xa1292 / 0xa12a6 | data | first track / last track / drive / count | verified |
 
+## Movie player
+
+| Offset | Obj | Name | Status | Notes |
+|---|---|---|---|---|
+| 0x9e49f / 0x9e5fa | code | skip check in the movie loops | verified | Skips on lbKeyOn[Esc] (0x9caf1), [Enter] (0x9cb0c), [Space] (0x9cb29) or the left button (0x9cac2), sampled between frames. A key must stay down across a frame. |
+| 0xb47f0 | code | `SmackWait` | guessed | |
+
 ## Smacker / timers
 
 | Offset | Obj | Name | Status | Notes |
 |---|---|---|---|---|
 | 0xc71e0 | code | RAD timer init | verified | Reads the BIOS tick count at 0x46C directly. The port emulates BIOS data area reads in the exception handler. |
+
+## Game state
+
+| Offset | Obj | Name | Notes |
+|---|---|---|---|
+| 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 
 ## Strings / misc data
 

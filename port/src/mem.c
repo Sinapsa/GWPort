@@ -46,5 +46,5 @@ void mem_hooks_install(void)
 {
     extern char wct_mem_setup_pools[];
     static const uint8_t prologue[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55};
-    orig_setup_pools = hook_wrap(0x821f0, wct_mem_setup_pools, prologue, sizeof(prologue));
+    orig_setup_pools = hook_wrap(0x821f0, wct_mem_setup_pools, sizeof(prologue), prologue, sizeof(prologue));
 }

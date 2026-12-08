@@ -116,6 +116,75 @@ int video_port_out(uint16_t port, uint32_t value)
 
 static int logical_h(int h) { return h == 200 || h == 400 ? h * 6 / 5 : h; }  /* 4:3 for 320x200, 640x400 */
 
+/* ------------------------------------------------------- the VGA window
+ *
+ * Some game code writes to the 64 KB VGA window at 0xA0000 directly, switching
+ * VESA banks with LbVesaSetPage. Its window constants are patched to point at
+ * vga_window; while the window is in use it holds a copy of the current bank
+ * of the physical screen, written back on bank switches and before
+ * presenting. */
+#define WINDOW_SIZE 0x10000
+static uint8_t *vga_window;
+static int window_page, window_active;
+
+static uint8_t *bank_ptr(int page, uint32_t *len)
+{
+    uint32_t off = (uint32_t)page * WINDOW_SIZE, total = MAX_W * MAX_H;
+    *len = off < total ? (total - off < WINDOW_SIZE ? total - off : WINDOW_SIZE) : 0;
+    return physical + off;
+}
+
+static void window_begin(void)
+{
+    if (window_active || !physical) return;
+    uint32_t len;
+    uint8_t *b = bank_ptr(window_page, &len);
+    memcpy(vga_window, b, len);
+    window_active = 1;
+}
+
+static void window_end(void)
+{
+    if (!window_active) return;
+    uint32_t len;
+    uint8_t *b = bank_ptr(window_page, &len);
+    memcpy(b, vga_window, len);
+    window_active = 0;
+}
+
+/* LbVesaSetPage(page): page in 64 KB units */
+static uint32_t lb_vesa_set_page(uint32_t page)
+{
+    window_end();
+    window_page = (int)(int16_t)page;
+    D16(0x9f488) = (uint16_t)page;
+    window_begin();
+    return 1;
+}
+
+/* code offsets of 32-bit operands holding 0xA0000-based window addresses */
+static const uint32_t window_refs[] = {
+    /* game: 640x480 banked copy (0xc4a0) and clear (0xc560) */
+    0xc4b8, 0xc4df, 0xc501, 0xc523, 0xc545, 0xc57e, 0xc599, 0xc5b4, 0xc5cf, 0xc5ea,
+    /* game: dirty-rectangle copy (0xcfa0), 320x200 copy (0xd3e0) */
+    0xd042, 0xd04f, 0xd12e, 0xd1c5, 0xd1fb, 0xd3e5,
+    /* library: LbScreenSwapBox / Clear variants, DrawHVLineDirect */
+    0x901a3, 0x901fa, 0x9042e, 0x9046e,
+    /* Smacker blitters */
+    0x9e394, 0x9e691, 0x9e8fa, 0xb5384, 0xb55c6, 0xb565e, 0xb5747,
+};
+
+static void window_patch(void)
+{
+    vga_window = VirtualAlloc(NULL, 2 * WINDOW_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    for (unsigned i = 0; i < sizeof(window_refs) / sizeof(window_refs[0]); i++) {
+        uint32_t *op = (uint32_t *)CODE(window_refs[i]);
+        if (*op - 0xA0000 >= WINDOW_SIZE)
+            gw_fatal("VGA window reference at %06x: unexpected value %08x", window_refs[i], *op);
+        *op = (uint32_t)(uintptr_t)vga_window + (*op - 0xA0000);
+    }
+}
+
 /* GWPORT_SHOTS=1: save the screen as shotNN.bmp in the game folder every
  * 3 seconds, for checking output without looking at the window. */
 static void debug_shot(int w, int h)
@@ -141,6 +210,7 @@ static void debug_shot(int w, int h)
 
 static void present(void)
 {
+    window_end();
     if (!renderer || !physical) return;
     int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
     if (w <= 0 || h <= 0 || w > MAX_W || h > MAX_H) return;
@@ -242,12 +312,95 @@ static uint16_t set1_code(SDL_Scancode s)
     }
 }
 
-static void kb_key(SDL_Scancode s, int down)
+/* A key released in the same pump it was pressed in would never be seen by
+ * a game polling lbKeyOn once per frame, so such releases wait one pump. */
+static uint16_t pressed_now[16], deferred[16];
+static int npressed_now, ndeferred;
+
+static void kb_code(uint16_t code, int down)
+{
+    if (code & 0x100) kb_byte(0xE0);
+    kb_byte((uint8_t)(code | (down ? 0 : 0x80)));
+}
+
+static void kb_press_release(uint16_t code, int down)
+{
+    if (down) {
+        if (npressed_now < 16) pressed_now[npressed_now++] = code;
+        kb_code(code, 1);
+        return;
+    }
+    for (int i = 0; i < npressed_now; i++)
+        if (pressed_now[i] == code) {
+            if (ndeferred < 16) deferred[ndeferred++] = code;
+            return;
+        }
+    kb_code(code, 0);
+}
+
+static void kb_pump_begin(void)
+{
+    int n = ndeferred;
+    ndeferred = 0;
+    npressed_now = 0;
+    for (int i = 0; i < n; i++) kb_code(deferred[i], 0);
+}
+
+/* BIOS keyboard buffer (int 16h): scancode << 8 | ASCII */
+static uint16_t bios_keys[32];
+static int bios_head, bios_tail;
+
+static void bios_key_push(uint16_t code, SDL_Keycode key)
+{
+    int next = (bios_tail + 1) % 32;
+    if (next == bios_head) return;
+    uint8_t ascii = key < 128 ? (uint8_t)key : 0;
+    if (code & 0x100) ascii = ascii == 13 || ascii == '/' ? ascii : 0xE0;
+    bios_keys[bios_tail] = (uint16_t)((code & 0xFF) << 8 | ascii);
+    bios_tail = next;
+}
+
+int keyboard_int16(CONTEXT *c)
+{
+    switch (AH(c)) {
+    case 0x00: case 0x10:   /* read key (no blocking here: returns 0 if empty) */
+        if (bios_head != bios_tail) {
+            set_ax(c, bios_keys[bios_head]);
+            bios_head = (bios_head + 1) % 32;
+        } else {
+            set_ax(c, 0);
+        }
+        return 1;
+    case 0x01: case 0x11:   /* key available? ZF=1 if not */
+        if (bios_head != bios_tail) {
+            set_ax(c, bios_keys[bios_head]);
+            c->EFlags &= ~ZF_FLAG;
+        } else {
+            c->EFlags |= ZF_FLAG;
+        }
+        return 1;
+    case 0x02: case 0x12: { /* shift flags */
+        SDL_Keymod m = SDL_GetModState();
+        uint16_t f = 0;
+        if (m & SDL_KMOD_RSHIFT) f |= 0x01;
+        if (m & SDL_KMOD_LSHIFT) f |= 0x02;
+        if (m & SDL_KMOD_CTRL) f |= 0x04;
+        if (m & SDL_KMOD_ALT) f |= 0x08;
+        if (m & SDL_KMOD_CAPS) f |= 0x40;
+        if (m & SDL_KMOD_NUM) f |= 0x20;
+        set_ax(c, f);
+        return 1;
+    }
+    }
+    return 1;
+}
+
+static void kb_key(SDL_Scancode s, SDL_Keycode key, int down)
 {
     uint16_t code = set1_code(s);
     if (!code) return;
-    if (code & 0x100) kb_byte(0xE0);
-    kb_byte((uint8_t)(code | (down ? 0 : 0x80)));
+    if (down) bios_key_push(code, key);
+    kb_press_release(code, down);
 }
 
 /* int 33h, called from the BIOS emulation */
@@ -337,9 +490,42 @@ static void toggle_fullscreen(void)
 
 /* Called from game context only (never from the exception handler), since
  * delivering input runs the game's interrupt handlers. */
+/* GWPORT_KEYS="ms:sc,ms:sc,...": press set-1 scancode sc (hex) ms
+ * milliseconds after the window opened and release it 500 ms later.
+ * For automated testing. */
+static void debug_keys(void)
+{
+    static const char *p;
+    static int init, held = -1;
+    static uint64_t release_at;
+    if (!init) {
+        init = 1;
+        p = getenv("GWPORT_KEYS");
+    }
+    if (held >= 0 && SDL_GetTicks() >= release_at) {
+        kb_press_release((uint16_t)held, 0);
+        held = -1;
+    }
+    while (held < 0 && p && *p) {
+        unsigned ms, sc;
+        int n;
+        if (sscanf(p, "%u:%x%n", &ms, &sc, &n) != 2) { p = NULL; break; }
+        if (SDL_GetTicks() < ms) break;
+        gw_log("debug key %02x at %u ms", sc, ms);
+        bios_key_push((uint16_t)sc, sc == 1 ? 27 : sc == 0x1C ? 13 : sc == 0x39 ? ' ' : 0);
+        kb_press_release((uint16_t)sc, 1);
+        held = (int)sc;
+        release_at = SDL_GetTicks() + 500;
+        p += n;
+        if (*p == ',') p++;
+    }
+}
+
 static void pump(void)
 {
     SDL_Event ev;
+    kb_pump_begin();
+    debug_keys();
     while (SDL_PollEvent(&ev)) {
         switch (ev.type) {
         case SDL_EVENT_QUIT:
@@ -351,10 +537,10 @@ static void pump(void)
                 if (!ev.key.repeat) toggle_fullscreen();
                 break;
             }
-            kb_key(ev.key.scancode, 1);
+            kb_key(ev.key.scancode, ev.key.key, 1);
             break;
         case SDL_EVENT_KEY_UP:
-            kb_key(ev.key.scancode, 0);
+            kb_key(ev.key.scancode, ev.key.key, 0);
             break;
         case SDL_EVENT_MOUSE_MOTION:
             mouse_move_to(ev.motion.x, ev.motion.y);
@@ -435,6 +621,8 @@ static uint32_t lb_screen_setup_any_mode(int mode, uint32_t width, uint32_t heig
         if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) && (ww < pw || wh < lh))
             SDL_SetWindowSize(window, pw, lh);
     }
+    window_active = 0;
+    window_page = 0;
     memset(physical, 0, MAX_W * MAX_H);
 
     D16(LBD_OLD_MODE) = 3;
@@ -462,6 +650,7 @@ static uint32_t lb_screen_setup_any_mode(int mode, uint32_t width, uint32_t heig
 static uint32_t lb_screen_swap(void)
 {
     GAME_CALL(FN_MOUSE_PLACE, 0, 0, 0, 0);
+    window_end();
     uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
     if (physical && n <= MAX_W * MAX_H)
         memcpy(physical, (void *)(uintptr_t)D32(LBD_WSCREEN), n);
@@ -498,6 +687,26 @@ static uint32_t lb_palette_set(uint8_t *palette)
     return 1;
 }
 
+/* The game's own blitters to the VGA window: run them with the window
+ * mapped, then show the result. */
+static void *orig_blit[5];
+
+static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    window_begin();
+    uint32_t r = wc_call(orig_blit[i], a, d, b, c);
+    present();
+    pump();
+    return r;
+}
+
+uint32_t vid_blit0(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit_wrapper(0, a, d, b, c); }
+uint32_t vid_blit1(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit_wrapper(1, a, d, b, c); }
+uint32_t vid_blit2(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit_wrapper(2, a, d, b, c); }
+uint32_t vid_blit3(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit_wrapper(3, a, d, b, c); }
+uint32_t vid_blit4(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit_wrapper(4, a, d, b, c); }
+uint32_t vid_vesa_set_page(uint32_t page) { return lb_vesa_set_page(page); }
+
 /* entry points for the thunks in hookthunk.S */
 uint32_t vid_find_video_modes(void) { return lb_find_video_modes(); }
 uint32_t vid_screen_swap(void) { return lb_screen_swap(); }
@@ -522,4 +731,20 @@ void video_hooks_install(void)
     hook_jump(0x8ffe0, wct_vid_screen_swap, swap, sizeof(swap));
     hook_jump(0x907f8, wct_vid_screen_wait_vbi, vbi, sizeof(vbi));
     hook_jump(0x9deac, wcs_vid_palette_set, pal, sizeof(pal));
+
+    extern char wct_vid_vesa_set_page[];
+    static const uint8_t setpage[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x89, 0xc7};
+    hook_jump(0x93a5c, wct_vid_vesa_set_page, setpage, sizeof(setpage));
+
+    window_patch();
+    extern char wct_vid_blit0[], wct_vid_blit1[], wct_vid_blit2[], wct_vid_blit3[], wct_vid_blit4[];
+    static const uint8_t c4a0[] = {0x51, 0x56, 0x57, 0x80, 0x3d};
+    static const uint8_t c560[] = {0x53, 0x52, 0x80, 0x3d};
+    static const uint8_t push6[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55};
+    static const uint8_t d3e0[] = {0x53, 0x51, 0x52, 0x56, 0xbb};
+    orig_blit[0] = hook_wrap(0xc4a0, wct_vid_blit0, 10, c4a0, sizeof(c4a0));  /* 640x480 copy */
+    orig_blit[1] = hook_wrap(0xc560, wct_vid_blit1, 9, c560, sizeof(c560));   /* 640x480 clear */
+    orig_blit[2] = hook_wrap(0xcfa0, wct_vid_blit2, 6, push6, sizeof(push6)); /* dirty rectangles */
+    orig_blit[3] = hook_wrap(0xd290, wct_vid_blit3, 6, push6, sizeof(push6));
+    orig_blit[4] = hook_wrap(0xd3e0, wct_vid_blit4, 9, d3e0, sizeof(d3e0));   /* 320x200 copy */
 }

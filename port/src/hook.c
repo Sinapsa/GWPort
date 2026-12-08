@@ -19,21 +19,24 @@ void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len
     memcpy(p + 1, &rel, 4);
 }
 
-void *hook_wrap(uint32_t off, void *target, const uint8_t *prologue, int len)
+void *hook_wrap(uint32_t off, void *target, int len, const uint8_t *expect, int expect_len)
 {
     static uint8_t *pool;
     static int used;
     if (!pool) pool = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (len < 5 || used + len + 5 > 4096)
         gw_fatal("hook_wrap at %06x: bad prologue length", off);
-    uint8_t *t = pool + used;
     uint8_t *p = (uint8_t *)(uintptr_t)(g_code_base + off);
-    memcpy(t, prologue, len);   /* checked against the code by hook_jump below */
+    if (expect && memcmp(p, expect, expect_len) != 0)
+        gw_fatal("hook at %06x: unexpected code (%02x %02x %02x %02x) - wrong GW.EXE version?",
+                 off, p[0], p[1], p[2], p[3]);
+    uint8_t *t = pool + used;
+    memcpy(t, p, len);
     int32_t rel = (int32_t)((uintptr_t)(p + len) - (uintptr_t)(t + len + 5));
     t[len] = 0xE9;
     memcpy(t + len + 1, &rel, 4);
     used += (len + 5 + 15) & ~15;
-    hook_jump(off, target, prologue, len);
+    hook_jump(off, target, NULL, 0);
     return t;
 }
 
