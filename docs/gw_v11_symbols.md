@@ -1,0 +1,160 @@
+# GW.EXE v1.1 symbols
+
+Addresses in the Gene Wars v1.1 executable (build "Nov 26 1996", 1251658 bytes,
+CRC32 `79539f5f`) that the port relies on or has identified.
+
+All addresses are **object offsets**:
+- **code**: object 1. The port refers to it as `CODE(off)` and the hook offsets are in this space.
+- **data**: object 3 (DGROUP). The port refers to it as `D8/D16/D32(off)`.
+
+Names in `symbols_v11.csv` (transferred from the older MAIN.MAP) are only hints.
+An entry here is marked *verified* only after the code was checked by disassembly.
+
+Status values:
+- **guessed**: name from the symbol transfer, not yet checked.
+- **verified**: checked by disassembly; the behaviour and signature are understood.
+- **hooked**: entry replaced with a jump to port code (`hook_jump`), and the original is no longer run.
+- **wrapped**: entry redirected to port code that still calls the original through a trampoline (`hook_wrap`).
+- **rewritten**: the whole module is replaced.
+- **patched**: data or code bytes are written at load time.
+
+Calling conventions:
+- **wc**: Watcom register convention. Arguments go in EAX, EDX, EBX, ECX, the result comes back in EAX, and the function preserves all other registers.
+- **cdecl**: arguments on the stack, caller pops. These functions also preserve ECX/EDX.
+
+## C runtime / startup
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x9f96c | code | `_cstart_` | entry | verified | LE entry point. The port skips it and sets up the runtime itself. |
+| 0x9fb06 | code | (in `_cstart_`) | | verified | Stores DS into `saved_ds`. |
+| 0x9fc38 | code | `__GETDS` | `mov ds, cs:[0x9fc41]` | verified | Called at the start of every interrupt handler. |
+| 0x9fc41 | code | `saved_ds` | u16 | patched | Set to the flat DS at load. When it was 0, every interrupt handler ran with DS = null. |
+| 0xb871c | code | `__InitRtns` | wc(0xFF) | verified | |
+| 0xb86cd | code | `__CMain` | wc() | verified | |
+| 0xb75c.. | data | `_dynend`, `_curbrk`, `_LpCmdLine`, `_LpPgmName`, `_psp`, `_STACKLOW`, `_STACKTOP` | | verified | See `port/src/gwv11.h`. |
+| 0xb78c / 0xb78e / 0xb78f | data | `__no87`, `__Extender`, `__ExtenderSubtype` | u8 | patched | |
+| 0x14ca8 | data | `*SCRATCH` pointer | ptr | patched | Gets an early 8 KB buffer. The original wrote to DOS address 0. |
+| 0x9def6 | code | `int386(int, in, out)` | wc | verified | Watcom. Goes through 0xabb43 `int386x` → the `int N; ret` table at 0xc2392. |
+| 0xb84de / 0xb8510 | code | `_dos_getvect` / `_dos_setvect` | wc | verified | |
+| 0x86c10 | code | `memset(p, v, n)` | wc | verified (by use) | |
+
+## Memory manager
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x821f0 | code | `setup_memory_pools` | wc() → 1 | wrapped | Runs once. Collects DOS blocks (DPMI 0100: a 64 KB reserve, then the largest blocks in 1 KB steps, segment<<4 = address) and extended blocks (malloc, 16 MB downwards) into the pool table, then builds the free list. Wrapped in `mem.c` to relocate the port's fake DOS addresses. |
+| 0x82680 / 0x826d0 | code | `dos_alloc(size)` / `dos_free(sel)` | wc | verified | dos_alloc returns `sel<<16 \| seg`. |
+| 0x81e00 | code | `mem_alloc(size)` | wc | verified | Allocator for normal memory. Uses free-list nodes whose pool entry has selector 0; falls back to DOS memory. |
+| 0x81e90 | code | `mem_alloc_dos(size)` | wc | verified | Allocator for DOS memory. Uses nodes whose pool entry selector is ≠ 0. |
+| 0x889ec | code | `mem_setup_entry(entry)` | wc → 1 / -100 / -101 | verified | Uses flag bit 1 of the memory-table entry to choose `mem_alloc_dos`. |
+| 0x88ac0 | code | `mem_setup_table(table)` | wc | verified | |
+| 0x86c40 | data | pool table | 256 × {u32 linear, u32 selector, u32 size} | verified | selector ≠ 0 means DOS memory. |
+| 0x87840 | data | free list | 256 × 18-byte node {u32 linear, u32 size, next, prev, …, u8 used @+0x10, u8 pool index @+0x11} | verified | |
+| 0x4080 | data | memory table entry `*VESA` | 44-byte entry {char name[28], ptr\* @+0x1c, end\* @+0x20, u32 size @+0x24, u32 flags @+0x28} | verified | Flag 1 = DOS memory. |
+
+## Screen (Bullfrog library, gscreen/sscreen)
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x862f0 | code | `LbScreenSetup(mode, w, h, pal)` | wc → calls AnyMode | verified | |
+| 0x86300 | code | `LbScreenIsModeAvailable(mode)` | wc | verified | Scans the modes on first use (flag at 0x9ca54). |
+| 0x86338 | code | `LbScreenSetGraphicsWindow(x, y, w, h)` | wc | verified | |
+| 0x8fd40 | code | `LbScreenSetupAnyMode(mode, w, h, pal)` | cdecl | hooked | `video.c`: opens or resizes the SDL window; PhysicalScreen becomes the port's buffer. |
+| 0x8ff14 | code | `LbScreenReset()` | wc | verified | int 10h back to the old mode. Harmless, left as is. |
+| 0x8ff60 | code | `LbScreenLock/Unlock` | wc → 1 | verified | |
+| 0x8ff90 | code | `LbScreenFindVideoModes()` | wc | hooked | Marks the 8-bit modes as available. |
+| 0x8ffe0 | code | `LbScreenSwap()` | wc | hooked | MousePlace → copy WScreen → MouseRemove → present → pump input. |
+| 0x907f8 | code | `LbScreenWaitVbi()` | wc | hooked | Presents if the palette changed, pumps input, paces to 70 Hz. |
+| 0x90090 / 0x90248 / 0x90348 | code | `LbScreenSwapBoxClear` / `SwapClear` / `SwapBox` | | guessed | Not hooked yet. They write to PhysicalScreen (our buffer) but do not present. |
+| 0x93a00 / 0x93a5c / 0x93ad0 / 0x93ba4 | code | VESA set mode / set bank / get info / mode available | | verified (by call site) | No longer reached. |
+| 0xaaf10 | code | 3D view window setup (x, y, w, h) | wc | verified (by call site) | Called by SetupAnyMode. |
+| 0x9ca58 | data | `lbDisplay` (TbDisplayStruct, 118 bytes) | struct | verified | Layout as in EngineRewrite `bfscreen.h`. |
+| 0x9ca58 | data | `.PhysicalScreen` | u8\* | patched at setup | |
+| 0x9ca5c | data | `.WScreen` | u8\* | verified | |
+| 0x9ca70 / 0x9ca74 | data | `.PhysicalScreenWidth/Height` | u32 | verified | |
+| 0x9ca78 / 0x9ca7c | data | `.GraphicsScreenWidth/Height` | u32 | verified | |
+| 0x9ca90..0x9ca9c | data | `.MouseWindowX/Y/Width/Height` | u32 | verified | |
+| 0x9caa0 / 0x9caa4 | data | `.MouseX/Y` | i32 | verified | |
+| 0x9caa8 / 0x9caac | data | `.MMouseX/Y` | i32 | verified | |
+| 0x9cab0 / 0x9cab4 | data | `.RMouseX/Y` | i32 | verified | |
+| 0x9cab8 | data | `.DrawFlags` | u16 | verified | |
+| 0x9caba | data | `.OldVideoMode` | u16 | verified | |
+| 0x9cabc | data | `.ScreenMode` | u16 | verified | |
+| 0x9cabe | data | `.VesaIsSetUp` | u8 | verified | 0 = linear copy in Swap. |
+| 0x9cabf..0x9cac7 | data | mouse button state bytes | u8 | verified | |
+| 0x9cac9 | data | `.DrawColour` | u8 | verified | |
+| 0x9cd30 | data | screen initialised flag | u32 | verified | |
+| 0x9cd2c | data | `lbScreenDirectAccessActive` | u32 | verified (by use) | |
+| 0x7bac | data | `lbScreenModeInfo[28]` | 38-byte entry {u16 w, u16 h, u16 bpp, i32 available @6, u32 vga mode @10, char desc[24] @14} | verified | 8-bit modes: 1 = 320x200, 10 = 640x400, 13 = 640x480, 16 = 800x600, 19 = 1024x768, 22 = 1280x1024 (listed as 1200x1024). |
+
+## Palette
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x9deac | code | `LbPaletteSet(pal)` | cdecl → 1 | hooked | 768 bytes, 6-bit components. Other DAC access goes through the emulated ports 0x3C7–0x3C9. |
+| 0x926f0 | code | `LbPaletteFade` | | guessed | |
+
+## Mouse (smouse)
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x916f0 | code | `LbMousePlace()` | wc | verified | Draws the cursor into WScreen. |
+| 0x91824 | code | `LbMouseRemove()` | wc | verified | |
+| 0x91908 | code | `LbMouseChangeSprite(spr)` | wc | verified (by call site) | |
+| 0x91a68 | code | `LbMouseChangeMoveRatio(x, y)` | wc | verified (by call site) | |
+| 0x91ab4 | code | `LbMouseSetup(spr, ratio_x, ratio_y)` | wc | verified | int 33h reset, then function 0Ch with handler 0x91e74 and mask 0x7f. |
+| 0x91c74 | code | `LbMouseReset()` | wc | verified | |
+| 0x91cf8 | code | `LbMouseSuspend()` | wc | verified | |
+| 0x91d5c | code | `LbMouseSetWindow(x, y, w, h)` | wc | verified (by call site) | |
+| 0x91da8 | code | `LbMouseSetPosition(x, y)` | wc | verified | |
+| 0x91e34 | code | `LbMouseUpdatePosition()` | wc | verified | Applies pending deltas. |
+| 0x91e74 | code | mouse event handler | int 33h callback, ends in IRETD | verified | AX = event mask, BX = buttons, SI/DI = mickeys (delta against 0x9ee64/66). |
+| 0x921d4 | code | clip to mouse window | wc | verified | |
+| 0x9ce28 | data | `lbMouseInstalled` | u32 | verified | |
+| 0x9de4c / 0x9de50 | data | mickey ratio X/Y | i32 | verified | |
+| 0x9ee5c | data | mouse suspended | u32 | verified | |
+| 0x9ee60 | data | int 33h handler installed | u32 | verified | |
+| 0x9ee64 / 0x9ee66 | data | previous mickey SI/DI | i16 | verified | The port zeroes these before each event. |
+| 0x9ee68 / 0x9ee6c / 0x9ee70 | data | pending dx / dy / flag | i32 | verified | |
+
+## Keyboard
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x9f6c4 | code | `LbKeyboardOpen()` | wc | verified | Clears lbKeyOn and installs int 9 = 0x9f794. |
+| 0x9f708 | code | `LbKeyboardClose()` | wc | verified | |
+| 0x9f72c | code | BIOS keyboard poll (int 16h 12h/11h/10h) | wc | verified | |
+| 0x9f794 | code | int 9 handler | ISR | verified | Reads port 0x60 and handles E0 prefixes; port 0x61 ack. The port feeds it with SDL key events. |
+| 0x9caec | data | `lbExtendedKeyPress` | u8 | verified | |
+| 0x9caf0 | data | `lbKeyOn[256]` | u8 | verified | |
+| 0x9cbf0 | data | `lbInkey` | u8 | verified | |
+| 0x9cbf1 | data | `lbInkeyFlags` | u8 | verified | |
+| 0x9cbf2 / 0x9cbf3 | data | `lbIInkey` / `lbIInkeyFlags` | u8 | verified | |
+| 0xa0a64 | data | last scancode (E0 tracking) | u8 | verified | |
+
+## CD audio (cd_ctrl): rewritten in `cdaudio.c`
+
+| Offset | Obj | Name | Status |
+|---|---|---|---|
+| 0xa9520 | code | `cd_init` | hooked |
+| 0xa92b0 | code | `cd_play(drive, start, len)` | hooked |
+| 0xa93a0 | code | `cd_stop` | hooked |
+| 0xa9460 | code | `cd_resume` | hooked |
+| 0xa9a40 / 0xa9b90 | code | `cd_set_volume` / `cd_get_volume` | hooked |
+| 0xa9090 | code | `mscdex_version` | hooked |
+| 0xa0f08 / 0xa1094 / 0xa1220 | data | track start / length / audio flag tables | verified |
+| 0xa1283 / 0xa1284 / 0xa1292 / 0xa12a6 | data | first track / last track / drive / count | verified |
+
+## Smacker / timers
+
+| Offset | Obj | Name | Status | Notes |
+|---|---|---|---|---|
+| 0xc71e0 | code | RAD timer init | verified | Reads the BIOS tick count at 0x46C directly. The port emulates BIOS data area reads in the exception handler. |
+
+## Strings / misc data
+
+| Offset | Obj | Name | Notes |
+|---|---|---|---|
+| 0x174b1 / 0x17531 | data | CD path / HD path strings | |
+| 0xd624 | data | `"ERROR memory %s (F=…)"` | Format string for GW.ERR. |

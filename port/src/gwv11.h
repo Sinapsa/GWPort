@@ -24,6 +24,8 @@
 #define GW_DATA_STACKTOP      0xb774
 #define GW_DATA_no87          0xb78c   /* uint16 */
 #define GW_DATA_Extender      0xb78e   /* uint8: 1 = Rational DOS/4G */
+/* code object: DGROUP selector that interrupt handlers reload into DS (__GETDS) */
+#define GW_CODE_saved_ds      0x9fc41  /* uint16, set by _cstart_ */
 #define GW_DATA_ExtenderSub   0xb78f   /* uint8 */
 #define GW_DATA_Envptr        0xb791   /* char* */
 #define GW_DATA_Envseg        0xb795   /* uint16 */

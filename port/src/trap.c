@@ -202,6 +202,56 @@ static int emulate(CONTEXT *c)
     return 0;
 }
 
+/* BIOS data area (0x400-0x4FF) can't be mapped on Windows; reads of it are
+ * emulated. Only the timer tick count at 0x46C is meaningful. */
+static uint32_t bda_value(uint32_t addr, int size)
+{
+    static LARGE_INTEGER freq, start;
+    if (!freq.QuadPart) {
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&start);
+    }
+    uint8_t bda[0x100];
+    memset(bda, 0, sizeof(bda));
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    uint32_t ticks = (uint32_t)((double)(now.QuadPart - start.QuadPart) * 1193182.0 / 65536.0 / freq.QuadPart);
+    memcpy(bda + 0x6C, &ticks, 4);
+    uint32_t v = 0;
+    uint32_t off = addr - 0x400;
+    memcpy(&v, bda + off, off + size <= 0x100 ? size : 0x100 - off);
+    return v;
+}
+
+/* mov r, [m] forms: 8A/8B (+66), 0F B6/B7 (movzx), 3B/39 cmp not needed yet */
+static int emulate_bda_read(CONTEXT *c, uint32_t addr)
+{
+    const uint8_t *ip = (const uint8_t *)(uintptr_t)c->Eip;
+    int len = 0, opsize16 = 0;
+    if (ip[len] == 0x66) { opsize16 = 1; len++; }
+    int is_reg, regno;
+    uint32_t ea;
+    if (ip[len] == 0x8B || ip[len] == 0x8A) {
+        int size = ip[len] == 0x8A ? 1 : opsize16 ? 2 : 4;
+        int ml = decode_modrm(c, ip + len + 1, &is_reg, &regno, &ea);
+        if (is_reg) return 0;
+        uint32_t v = bda_value(addr, size), *r = reg32(c, (ip[len + 1] >> 3) & 7);
+        if (size == 4) *r = v;
+        else if (size == 2) *r = (*r & 0xFFFF0000u) | v;
+        else if (((ip[len + 1] >> 3) & 7) < 4) *r = (*r & 0xFFFFFF00u) | v;
+        else { r = reg32(c, ((ip[len + 1] >> 3) & 7) - 4); *r = (*r & 0xFFFF00FFu) | v << 8; }
+        return len + 1 + ml;
+    }
+    if (ip[len] == 0x0F && (ip[len + 1] == 0xB6 || ip[len + 1] == 0xB7)) {
+        int ml = decode_modrm(c, ip + len + 2, &is_reg, &regno, &ea);
+        if (is_reg) return 0;
+        *reg32(c, (ip[len + 2] >> 3) & 7) = bda_value(addr, ip[len + 1] == 0xB6 ? 1 : 2);
+        return len + 2 + ml;
+    }
+    gw_log("BIOS data area read at %03lx by unsupported instruction %02x %02x", (unsigned long)addr, ip[0], ip[1]);
+    return 0;
+}
+
 static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
@@ -215,6 +265,10 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
     }
     if (code == EXCEPTION_ACCESS_VIOLATION) {
         ULONG_PTR *info = ep->ExceptionRecord->ExceptionInformation;
+        if (info[0] == 0 && info[1] >= 0x400 && info[1] < 0x500 && (n = emulate_bda_read(c, (uint32_t)info[1]))) {
+            c->Eip += n;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
         gw_log("access violation: %s address %08lx", info[0] == 1 ? "write" : info[0] == 8 ? "exec" : "read",
                (unsigned long)info[1]);
     }

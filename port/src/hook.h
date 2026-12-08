@@ -10,6 +10,11 @@
  * fails loudly instead of corrupting code. */
 void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len);
 
+/* Like hook_jump, but keeps the original callable: returns a trampoline that
+ * runs the first `len` bytes (`prologue`, which must be position-independent
+ * whole instructions, at least 5 bytes) and continues in the original. */
+void *hook_wrap(uint32_t off, void *target, const uint8_t *prologue, int len);
+
 /* Install all replacements for GW.EXE v1.1 */
 void hooks_install(void);
 

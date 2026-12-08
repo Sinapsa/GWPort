@@ -41,3 +41,32 @@ _wct_\name:
         WC_THUNK cd_hook_set_volume, 1
         WC_THUNK cd_hook_get_volume, 0
         WC_THUNK cd_hook_mscdex_version, 0
+
+/* CDECL_THUNK name, nargs  defines _wcs_<name> for game functions that take
+ * their arguments on the stack (Watcom __cdecl): copies the arguments and
+ * preserves ECX/EDX as well, which the original functions did. */
+        .macro CDECL_THUNK name, nargs
+        .globl  _wcs_\name
+_wcs_\name:
+        push    %ecx
+        push    %edx
+        .rept \nargs
+        pushl   (12 + 4 * (\nargs - 1))(%esp)
+        .endr
+        cld
+        call    _\name
+        add     $(4 * \nargs), %esp
+        pop     %edx
+        pop     %ecx
+        ret
+        .endm
+
+        /* video (replaces the library's VGA/VESA screen code) */
+        WC_THUNK vid_find_video_modes, 0
+        WC_THUNK vid_screen_swap, 0
+        WC_THUNK vid_screen_wait_vbi, 0
+        CDECL_THUNK vid_screen_setup_any_mode, 4
+        CDECL_THUNK vid_palette_set, 1
+
+        /* memory pools (mem.c) */
+        WC_THUNK mem_setup_pools, 0

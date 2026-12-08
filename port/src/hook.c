@@ -19,9 +19,31 @@ void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len
     memcpy(p + 1, &rel, 4);
 }
 
+void *hook_wrap(uint32_t off, void *target, const uint8_t *prologue, int len)
+{
+    static uint8_t *pool;
+    static int used;
+    if (!pool) pool = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (len < 5 || used + len + 5 > 4096)
+        gw_fatal("hook_wrap at %06x: bad prologue length", off);
+    uint8_t *t = pool + used;
+    uint8_t *p = (uint8_t *)(uintptr_t)(g_code_base + off);
+    memcpy(t, prologue, len);   /* checked against the code by hook_jump below */
+    int32_t rel = (int32_t)((uintptr_t)(p + len) - (uintptr_t)(t + len + 5));
+    t[len] = 0xE9;
+    memcpy(t + len + 1, &rel, 4);
+    used += (len + 5 + 15) & ~15;
+    hook_jump(off, target, prologue, len);
+    return t;
+}
+
 void cd_hooks_install(void);
+void video_hooks_install(void);
+void mem_hooks_install(void);
 
 void hooks_install(void)
 {
+    mem_hooks_install();
     cd_hooks_install();
+    video_hooks_install();
 }

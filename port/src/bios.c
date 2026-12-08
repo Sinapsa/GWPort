@@ -19,10 +19,10 @@ int bios_int(int num, CONTEXT *c)
         }
         set_ax(c, 0);
         return 1;
-    case 0x33: /* mouse driver: not installed yet */
-        gw_log("int 33h ax=%04x", AX(c));
-        if (AX(c) == 0) set_ax(c, 0);
-        return 1;
+    case 0x33: { /* mouse driver (video.c) */
+        extern int mouse_int33(CONTEXT *c);
+        return mouse_int33(c);
+    }
     case 0x2F:
         gw_log("int 2Fh ax=%04x", AX(c));
         return 1;
@@ -33,7 +33,11 @@ int bios_int(int num, CONTEXT *c)
 int port_in(uint16_t port, int size, uint32_t *value)
 {
     static int logged[0x10000 / 32];
+    extern int video_port_in(uint16_t port, uint32_t *value);
+    extern int input_port_in(uint16_t port, uint32_t *value);
     *value = 0;
+    if (video_port_in(port, value) || input_port_in(port, value))
+        return 1;
     if (port == 0x3DA) {               /* VGA input status: toggle retrace bits */
         static uint8_t t;
         t ^= 0x09;
@@ -50,6 +54,11 @@ int port_in(uint16_t port, int size, uint32_t *value)
 int port_out(uint16_t port, int size, uint32_t value)
 {
     extern void pit_write(uint16_t port, uint8_t v);
+    extern int video_port_out(uint16_t port, uint32_t value);
+    if (video_port_out(port, value))
+        return 1;
+    if (port == 0x61)                   /* keyboard acknowledge / speaker gate */
+        return 1;
     if (port == 0x40 || port == 0x43) {
         pit_write(port, (uint8_t)value);
         return 1;

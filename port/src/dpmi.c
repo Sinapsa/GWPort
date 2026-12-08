@@ -82,6 +82,64 @@ void sel_free(uint16_t sel)
     if (i >= 0) sels[i].used = 0;
 }
 
+/* Conventional ("DOS") memory. Windows keeps no 64 KB unit free below 1 MB
+ * in a 32-bit process, so real low memory can't be had. Blocks come from a
+ * pool elsewhere and get made-up real-mode segments that place them at fake
+ * linear addresses DOS_FAKE_BASE.. (segment << 4, as the game computes it).
+ * dos_fake_to_real() translates those; the game's memory setup is wrapped to
+ * apply it (mem_hooks_install). The selector's base is the real address.
+ * Blocks are paragraph-granular, first fit. */
+#define DOS_MAX_BLOCKS 64
+#define DOS_POOL_SIZE (384u << 10)
+#define DOS_FAKE_BASE 0x20000u
+static uint8_t *dos_pool;
+static uint32_t dos_pool_size;
+static struct { uint32_t off, size; uint16_t sel; } dos_blocks[DOS_MAX_BLOCKS];
+static int dos_nblocks;   /* sorted by off */
+
+static void dos_pool_init(void)
+{
+    static int done;
+    if (done++) return;
+    dos_pool = VirtualAlloc(NULL, DOS_POOL_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    dos_pool_size = dos_pool ? DOS_POOL_SIZE : 0;
+    gw_log("DOS memory: %u KB at %p (seen by the game at %05x)", dos_pool_size >> 10, dos_pool, DOS_FAKE_BASE);
+}
+
+uint32_t dos_fake_to_real(uint32_t linear)
+{
+    if (dos_pool && linear - DOS_FAKE_BASE < dos_pool_size)
+        return (uint32_t)(uintptr_t)dos_pool + (linear - DOS_FAKE_BASE);
+    return linear;
+}
+
+/* returns block index or -1 */
+static int dos_alloc(uint32_t size)
+{
+    uint32_t off = 0;
+    int i;
+    for (i = 0; i <= dos_nblocks; i++) {
+        uint32_t end = i < dos_nblocks ? dos_blocks[i].off : dos_pool_size;
+        if (end - off >= size) break;
+        if (i < dos_nblocks) off = dos_blocks[i].off + dos_blocks[i].size;
+    }
+    if (i > dos_nblocks || dos_nblocks == DOS_MAX_BLOCKS) return -1;
+    memmove(&dos_blocks[i + 1], &dos_blocks[i], (dos_nblocks - i) * sizeof(dos_blocks[0]));
+    dos_nblocks++;
+    dos_blocks[i].off = off;
+    dos_blocks[i].size = size;
+    dos_blocks[i].sel = sel_alloc((uint32_t)(uintptr_t)dos_pool + off, size);
+    memset(dos_pool + off, 0, size);
+    return i;
+}
+
+static int dos_find(uint16_t sel)
+{
+    for (int i = 0; i < dos_nblocks; i++)
+        if (dos_blocks[i].sel == sel) return i;
+    return -1;
+}
+
 static void fail(CONTEXT *c, uint16_t err)
 {
     set_ax(c, err);
@@ -109,17 +167,46 @@ int dpmi_int31(CONTEXT *c)
         set_dx(c, (uint16_t)base);
         return 1;
     }
-    case 0x0100: /* allocate DOS memory: refused. Its users are the original CD-audio,
-                  * sound-driver and IPX code, all of which the port replaces. */
-        static unsigned dos_refusals;
-        if (dos_refusals++ < 3)
-            gw_log("dpmi 0100: DOS memory request of %u paragraphs refused", BX(c));
-        set_bx(c, 0);
-        fail(c, 8);
+    case 0x0100: { /* allocate DOS memory: BX paragraphs -> AX segment, DX selector */
+        dos_pool_init();
+        uint32_t size = (uint32_t)BX(c) << 4;
+        int i = size ? dos_alloc(size) : -1;
+        if (i < 0) {
+            static unsigned refusals;
+            if (refusals++ < 3)
+                { gw_log("dpmi 0100: DOS memory request of %u paragraphs refused", BX(c)); if (BX(c)) gw_backtrace(c); }
+            set_bx(c, 0);
+            fail(c, 8);
+            return 1;
+        }
+        static unsigned granted;
+        if (granted++ < 8)
+            gw_log("dpmi 0100: %u bytes of DOS memory, segment %04x", size, (DOS_FAKE_BASE + dos_blocks[i].off) >> 4);
+        set_ax(c, (uint16_t)((DOS_FAKE_BASE + dos_blocks[i].off) >> 4));
+        set_dx(c, dos_blocks[i].sel);
         return 1;
-    case 0x0101: /* free / resize DOS memory */
-    case 0x0102:
+    }
+    case 0x0101: { /* free DOS memory, selector DX */
+        int i = dos_find(DX(c));
+        if (i >= 0) {
+            sel_free(dos_blocks[i].sel);
+            memmove(&dos_blocks[i], &dos_blocks[i + 1], (dos_nblocks - i - 1) * sizeof(dos_blocks[0]));
+            dos_nblocks--;
+        }
         return 1;
+    }
+    case 0x0102: { /* resize DOS memory: selector DX to BX paragraphs (in place only) */
+        int i = dos_find(DX(c));
+        uint32_t size = (uint32_t)BX(c) << 4;
+        uint32_t limit = i < 0 ? 0 : (i + 1 < dos_nblocks ? dos_blocks[i + 1].off : dos_pool_size) - dos_blocks[i].off;
+        if (i < 0 || size > limit) {
+            set_bx(c, (uint16_t)(limit >> 4));
+            fail(c, 8);
+            return 1;
+        }
+        dos_blocks[i].size = size;
+        return 1;
+    }
     case 0x0300: /* simulate real-mode interrupt BL with register block at ES:EDI */
     case 0x0302: {
         uint8_t *rmi = (uint8_t *)(uintptr_t)c->Edi;

@@ -119,6 +119,7 @@ static void setup_runtime(int argc, char **argv)
     D32(GW_DATA_Envptr) = (uint32_t)(uintptr_t)GetEnvironmentStringsA();
     D16(GW_DATA_Envseg) = g_flat_ds;
     D16(GW_DATA_psp) = g_flat_ds;
+    *(uint16_t *)le_ptr(&img, 1, GW_CODE_saved_ds) = g_flat_ds;
     D16(GW_DATA_no87) = 0;
     D8(GW_DATA_Extender) = 1;      /* Rational DOS/4G */
     D8(GW_DATA_ExtenderSub) = 0;
