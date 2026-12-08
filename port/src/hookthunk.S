@@ -61,18 +61,20 @@ _wcs_\name:
         ret
         .endm
 
-        /* video (replaces the library's VGA/VESA screen code) */
-        WC_THUNK vid_find_video_modes, 0
-        WC_THUNK vid_screen_swap, 0
-        WC_THUNK vid_screen_wait_vbi, 0
-        CDECL_THUNK vid_screen_setup_any_mode, 4
-        CDECL_THUNK vid_palette_set, 1
+        /* EngineRewrite bflibrary x86-win-sdl: screen and palette */
+        WC_THUNK LbScreenFindVideoModes, 0
+        WC_THUNK LbScreenSwap, 0
+        WC_THUNK LbScreenWaitVbi, 0
+        CDECL_THUNK LbScreenSetupAnyMode, 4
+        CDECL_THUNK LbPaletteSet, 1
 
-        /* memory pools (mem.c) */
-        WC_THUNK mem_setup_pools, 0
+        /* VGA window emulation (vga.c) */
         WC_THUNK vid_vesa_set_page, 1
         WC_THUNK vid_blit0, 4
         WC_THUNK vid_blit1, 4
         WC_THUNK vid_blit2, 4
         WC_THUNK vid_blit3, 4
         WC_THUNK vid_blit4, 4
+
+        /* memory pools (mem.c) */
+        WC_THUNK mem_setup_pools, 0

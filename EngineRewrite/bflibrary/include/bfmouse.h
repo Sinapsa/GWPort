@@ -52,14 +52,14 @@ struct mouse_info { // sizeof=4112
 
 typedef struct mouse_info mouse_info;
 
-int LbMousePlace();
-int LbMouseRemove();
+TbResult LbMousePlace(void);
+TbResult LbMouseRemove(void);
 int LbMouseChangeSpriteOffset(unsigned long hsX, unsigned long hsY);
 int LbMouseChangeSprite(struct TbSprite *spr);
 int LbMouseChangeMoveRatio();
 int LbMouseSetup();
 int LbMouseReset();
-int LbMouseSuspend();
+TbResult LbMouseSuspend(void);
 int LbMouseSetWindow();
 int LbMouseSetPosition();
 int LbMouseUpdatePosition();

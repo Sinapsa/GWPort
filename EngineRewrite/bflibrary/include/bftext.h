@@ -36,7 +36,7 @@ struct TbAnyWindow { // sizeof=20
 
 typedef struct TbAnyWindow TbAnyWindow;
 
-int LbTextSetWindow();
+TbResult LbTextSetWindow(long x, long y, long width, long height);
 int LbTextSetJustifyWindow();
 int LbTextSetClipWindow();
 int LbTextStringWidth();

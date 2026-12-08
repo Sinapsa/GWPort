@@ -150,8 +150,16 @@ int main(int argc, char **argv)
         gw_fatal("This GW.EXE is not Gene Wars v1.1.\n\nApply the official 1.1 patch (GWP.EXE + PATCH.EXE) first.");
 
     char err[256];
-    if (le_load("GW.EXE", &img, err, sizeof(err)))
+    extern uint8_t gw_image[];
+    DWORD oldprot;
+    if (!VirtualProtect(gw_image, GW_IMAGE_SIZE, PAGE_EXECUTE_READWRITE, &oldprot))
+        gw_fatal("VirtualProtect of the game image area failed (%lu)", GetLastError());
+    if (le_load("GW.EXE", &img, gw_image, GW_IMAGE_SIZE, err, sizeof(err)))
         gw_fatal("Loading GW.EXE failed: %s", err);
+    if (img.num_objects != 4 || img.obj[0].mem != gw_image + GW_OBJ1_OFFSET ||
+        img.obj[1].mem != gw_image + GW_OBJ2_OFFSET || img.obj[2].mem != gw_image + GW_OBJ3_OFFSET ||
+        img.obj[3].mem != gw_image + GW_OBJ4_OFFSET)
+        gw_fatal("GW.EXE object layout differs from the one the port was linked for");
     gw_log("GW.EXE loaded at %p (%u bytes, %u relocations)", img.block, (unsigned)img.block_size, img.num_fixups);
     for (int i = 0; i < img.num_objects; i++)
         gw_log("  object %d: %p size %06x", i + 1, img.obj[i].mem, img.obj[i].vsize);

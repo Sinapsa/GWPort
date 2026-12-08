@@ -1,25 +1,51 @@
-# Gene Wars native port. Build from an MSYS2 shell with the 32-bit MinGW toolchain:
+# Gene Wars native port. Build from PowerShell (see README) or an MSYS2 shell
+# with the 32-bit MinGW toolchain:
 #   make            (uses C:/msys64/mingw32 and SDL3 from D:/Dev/Tools/sdl3 by default)
+#
+# The executable is the port's runtime glue (port/src) plus the rewritten
+# functions from EngineRewrite, linked to the game's own data and code through
+# symbols generated from docs/gw_v11_symbols.md.
 MINGW   ?= /c/msys64/mingw32
 SDL3    ?= /d/Dev/Tools/sdl3/SDL3-3.4.18/i686-w64-mingw32
+PYTHON  ?= py -3.11
 CC      := $(MINGW)/bin/gcc
+CXX     := $(MINGW)/bin/g++
 BUILD   := ../build
 OUT     := $(BUILD)/gwport.exe
+ER      := ../EngineRewrite
+SYMS    := ../docs/gw_v11_symbols.md
+GEN     := $(BUILD)/gen
 
-CFLAGS  := -pipe -m32 -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -I$(SDL3)/include
-LDFLAGS := -pipe -m32 -g -Wl,--stack,16777216 -Wl,--large-address-aware \
-           -Wl,--image-base,0x20000000 -Wl,--disable-dynamicbase
-LIBS    := -L$(SDL3)/lib -lSDL3 -lwinmm
+CFLAGS   := -pipe -m32 -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -I$(SDL3)/include
+CXXFLAGS := -pipe -m32 -std=gnu++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti \
+            -I$(ER)/bflibrary/include -I$(SDL3)/include
+LDFLAGS  := -pipe -m32 -g -Wl,--stack,16777216 -Wl,--large-address-aware \
+            -Wl,--image-base,0x20000000 -Wl,--disable-dynamicbase
+LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm
 
-SRCS := $(wildcard src/*.c)
+# EngineRewrite sources that hold rewritten functions (the symbol file says
+# which functions each one replaces)
+ER_SRCS := \
+    bflibrary/src/x86-win-sdl/sscreen.cpp \
+    bflibrary/src/x86-win-sdl/spalette.cpp \
+    bflibrary/src/x86-win-sdl/swindows.cpp
+
+SRCS  := $(wildcard src/*.c)
 ASRCS := $(wildcard src/*.S)
-OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst src/%.S,$(BUILD)/obj/%.o,$(ASRCS))
+OBJS  := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst src/%.S,$(BUILD)/obj/%.o,$(ASRCS)) \
+         $(patsubst %.cpp,$(BUILD)/obj/er/%.o,$(ER_SRCS)) $(BUILD)/obj/gwv11_calls.o
 
 all: $(OUT)
 
-$(OUT): $(OBJS)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
+$(OUT): $(OBJS) $(GEN)/gwv11_syms.ld
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(GEN)/gwv11_syms.ld $(LIBS)
 	cp -u $(SDL3)/bin/SDL3.dll $(BUILD)/
+
+$(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S: $(SYMS) ../tools/gen_gwlink.py | $(GEN)
+	$(PYTHON) -I ../tools/gen_gwlink.py $(SYMS) $(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S
+
+$(BUILD)/obj/gwv11_calls.o: $(GEN)/gwv11_calls.S | $(BUILD)/obj
+	$(CC) -pipe -m32 -c -o $@ $<
 
 $(BUILD)/obj/%.o: src/%.c src/*.h | $(BUILD)/obj
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -27,10 +53,14 @@ $(BUILD)/obj/%.o: src/%.c src/*.h | $(BUILD)/obj
 $(BUILD)/obj/%.o: src/%.S | $(BUILD)/obj
 	$(CC) -pipe -m32 -c -o $@ $<
 
-$(BUILD)/obj:
+$(BUILD)/obj/er/%.o: $(ER)/%.cpp $(wildcard $(ER)/bflibrary/include/*.h) $(wildcard $(ER)/bflibrary/src/x86-win-sdl/*.h)
+	mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD)/obj $(GEN):
 	mkdir -p $@
 
 clean:
-	rm -rf $(BUILD)/obj $(OUT)
+	rm -rf $(BUILD)/obj $(GEN) $(OUT)
 
 .PHONY: all clean

@@ -8,7 +8,7 @@
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint16_t rd16(const uint8_t *p) { return p[0] | p[1] << 8; }
 
-int le_load(const char *path, LeImage *img, char *err, size_t errlen)
+int le_load(const char *path, LeImage *img, uint8_t *target, size_t target_size, char *err, size_t errlen)
 {
     memset(img, 0, sizeof(*img));
     FILE *f = fopen(path, "rb");
@@ -67,14 +67,14 @@ int le_load(const char *path, LeImage *img, char *err, size_t errlen)
         if (end > hi) hi = end;
     }
     img->block_size = hi - lo;
-    /* Prefer the original addresses so MAIN.MAP-style addresses match in a debugger. */
-    img->block = VirtualAlloc((void *)(uintptr_t)lo, img->block_size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-    if (!img->block)
-        img->block = VirtualAlloc(NULL, img->block_size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-    if (!img->block) {
-        snprintf(err, errlen, "VirtualAlloc of %u bytes failed", (unsigned)img->block_size);
+    /* The objects go into the caller's area (inside this executable, so the
+     * game's addresses are known at link time - see gwimage.c). */
+    if (img->block_size > target_size) {
+        snprintf(err, errlen, "image needs %u bytes, only %u reserved", (unsigned)img->block_size,
+                 (unsigned)target_size);
         goto out;
     }
+    img->block = target;
     for (uint32_t i = 0; i < nobj; i++)
         img->obj[i].mem = img->block + (img->obj[i].pref_base - lo);
 
@@ -158,7 +158,6 @@ int le_load(const char *path, LeImage *img, char *err, size_t errlen)
 out:
     free(b);
     if (rc && img->block) {
-        VirtualFree(img->block, 0, MEM_RELEASE);
         img->block = NULL;
     }
     return rc;

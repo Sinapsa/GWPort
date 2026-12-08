@@ -79,6 +79,8 @@ enum TbDrawFlags {
     Lb_TEXT_UNDERLNSHADOW  = 0x0800,
 };
 
+#pragma pack(1)
+
 struct DisplayStruct { // sizeof=118
     UBYTE *PhysicalScreen; // offset=0
     UBYTE *WScreen; // offset=4
@@ -135,30 +137,61 @@ struct ScreenModeInfo { // sizeof=38
 
 typedef struct ScreenModeInfo TbScreenModeInfo;
 
-TbResult LbScreenSetup(TbScreenMode mode, TbScreenCoord width, TbScreenCoord height,
-    unsigned char *palette, short buffers_count, TbBool wscreen_vid);
+#pragma pack()
 
-int LbScreenIsModeAvailable();
-int LbScreenSetGraphicsWindow();
+/* Layouts must match GW.EXE v1.1: the port links these to the game's data. */
+#ifdef __cplusplus
+static_assert(sizeof(TbDisplayStruct) == 118, "TbDisplayStruct");
+static_assert(offsetof(TbDisplayStruct, ScreenMode) == 100, "TbDisplayStruct.ScreenMode");
+static_assert(offsetof(TbDisplayStruct, Palette) == 114, "TbDisplayStruct.Palette");
+static_assert(sizeof(TbScreenModeInfo) == 38, "TbScreenModeInfo");
+#else
+_Static_assert(sizeof(TbDisplayStruct) == 118, "TbDisplayStruct");
+_Static_assert(offsetof(TbDisplayStruct, ScreenMode) == 100, "TbDisplayStruct.ScreenMode");
+_Static_assert(offsetof(TbDisplayStruct, Palette) == 114, "TbDisplayStruct.Palette");
+_Static_assert(sizeof(TbScreenModeInfo) == 38, "TbScreenModeInfo");
+#endif
+
+/* gscreen.cpp. Signatures as in GW.EXE v1.1 (Watcom register calling). */
+TbResult LbScreenSetup(TbScreenMode mode, TbScreenCoord width, TbScreenCoord height,
+    unsigned char *palette);
+TbBool LbScreenIsModeAvailable(TbScreenMode mode);
+TbResult LbScreenSetGraphicsWindow(TbScreenCoord x, TbScreenCoord y,
+    TbScreenCoord width, TbScreenCoord height);
 extern TbScreenModeInfo lbScreenModeInfo[];
 extern TbDisplayStruct lbDisplay;
+/** Non-zero once LbScreenFindVideoModes() has filled lbScreenModeInfo[].Available */
+extern int lbScreenModesScanned;
 
-int LbScreenSetupAnyMode();
+/* sscreen.cpp */
+/** Stack (cdecl) arguments in GW.EXE v1.1. */
+TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width,
+    TbScreenCoord height, unsigned char *palette);
 int LbScreenClearGraphicsWindow();
 int LbScreenClear();
-int LbScreenReset();
-int LbScreenLock();
-int LbScreenUnlock();
+TbResult LbScreenReset(void);
+TbResult LbScreenLock(void);
+TbResult LbScreenUnlock(void);
 int LbScreenSetDoubleBuffering();
 int LbScreenSetWScreenInVideo();
 extern int lbScreenDirectAccessActive;
-int LbScreenFindVideoModes();
-int LbScreenSwap();
+/** Non-zero while a screen mode is set up */
+extern int lbScreenInitialised;
+TbResult LbScreenFindVideoModes(void);
+TbResult LbScreenSwap(void);
 int LbScreenSwapBoxClear();
 int LbScreenSwapClear();
 int LbScreenSwapBox();
 int LbScreenDrawHVLineDirect();
-int LbScreenWaitVbi();
+TbResult LbScreenWaitVbi(void);
+
+/* x86-win-sdl additions (no counterpart in the DOS library) */
+
+/** Show the physical screen in the window now. */
+void LbScreenPresent(void);
+/** Called by LbScreenPresent() before it reads the physical screen; lets the
+ * host write back pending video memory (the port's VGA window). */
+extern void (*lbScreenBeforePresent)(void);
 
 #ifdef __cplusplus
 };

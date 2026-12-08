@@ -35,4 +35,13 @@
 #define GW_DATA_bss_start     0x12860
 #define GW_DATA_bss_end       0xa6c50
 
+/* Layout of the loaded image (gw_image in gwimage.c): offsets of the LE
+ * objects from its start, from their link addresses (object 1 at 0x10000).
+ * tools/gen_gwlink.py uses the same values for the linker symbols. */
+#define GW_IMAGE_SIZE   0x1B0000
+#define GW_OBJ1_OFFSET  0x000000   /* code */
+#define GW_OBJ2_OFFSET  0x0E0000
+#define GW_OBJ3_OFFSET  0x0F0000   /* data (DGROUP) */
+#define GW_OBJ4_OFFSET  0x1A0000
+
 #endif

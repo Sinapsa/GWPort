@@ -20,13 +20,14 @@ typedef struct {
     LeObject obj[LE_MAX_OBJECTS];
     int eip_obj;
     uint32_t eip;
-    uint8_t *block;       /* one allocation holding all objects */
+    uint8_t *block;       /* the area holding all objects */
     size_t block_size;
     unsigned num_fixups;
 } LeImage;
 
-/* Loads and relocates. Returns 0 on success; on failure writes a message to err. */
-int le_load(const char *path, LeImage *img, char *err, size_t errlen);
+/* Loads and relocates into target (zeroed, page-aligned, executable).
+ * Returns 0 on success; on failure writes a message to err. */
+int le_load(const char *path, LeImage *img, uint8_t *target, size_t target_size, char *err, size_t errlen);
 
 /* Address of offset `off` in 1-based object `obj` */
 static inline void *le_ptr(const LeImage *img, int obj, uint32_t off)

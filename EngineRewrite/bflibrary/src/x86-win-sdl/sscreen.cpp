@@ -3,13 +3,17 @@
 // Syndicate Wars, Magic Carpet, Genewars or Dungeon Keeper.
 /******************************************************************************/
 /** @file sscreen.cpp
- *     Implementation of related functions.
+ *     Screen setup and output, SDL3 implementation.
  * @par Purpose:
- *     Unknown.
+ *     The physical screen is an 8-bit buffer in memory instead of VGA/VESA
+ *     video memory; LbScreenPresent() shows it in an SDL window through the
+ *     current palette.
  * @par Comment:
- *     None.
- * @author   Tomasz Lis
- * @date     12 Nov 2008 - 05 Nov 2021
+ *     Matches GW.EXE v1.1 behaviour (see docs/gw_v11_symbols.md). Functions
+ *     not rewritten yet are listed at the end of the file; the port uses the
+ *     original code for them.
+ * @author   Tomasz Lis, Gene Wars port contributors
+ * @date     12 Nov 2008 - 08 Dec 2026
  * @par  Copying and copyrights:
  *     This program is free software; you can redistribute it and/or modify
  *     it under the terms of the GNU General Public License as published by
@@ -19,82 +23,200 @@
 /******************************************************************************/
 #include "bfscreen.h"
 
-int LbScreenSetupAnyMode()
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bfmouse.h"
+#include "bfpalette.h"
+#include "bftext.h"
+#include "bfwindows.h"
+#include "sdl_internal.h"
+
+#define MODE_COUNT 28
+
+SDL_Window *lbSdlWindow;
+SDL_Renderer *lbSdlRenderer;
+static SDL_Texture *texture;
+int lbSdlTexWidth, lbSdlTexHeight;
+static unsigned char *physical_buffer;
+
+void (*lbScreenBeforePresent)(void);
+
+/* GWPORT_SHOTS=1: save the screen as shotNN.bmp every 3 seconds, for checking
+ * output without looking at the window. */
+static void debug_shot(int w, int h)
 {
-// code at 0001:000954e0
+    static int enabled = -1, n;
+    static uint64_t last;
+    if (enabled < 0) enabled = getenv("GWPORT_SHOTS") != NULL;
+    if (!enabled || n >= 40) return;
+    uint64_t now = SDL_GetTicks();
+    if (now - last < 3000) return;
+    last = now;
+    SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_XRGB8888);
+    if (!s) return;
+    for (int y = 0; y < h; y++) {
+        uint32_t *dst = (uint32_t *)((uint8_t *)s->pixels + y * s->pitch);
+        for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[physical_buffer[y * w + x]];
+    }
+    char name[32];
+    snprintf(name, sizeof(name), "shot%02d.bmp", n++);
+    SDL_SaveBMP(s, name);
+    SDL_DestroySurface(s);
 }
 
-int LbScreenClearGraphicsWindow()
+void LbScreenPresent(void)
 {
-// code at 0001:000956dc
+    if (lbScreenBeforePresent) lbScreenBeforePresent();
+    if (!lbSdlRenderer || !physical_buffer) return;
+    int w = lbDisplay.PhysicalScreenWidth, h = lbDisplay.PhysicalScreenHeight;
+    if (w <= 0 || h <= 0 || w > LB_SDL_MAX_WIDTH || h > LB_SDL_MAX_HEIGHT) return;
+    if (!texture || lbSdlTexWidth != w || lbSdlTexHeight != h) {
+        if (texture) SDL_DestroyTexture(texture);
+        texture = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+        lbSdlTexWidth = w;
+        lbSdlTexHeight = h;
+        SDL_SetRenderLogicalPresentation(lbSdlRenderer, w, lb_sdl_logical_height(h),
+                                         SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    }
+    void *pixels;
+    int pitch;
+    if (SDL_LockTexture(texture, NULL, &pixels, &pitch)) {
+        const unsigned char *src = physical_buffer;
+        for (int y = 0; y < h; y++) {
+            uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+            for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[src[x]];
+            src += w;
+        }
+        SDL_UnlockTexture(texture);
+    }
+    lbSdlPaletteChanged = 0;
+    debug_shot(w, h);
+    SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
+    SDL_RenderClear(lbSdlRenderer);
+    SDL_RenderTexture(lbSdlRenderer, texture, NULL, NULL);
+    SDL_RenderPresent(lbSdlRenderer);
 }
 
-int LbScreenClear()
+static TbBool open_window(int w, int h)
 {
-// code at 0001:00095728
+    if (lbSdlWindow) return true;
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return false;
+    }
+    /* largest integer scale that fits comfortably on the desktop */
+    int scale = 1, lh = lb_sdl_logical_height(h);
+    const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (dm)
+        while (w * (scale + 1) <= dm->w * 9 / 10 && lh * (scale + 1) <= dm->h * 9 / 10) scale++;
+    lbSdlWindow = SDL_CreateWindow("Gene Wars", w * scale, lh * scale, SDL_WINDOW_RESIZABLE);
+    if (!lbSdlWindow) {
+        fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        return false;
+    }
+    lbSdlRenderer = SDL_CreateRenderer(lbSdlWindow, NULL);
+    if (!lbSdlRenderer) {
+        fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_HideCursor();
+    return true;
 }
 
-int LbScreenReset()
+/** The 8-bit modes VGA/VESA would offer (GW.EXE v1.1 checked VESA for each). */
+TbResult LbScreenFindVideoModes(void)
 {
-// code at 0001:00095754
+    for (int m = 1; m < MODE_COUNT; m++) {
+        TbScreenModeInfo *mi = &lbScreenModeInfo[m];
+        if (mi->Width && mi->BitsPerPixel == 8 && mi->VideoMode &&
+            mi->Width <= LB_SDL_MAX_WIDTH && mi->Height <= LB_SDL_MAX_HEIGHT)
+            mi->Available = 1;
+    }
+    return Lb_SUCCESS;
 }
 
-int LbScreenLock()
+TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width, TbScreenCoord height,
+    unsigned char *palette)
 {
-// code at 0001:000957a0
+    int m = (signed char)mode;
+    if (!lbScreenModesScanned) {
+        lbScreenModesScanned = 1;
+        LbScreenFindVideoModes();
+    }
+    if (m <= 0 || m >= MODE_COUNT || !lbScreenModeInfo[m].Available)
+        return Lb_FAIL;
+    LbMouseSuspend();
+    int pw = lbScreenModeInfo[m].Width, ph = lbScreenModeInfo[m].Height;
+    if (!open_window(pw, ph))
+        return Lb_FAIL;
+    if (!physical_buffer)
+        physical_buffer = (unsigned char *)calloc(1, LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT);
+    if (!(SDL_GetWindowFlags(lbSdlWindow) & SDL_WINDOW_FULLSCREEN)) {
+        int ww, wh, lh = lb_sdl_logical_height(ph);
+        SDL_GetWindowSize(lbSdlWindow, &ww, &wh);
+        if (ww < pw || wh < lh) SDL_SetWindowSize(lbSdlWindow, pw, lh);
+    }
+    memset(physical_buffer, 0, LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT);
+
+    lbDisplay.OldVideoMode = 3;
+    lbDisplay.VesaIsSetUp = 0;           /* linear copies */
+    lbDisplay.PhysicalScreen = physical_buffer;
+    lbDisplay.DrawFlags = 0;
+    lbDisplay.PhysicalScreenWidth = pw;
+    lbDisplay.DrawColour = 0;
+    lbDisplay.PhysicalScreenHeight = ph;
+    lbDisplay.GraphicsScreenWidth = width;
+    lbDisplay.GraphicsScreenHeight = height;
+    lbDisplay.ScreenMode = (UWORD)m;
+    LbScreenSetGraphicsWindow(0, 0, pw, ph);
+    LbTextSetWindow(0, 0, pw, ph);
+    if (palette)
+        LbPaletteSet(palette);
+    lbScreenInitialised = 1;
+    LbScreenPresent();
+    return Lb_SUCCESS;
 }
 
-int LbScreenUnlock()
+/** Work screen -> physical screen -> window */
+TbResult LbScreenSwap(void)
 {
-// code at 0001:000957ac
+    LbMousePlace();
+    if (lbScreenBeforePresent) lbScreenBeforePresent();
+    long n = lbDisplay.GraphicsScreenWidth * lbDisplay.GraphicsScreenHeight;
+    if (physical_buffer && n > 0 && n <= LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT)
+        memcpy(physical_buffer, lbDisplay.WScreen, n);
+    LbMouseRemove();
+    LbScreenPresent();
+    LbWindowsControl();
+    return Lb_SUCCESS;
 }
 
-int LbScreenSetDoubleBuffering()
+/** Waits for the next 70 Hz "retrace". */
+TbResult LbScreenWaitVbi(void)
 {
-// code at 0001:000957b8
+    static uint64_t next;
+    const uint64_t period = 1000000000ull / 70;
+    if (lbSdlPaletteChanged) LbScreenPresent();
+    LbWindowsControl();
+    uint64_t now = SDL_GetTicksNS();
+    if (next < now || next > now + period) next = now;
+    next += period;
+    while ((now = SDL_GetTicksNS()) < next) {
+        uint64_t left = next - now;
+        if (left > 2000000) SDL_DelayNS(left - 1000000);
+    }
+    return Lb_SUCCESS;
 }
 
-int LbScreenSetWScreenInVideo()
-{
-// code at 0001:000957d8
-}
-
-int lbScreenDirectAccessActive;
-
-int LbScreenFindVideoModes()
-{
-// code at 0001:000957f8
-}
-
-int LbScreenSwap()
-{
-// code at 0001:000958b0
-}
-
-int LbScreenSwapBoxClear()
-{
-// code at 0001:00095964
-}
-
-int LbScreenSwapClear()
-{
-// code at 0001:00095b34
-}
-
-int LbScreenSwapBox()
-{
-// code at 0001:00095c38
-}
-
-int LbScreenDrawHVLineDirect()
-{
-// code at 0001:00095dc4
-}
-
-int LbScreenWaitVbi()
-{
-// code at 0001:000961b0
-}
-
+#if 0
+/* Not rewritten yet - the original GW.EXE code is used:
+ * LbScreenClearGraphicsWindow, LbScreenClear, LbScreenReset, LbScreenLock,
+ * LbScreenUnlock, LbScreenSetDoubleBuffering, LbScreenSetWScreenInVideo,
+ * LbScreenSwapBoxClear, LbScreenSwapClear, LbScreenSwapBox,
+ * LbScreenDrawHVLineDirect. */
+#endif
 
 /******************************************************************************/

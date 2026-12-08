@@ -15,12 +15,29 @@ Status values:
 - **verified**: checked by disassembly; the behaviour and signature are understood.
 - **hooked**: entry replaced with a jump to port code (`hook_jump`), and the original is no longer run.
 - **wrapped**: entry redirected to port code that still calls the original through a trampoline (`hook_wrap`).
-- **rewritten**: the whole module is replaced.
+- **rewritten**: replaced by an implementation in EngineRewrite (the path is in Notes) and hooked in. The original is no longer run.
 - **patched**: data or code bytes are written at load time.
+
+**Linking.** The port links EngineRewrite code straight to the game: `tools/gen_gwlink.py` turns this file into linker symbols.
+- Data rows whose Name starts with a C identifier in backticks become `_name = gw_image + 0xF0000 + offset`.
+- Code rows that are *verified* and have a `wc`/`cdecl` signature get a cdecl call stub into the original. EngineRewrite can call those functions by their normal names.
+- Code rows that are hooked, wrapped or rewritten get no stub.
+- Rows marked *guessed* are never linked.
+
+Names here must therefore be the EngineRewrite names, and must not collide with C library names.
 
 Calling conventions:
 - **wc**: Watcom register convention. Arguments go in EAX, EDX, EBX, ECX, the result comes back in EAX, and the function preserves all other registers.
 - **cdecl**: arguments on the stack, caller pops. These functions also preserve ECX/EDX.
+
+## EngineRewrite structs checked against v1.1
+
+| Struct | Header | Size | Status | Notes |
+|---|---|---|---|---|
+| `TbDisplayStruct` | bflibrary/include/bfscreen.h | 118 | verified | It had no `#pragma pack(1)` (Palette would have been at 116); fixed. There are static asserts on the size, ScreenMode @100 and Palette @114. |
+| `TbScreenModeInfo` | bfscreen.h | 38 | verified | Packed now (Available @6). EngineRewrite's `gscreen.cpp` table puts the VESA mode numbers on the 24-bit rows, but v1.1 has them on the 8-bit rows. The port uses the game's own table. |
+
+Prototypes corrected to the v1.1 signatures: LbScreenSetup (4 args, not 6), LbScreenIsModeAvailable, LbScreenSetGraphicsWindow, LbScreenSetupAnyMode, LbScreenFindVideoModes/Swap/WaitVbi/Reset/Lock/Unlock, LbPaletteGet/Set, LbMousePlace/Remove/Suspend, LbTextSetWindow, LbWindowsControl.
 
 ## C runtime / startup
 
@@ -37,7 +54,7 @@ Calling conventions:
 | 0x14ca8 | data | `*SCRATCH` pointer | ptr | patched | Gets an early 8 KB buffer. The original wrote to DOS address 0. |
 | 0x9def6 | code | `int386(int, in, out)` | wc | verified | Watcom. Goes through 0xabb43 `int386x` → the `int N; ret` table at 0xc2392. |
 | 0xb84de / 0xb8510 | code | `_dos_getvect` / `_dos_setvect` | wc | verified | |
-| 0x86c10 | code | `memset(p, v, n)` | wc | verified (by use) | |
+| 0x86c10 | code | `gw_memset(p, v, n)` | wc | verified (by use) | Watcom `memset`. |
 
 ## Memory manager
 
@@ -58,19 +75,20 @@ Calling conventions:
 | Offset | Obj | Name | Signature | Status | Notes |
 |---|---|---|---|---|---|
 | 0x862f0 | code | `LbScreenSetup(mode, w, h, pal)` | wc → calls AnyMode | verified | |
-| 0x86300 | code | `LbScreenIsModeAvailable(mode)` | wc | verified | Scans the modes on first use (flag at 0x9ca54). |
+| 0x86300 | code | `LbScreenIsModeAvailable(mode)` | wc | verified | Scans the modes on first use (`lbScreenModesScanned`). |
+| 0x9ca54 | data | `lbScreenModesScanned` | int | verified | Set once LbScreenFindVideoModes has run. |
 | 0x86338 | code | `LbScreenSetGraphicsWindow(x, y, w, h)` | wc | verified | |
-| 0x8fd40 | code | `LbScreenSetupAnyMode(mode, w, h, pal)` | cdecl | hooked | `video.c`: opens or resizes the SDL window; PhysicalScreen becomes the port's buffer. |
+| 0x8fd40 | code | `LbScreenSetupAnyMode(mode, w, h, pal)` | cdecl | rewritten | ER `bflibrary/src/x86-win-sdl/sscreen.cpp`: opens or resizes the SDL window; PhysicalScreen becomes an SDL-presented buffer. |
 | 0x8ff14 | code | `LbScreenReset()` | wc | verified | int 10h back to the old mode. Harmless, left as is. |
 | 0x8ff60 | code | `LbScreenLock/Unlock` | wc → 1 | verified | |
-| 0x8ff90 | code | `LbScreenFindVideoModes()` | wc | hooked | Marks the 8-bit modes as available. |
-| 0x8ffe0 | code | `LbScreenSwap()` | wc | hooked | MousePlace → copy WScreen → MouseRemove → present → pump input. |
-| 0x907f8 | code | `LbScreenWaitVbi()` | wc | hooked | Presents if the palette changed, pumps input, paces to 70 Hz. |
+| 0x8ff90 | code | `LbScreenFindVideoModes()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: marks the 8-bit modes as available. |
+| 0x8ffe0 | code | `LbScreenSwap()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: MousePlace → copy WScreen → MouseRemove → LbScreenPresent → LbWindowsControl. |
+| 0x907f8 | code | `LbScreenWaitVbi()` | wc | rewritten | ER `x86-win-sdl/sscreen.cpp`: presents if the palette changed, pumps input, paces to 70 Hz. |
 | 0x90090 / 0x90248 / 0x90348 | code | `LbScreenSwapBoxClear` / `SwapClear` / `SwapBox` | | guessed | Not hooked yet. They write to PhysicalScreen (our buffer) but do not present. |
 | 0x93a00 / 0x93ad0 / 0x93ba4 | code | VESA set mode / get info / mode available | | verified (by call site) | No longer reached. |
 | 0x93a5c | code | `LbVesaSetPage(page)` | wc → 1 | hooked | Page in 64 KB units; the current page is at data 0x9f488 (u16) and the granularity at 0x9f48a. The port swaps the emulated VGA window to that bank. |
 | 0x9f488 | data | current VESA page / granularity | u16 + u16 | verified | |
-| 0xaaf10 | code | 3D view window setup (x, y, w, h) | wc | verified (by call site) | Called by SetupAnyMode. |
+| 0xaaf10 | code | `LbTextSetWindow(x, y, w, h)` | wc | verified | Called by SetupAnyMode. Name from the symbol transfer (gtext.cpp, high confidence); it sets the text window at 0xa1438. |
 | 0x9ca58 | data | `lbDisplay` (TbDisplayStruct, 118 bytes) | struct | verified | Layout as in EngineRewrite `bfscreen.h`. |
 | 0x9ca58 | data | `.PhysicalScreen` | u8\* | patched at setup | |
 | 0x9ca5c | data | `.WScreen` | u8\* | verified | |
@@ -86,7 +104,7 @@ Calling conventions:
 | 0x9cabe | data | `.VesaIsSetUp` | u8 | verified | 0 = linear copy in Swap. |
 | 0x9cabf..0x9cac7 | data | mouse button state bytes | u8 | verified | |
 | 0x9cac9 | data | `.DrawColour` | u8 | verified | |
-| 0x9cd30 | data | screen initialised flag | u32 | verified | |
+| 0x9cd30 | data | `lbScreenInitialised` | int | verified | Set by SetupAnyMode, cleared by Reset. |
 | 0x9cd2c | data | `lbScreenDirectAccessActive` | u32 | verified (by use) | |
 | 0x7bac | data | `lbScreenModeInfo[28]` | 38-byte entry {u16 w, u16 h, u16 bpp, i32 available @6, u32 vga mode @10, char desc[24] @14} | verified | 8-bit modes: 1 = 320x200, 10 = 640x400, 13 = 640x480, 16 = 800x600, 19 = 1024x768, 22 = 1280x1024 (listed as 1200x1024). |
 
@@ -111,7 +129,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 | Offset | Obj | Name | Signature | Status | Notes |
 |---|---|---|---|---|---|
-| 0x9deac | code | `LbPaletteSet(pal)` | cdecl → 1 | hooked | 768 bytes, 6-bit components. Other DAC access goes through the emulated ports 0x3C7–0x3C9. |
+| 0x9deac | code | `LbPaletteSet(pal)` | cdecl → 1 | rewritten | ER `x86-win-sdl/spalette.cpp`. 768 bytes, 6-bit components. Other DAC access goes through the emulated ports 0x3C7–0x3C9 (port), which call LbPaletteSetEntry. |
 | 0x926f0 | code | `LbPaletteFade` | | guessed | |
 
 ## Mouse (smouse)

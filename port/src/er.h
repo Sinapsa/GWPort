@@ -1,0 +1,39 @@
+/* Bridge to EngineRewrite for the port's glue files.
+ *
+ * EngineRewrite's bftypes.h (BOOL, BYTE, WORD, LONG...) can't be combined
+ * with <windows.h>, which the DOS-emulation glue needs, so these files use
+ * this header instead: the same functions declared with plain C types. The
+ * prototypes must match bflibrary/include/bf*.h. The game's library data are
+ * reached via game.h offsets (see docs/gw_v11_symbols.md). */
+#ifndef GW_ER_H
+#define GW_ER_H
+
+#include <stdint.h>
+
+/* bfscreen.h */
+void LbScreenPresent(void);
+extern void (*lbScreenBeforePresent)(void);
+int LbScreenSetupAnyMode(int mode, long width, long height, unsigned char *palette);
+int LbScreenFindVideoModes(void);
+int LbScreenSwap(void);
+int LbScreenWaitVbi(void);
+
+/* bfpalette.h */
+int LbPaletteGet(unsigned char *palette);
+int LbPaletteSet(const unsigned char *palette);
+void LbPaletteSetEntry(int index, unsigned char r, unsigned char g, unsigned char b);
+
+/* bfwindows.h */
+int LbWindowsControl(void);
+
+/* lbDisplay fields (TbDisplayStruct at data 0x9ca58) */
+#define LBD_PHYS_SCREEN   0x9ca58
+#define LBD_WSCREEN       0x9ca5c
+#define LBD_PHYS_W        0x9ca70
+#define LBD_PHYS_H        0x9ca74
+#define LBD_GFX_W         0x9ca78
+#define LBD_GFX_H         0x9ca7c
+#define LBD_MMOUSE_X      0x9caa8
+#define LBD_MMOUSE_Y      0x9caac
+
+#endif

@@ -26,7 +26,23 @@
 extern "C" {
 #endif
 
-int LbWindowsControl();
+/** Process window system events; returns 1 normally, 0 when quitting. */
+TbResult LbWindowsControl(void);
+
+/* x86-win-sdl: input events LbWindowsControl() passes on. Implemented by
+ * the keyboard/mouse modules (in the port, for now, by the DOS-level input
+ * glue that feeds the game's own handlers). */
+/** Called at the start of every LbWindowsControl(), before events. */
+void LbInputPoll(void);
+/** Key press/release as a PC set-1 scancode; 0x100 marks E0-prefixed keys.
+ * ascii is the translated character for presses, 0 if none. */
+void LbInputKey(unsigned int set1_code, TbBool pressed, unsigned char ascii);
+/** Pointer position in graphics screen coordinates. */
+void LbInputMouseMove(long x, long y);
+/** button: 0 left, 1 right, 2 middle */
+void LbInputMouseButton(int button, TbBool pressed);
+/** The window was closed. */
+void LbInputQuit(void);
 
 #ifdef __cplusplus
 };

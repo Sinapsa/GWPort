@@ -24,7 +24,9 @@
 extern "C" {
 #endif
 
+#include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 typedef char BYTE;
 typedef char CBYTE;

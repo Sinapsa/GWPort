@@ -39,8 +39,13 @@ int LbPaletteStopOpenFade();
 int LbPaletteFindColour();
 int LbPaletteDraw();
 
-int LbPaletteGet();
-int LbPaletteSet();
+/** Palettes are 256 x RGB, 6 bits per component (VGA DAC values). */
+TbResult LbPaletteGet(unsigned char *palette);
+/** Stack (cdecl) argument in GW.EXE v1.1. */
+TbResult LbPaletteSet(const unsigned char *palette);
+
+/* x86-win-sdl addition: change one DAC entry (VGA port emulation) */
+void LbPaletteSetEntry(int index, unsigned char r, unsigned char g, unsigned char b);
 
 #ifdef __cplusplus
 };
