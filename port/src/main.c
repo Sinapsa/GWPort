@@ -142,6 +142,10 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--game-dir")) game_dir = argv[i + 1];
     if (game_dir && !SetCurrentDirectoryA(game_dir))
         gw_fatal("Cannot open game folder %s", game_dir);
+    /* The game saves to save\saveN.sav but never creates the folder (the DOS
+     * installer did); without it every save fails silently. */
+    if (!CreateDirectoryA("SAVE", NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        gw_log("cannot create the SAVE folder (error %lu)", GetLastError());
 
     logf = fopen("gwport.log", "w");
     if (GetFileAttributesA("GW.EXE") == INVALID_FILE_ATTRIBUTES)

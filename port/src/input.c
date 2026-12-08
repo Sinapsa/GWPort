@@ -206,11 +206,12 @@ static void mouse_send(uint32_t mask, int dx_mickeys, int dy_mickeys)
 
 void LbInputMouseMove(long x, long y)
 {
+    /* The handler REPLACES the pending motion with each event's delta (it does
+     * not add to it): it applies the motion at once unless the cursor is
+     * locked (0x9ee5c or lbScreenDirectAccessActive), and then keeps only the
+     * last event's delta until the game applies it. So the delta must always
+     * be measured from MMouse, never from MMouse + pending. */
     int cx = (int)D32(LBD_MMOUSE_X), cy = (int)D32(LBD_MMOUSE_Y);
-    if (D32(MOUSE_PENDING)) {
-        cx += (int)D32(MOUSE_PENDING_X);
-        cy += (int)D32(MOUSE_PENDING_Y);
-    }
     int rx = (int)D32(MOUSE_RATIO_X), ry = (int)D32(MOUSE_RATIO_Y);
     if (rx <= 0) rx = 1;
     if (ry <= 0) ry = 1;

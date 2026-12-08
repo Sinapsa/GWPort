@@ -147,14 +147,14 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0x91d5c | code | `LbMouseSetWindow(x, y, w, h)` | wc | verified (by call site) | |
 | 0x91da8 | code | `LbMouseSetPosition(x, y)` | wc | verified | |
 | 0x91e34 | code | `LbMouseUpdatePosition()` | wc | verified | Applies pending deltas. |
-| 0x91e74 | code | mouse event handler | int 33h callback, ends in IRETD | verified | AX = event mask, BX = buttons, SI/DI = mickeys (delta against 0x9ee64/66). |
+| 0x91e74 | code | mouse event handler | int 33h callback, ends in IRETD | verified | AX = event mask, BX = buttons, SI/DI = mickeys (delta against 0x9ee64/66). Motion: pending = (delta + remainder 0x9ce20/24) / ratio. It **replaces** pending (no accumulation). If 0x9ee5c == 0 and lbScreenDirectAccessActive == 0, it applies the motion at once (MMouse += pending, clip 0x921d4, redraw cursor 0x9258c/0x92340, LbVesaSetPage back), otherwise it leaves it pending. |
 | 0x921d4 | code | clip to mouse window | wc | verified | |
 | 0x9ce28 | data | `lbMouseInstalled` | u32 | verified | |
 | 0x9de4c / 0x9de50 | data | mickey ratio X/Y | i32 | verified | |
-| 0x9ee5c | data | mouse suspended | u32 | verified | |
+| 0x9ee5c | data | mouse suspended / cursor locked | u32 | verified | While set, motion stays pending (see 0x91e74). |
 | 0x9ee60 | data | int 33h handler installed | u32 | verified | |
 | 0x9ee64 / 0x9ee66 | data | previous mickey SI/DI | i16 | verified | The port zeroes these before each event. |
-| 0x9ee68 / 0x9ee6c / 0x9ee70 | data | pending dx / dy / flag | i32 | verified | |
+| 0x9ee68 / 0x9ee6c / 0x9ee70 | data | pending dx / dy / flag | i32 | verified | Applied by 0x91887 (in LbMouseRemove-like code) and 0x91e34. Each event overwrites it, so the port measures deltas from MMouse only. |
 
 ## Keyboard
 
