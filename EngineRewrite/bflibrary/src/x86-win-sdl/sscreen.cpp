@@ -140,6 +140,7 @@ static TbBool open_window(int w, int h)
         return false;
     }
     SDL_HideCursor();
+    LbMouseSetGrab(lbMouseGrab);
     return true;
 }
 

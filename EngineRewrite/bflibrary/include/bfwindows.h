@@ -32,6 +32,11 @@ TbResult LbWindowsControl(void);
 /* x86-win-sdl: input events LbWindowsControl() passes on. Implemented by
  * the keyboard/mouse modules (in the port, for now, by the DOS-level input
  * glue that feeds the game's own handlers). */
+/** Keep the mouse inside the window (windowed mode; SDL releases it while
+ * the window is not focused). Scroll Lock toggles it. Default on. */
+extern TbBool lbMouseGrab;
+void LbMouseSetGrab(TbBool grab);
+
 /** Called at the start of every LbWindowsControl(), before events. */
 void LbInputPoll(void);
 /** Key press/release as a PC set-1 scancode; 0x100 marks E0-prefixed keys.

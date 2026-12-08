@@ -105,6 +105,14 @@ static unsigned char key_ascii(SDL_Keycode key, unsigned int code)
     return key < 128 ? (unsigned char)key : 0;
 }
 
+TbBool lbMouseGrab = true;
+
+void LbMouseSetGrab(TbBool grab)
+{
+    lbMouseGrab = grab;
+    if (lbSdlWindow) SDL_SetWindowMouseGrab(lbSdlWindow, grab);
+}
+
 TbResult LbWindowsControl(void)
 {
     SDL_Event ev;
@@ -120,6 +128,10 @@ TbResult LbWindowsControl(void)
             if (down && ev.key.scancode == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT)) {
                 if (!ev.key.repeat)
                     SDL_SetWindowFullscreen(lbSdlWindow, !(SDL_GetWindowFlags(lbSdlWindow) & SDL_WINDOW_FULLSCREEN));
+                break;
+            }
+            if (ev.key.scancode == SDL_SCANCODE_SCROLLLOCK) {
+                if (down && !ev.key.repeat) LbMouseSetGrab(!lbMouseGrab);
                 break;
             }
             unsigned int code = set1_code(ev.key.scancode);

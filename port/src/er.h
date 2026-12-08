@@ -28,6 +28,7 @@ void LbPaletteSetEntry(int index, unsigned char r, unsigned char g, unsigned cha
 
 /* bfwindows.h */
 int LbWindowsControl(void);
+extern unsigned char lbMouseGrab; /* TbBool */
 
 /* lbDisplay fields (TbDisplayStruct at data 0x9ca58) */
 #define LBD_PHYS_SCREEN   0x9ca58

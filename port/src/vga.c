@@ -195,6 +195,7 @@ void video_hooks_install(void)
     lbScreenBeforePresent = window_end;
     const char *limit = getenv("GWPORT_FPS_LIMIT");
     if (limit) lbFrameRateLimit = (unsigned)atoi(limit);
+    if (getenv("GWPORT_NOGRAB")) lbMouseGrab = 0;
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];
