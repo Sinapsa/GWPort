@@ -202,6 +202,8 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 | Offset | Obj | Name | Notes |
 |---|---|---|---|
+| 0x14ca0 | data | `b_screen` | u8* | verified | Background (terrain) screen. Allocated at 0x82b71 as GraphicsScreenWidth × Height. Copied whole to WScreen with a 0x4b000 (640×480) length at 0x590e and 0x5a561. |
+| 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
 | 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 
 ## Strings / misc data

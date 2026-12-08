@@ -122,32 +122,57 @@ void LbInputKey(unsigned int set1_code, unsigned char pressed, unsigned char asc
     kb_press_release(set1_code, pressed);
 }
 
-/* GWPORT_KEYS="ms:sc,ms:sc,...": press set-1 scancode sc (hex) ms
- * milliseconds after start and release it 500 ms later. For automated
- * testing. */
+void LbInputMouseMove(long x, long y);
+void LbInputMouseButton(int button, unsigned char pressed);
+
+/* GWPORT_KEYS="ms:sc,ms:cX.Y,ms:mX.Y,...": for automated testing, at ms
+ * milliseconds after start
+ *   sc     press set-1 scancode sc (hex) and release it 500 ms later;
+ *   cX.Y   move the mouse to screen pixel X,Y (decimal) and left-click
+ *          (released 200 ms later);
+ *   mX.Y   move the mouse to X,Y. */
 static void debug_keys(void)
 {
     static const char *p;
-    static int init, held = -1;
+    static int init, held = -1;   /* scancode, or 0x100 = left button */
     static uint64_t release_at;
     if (!init) {
         init = 1;
         p = getenv("GWPORT_KEYS");
     }
     if (held >= 0 && SDL_GetTicks() >= release_at) {
-        LbInputKey((unsigned)held, 0, 0);
+        if (held == 0x100) LbInputMouseButton(0, 0);
+        else LbInputKey((unsigned)held, 0, 0);
         held = -1;
     }
     while (held < 0 && p && *p) {
         unsigned ms, sc;
-        int n;
-        if (sscanf(p, "%u:%x%n", &ms, &sc, &n) != 2) { p = NULL; break; }
+        int x, y, n;
+        char op;
+        if (sscanf(p, "%u:%n", &ms, &n) != 1) { p = NULL; break; }
         if (SDL_GetTicks() < ms) break;
-        gw_log("debug key %02x at %u ms", sc, ms);
-        LbInputKey(sc, 1, sc == 1 ? 27 : sc == 0x1C ? 13 : sc == 0x39 ? ' ' : 0);
-        held = (int)sc;
-        release_at = SDL_GetTicks() + 500;
-        p += n;
+        const char *q = p + n;
+        if ((*q == 'c' || *q == 'm') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
+            op = *q;
+            q += 1 + n;
+            gw_log("debug mouse %c %d,%d at %u ms", op, x, y, ms);
+            LbInputMouseMove(x, y);
+            if (op == 'c') {
+                LbInputMouseButton(0, 1);
+                held = 0x100;
+                release_at = SDL_GetTicks() + 200;
+            }
+        } else if (sscanf(q, "%x%n", &sc, &n) == 1) {
+            q += n;
+            gw_log("debug key %02x at %u ms", sc, ms);
+            LbInputKey(sc, 1, sc == 1 ? 27 : sc == 0x1C ? 13 : sc == 0x39 ? ' ' : 0);
+            held = (int)sc;
+            release_at = SDL_GetTicks() + 500;
+        } else {
+            p = NULL;
+            break;
+        }
+        p = q;
         if (*p == ',') p++;
     }
 }
