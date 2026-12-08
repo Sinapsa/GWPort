@@ -1,0 +1,231 @@
+#include "trap.h"
+
+#include <stdio.h>
+#include <string.h>
+
+uint16_t g_flat_ds;
+uint32_t g_code_base, g_code_size, g_data_base;   /* GW.EXE object 1, for readable crash reports */
+
+void gw_backtrace(CONTEXT *c);
+
+static void dump_context(const char *why, CONTEXT *c)
+{
+    const uint8_t *ip = (const uint8_t *)(uintptr_t)c->Eip;
+    gw_log("%s at eip=%08lx (code+%06lx)  bytes %02x %02x %02x %02x %02x %02x", why, c->Eip,
+           c->Eip - g_code_base, ip[0], ip[1], ip[2], ip[3], ip[4], ip[5]);
+    gw_log("  eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx ebp=%08lx esp=%08lx",
+           c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    gw_backtrace(c);
+}
+
+void gw_backtrace(CONTEXT *c)
+{
+    /* likely return addresses on the stack (values pointing into game code) */
+    const uint32_t *sp = (const uint32_t *)(uintptr_t)c->Esp;
+    char line[512];
+    int n = 0, found = 0;
+    n += snprintf(line + n, sizeof(line) - n, "  stack code refs:");
+    for (int i = 0; i < 256 && found < 12; i++) {
+        uint32_t v = sp[i];
+        if (v - g_code_base < g_code_size) {
+            n += snprintf(line + n, sizeof(line) - n, " +%06x", v - g_code_base);
+            found++;
+        }
+    }
+    gw_log("%s", line);
+}
+
+uint16_t g_virtual_es;
+uint16_t g_result_es;
+
+static uint32_t *reg32(CONTEXT *c, int r)
+{
+    switch (r & 7) {
+    case 0: return (uint32_t *)&c->Eax;
+    case 1: return (uint32_t *)&c->Ecx;
+    case 2: return (uint32_t *)&c->Edx;
+    case 3: return (uint32_t *)&c->Ebx;
+    case 4: return (uint32_t *)&c->Esp;
+    case 5: return (uint32_t *)&c->Ebp;
+    case 6: return (uint32_t *)&c->Esi;
+    default: return (uint32_t *)&c->Edi;
+    }
+}
+
+/* Decode a 32-bit ModRM operand at p. Returns its length (modrm + sib + disp)
+ * and either *is_reg/*regno or the effective address in *ea. */
+static int decode_modrm(CONTEXT *c, const uint8_t *p, int *is_reg, int *regno, uint32_t *ea)
+{
+    uint8_t m = p[0];
+    int mod = m >> 6, rm = m & 7, len = 1;
+    *is_reg = 0;
+    if (mod == 3) {
+        *is_reg = 1;
+        *regno = rm;
+        return 1;
+    }
+    uint32_t addr = 0;
+    if (rm == 4) {
+        uint8_t sib = p[1];
+        len++;
+        int base = sib & 7, idx = (sib >> 3) & 7, scale = sib >> 6;
+        if (idx != 4) addr += *reg32(c, idx) << scale;
+        if (base == 5 && mod == 0) {
+            addr += *(const uint32_t *)(p + len);
+            len += 4;
+        } else {
+            addr += *reg32(c, base);
+        }
+    } else if (rm == 5 && mod == 0) {
+        addr = *(const uint32_t *)(p + 1);
+        len += 4;
+    } else {
+        addr = *reg32(c, rm);
+    }
+    if (mod == 1) { addr += (int8_t)p[len]; len += 1; }
+    else if (mod == 2) { addr += *(const int32_t *)(p + len); len += 4; }
+    *ea = addr;
+    return len;
+}
+
+/* mov Sreg, r/m16 with a selector Windows rejects. Fake selectors loaded into
+ * ES are remembered (for DOS calls that take ES) and ES keeps the flat value. */
+static int emulate_mov_sreg(CONTEXT *c, const uint8_t *ip, int len)
+{
+    int is_reg, regno;
+    uint32_t ea;
+    int sreg = (ip[len + 1] >> 3) & 7;
+    int ml = decode_modrm(c, ip + len + 1, &is_reg, &regno, &ea);
+    uint16_t val = is_reg ? (uint16_t)*reg32(c, regno) : *(const uint16_t *)(uintptr_t)ea;
+    if (sreg == 0 && (sel_is_fake(val) || val == 0)) {
+        g_virtual_es = val;
+        c->SegEs = g_flat_ds;
+        return len + 1 + ml;
+    }
+    gw_log("cannot load selector %04x into segment register %d", val, sreg);
+    return 0;
+}
+
+/* Returns length of emulated instruction, or 0 if not ours. */
+static int emulate(CONTEXT *c)
+{
+    const uint8_t *ip = (const uint8_t *)(uintptr_t)c->Eip;
+    int len = 0;
+    int opsize16 = 0, rep = 0;
+    while (ip[len] == 0x66 || ip[len] == 0xF3 || ip[len] == 0xF2) {
+        if (ip[len] == 0x66) opsize16 = 1;
+        else rep = 1;
+        len++;
+    }
+    uint8_t op = ip[len];
+    int size = (op & 1) ? (opsize16 ? 2 : 4) : 1;
+    uint32_t v;
+
+    switch (op) {
+    case 0x8E: /* mov Sreg, r/m16 */
+        return emulate_mov_sreg(c, ip, len);
+    case 0xCD: { /* int imm8 */
+        int num = ip[len + 1];
+        int ok;
+        uint8_t ah = AH(c);
+        g_result_es = 0;
+        if (num == 0x21) ok = dos_int21(c);
+        else if (num == 0x31) ok = dpmi_int31(c);
+        else ok = bios_int(num, c);
+        if (!ok) {
+            dump_context("unhandled interrupt", c);
+            gw_fatal("Unhandled int %02xh (ax=%04x)", num, AX(c));
+        }
+        int n = len + 2;
+        if (g_result_es) {
+            /* Windows ignores segment register changes made here, so a call
+             * that returns a value in ES (int 21h/35h) also gets the next
+             * instruction emulated if it copies ES: "mov r16/r32, es". */
+            const uint8_t *nx = ip + n;
+            int p = (nx[0] == 0x66) ? 1 : 0;
+            if (nx[p] == 0x8C && (nx[p + 1] & 0xF8) == 0xC0) {
+                uint32_t *r = reg32(c, nx[p + 1] & 7);
+                *r = (*r & 0xFFFF0000u) | g_result_es;
+                n += p + 2;
+            } else {
+                gw_log("int %02xh/%02xh returns ES but caller reads it in an unsupported way", num, ah);
+            }
+        }
+        return n;
+    }
+    case 0xE4: case 0xE5: /* in al/eax, imm8 */
+        port_in(ip[len + 1], size, &v);
+        if (size == 1) set_al(c, (uint8_t)v);
+        else if (size == 2) set_ax(c, (uint16_t)v);
+        else c->Eax = v;
+        return len + 2;
+    case 0xEC: case 0xED: /* in al/eax, dx */
+        port_in(DX(c), size, &v);
+        if (size == 1) set_al(c, (uint8_t)v);
+        else if (size == 2) set_ax(c, (uint16_t)v);
+        else c->Eax = v;
+        return len + 1;
+    case 0xE6: case 0xE7:
+        port_out(ip[len + 1], size, c->Eax);
+        return len + 2;
+    case 0xEE: case 0xEF:
+        port_out(DX(c), size, c->Eax);
+        return len + 1;
+    case 0x6E: case 0x6F: { /* outs */
+        uint32_t n = rep ? c->Ecx : 1;
+        for (; n; n--) {
+            uint32_t val = 0;
+            memcpy(&val, (void *)(uintptr_t)c->Esi, size);
+            port_out(DX(c), size, val);
+            c->Esi += (c->EFlags & 0x400) ? -size : size;
+        }
+        if (rep) c->Ecx = 0;
+        return len + 1;
+    }
+    case 0x6C: case 0x6D: { /* ins */
+        uint32_t n = rep ? c->Ecx : 1;
+        for (; n; n--) {
+            port_in(DX(c), size, &v);
+            memcpy((void *)(uintptr_t)c->Edi, &v, size);
+            c->Edi += (c->EFlags & 0x400) ? -size : size;
+        }
+        if (rep) c->Ecx = 0;
+        return len + 1;
+    }
+    case 0xFA: /* cli */
+    case 0xFB: /* sti */
+        return len + 1;
+    case 0xF4: /* hlt: wait for "interrupt" */
+        Sleep(1);
+        return len + 1;
+    }
+    return 0;
+}
+
+static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
+{
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = ep->ContextRecord;
+    int n = emulate(c);
+    if (n) {
+        c->Eip += n;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code == EXCEPTION_ACCESS_VIOLATION) {
+        ULONG_PTR *info = ep->ExceptionRecord->ExceptionInformation;
+        gw_log("access violation: %s address %08lx", info[0] == 1 ? "write" : info[0] == 8 ? "exec" : "read",
+               (unsigned long)info[1]);
+    }
+    dump_context(code == EXCEPTION_PRIV_INSTRUCTION ? "privileged instruction" : "fault", c);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void trap_install(void)
+{
+    uint16_t ds;
+    __asm__ volatile("mov %%ds, %0" : "=r"(ds));
+    g_flat_ds = ds;
+    AddVectoredExceptionHandler(1, veh);
+}

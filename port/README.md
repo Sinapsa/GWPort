@@ -1,0 +1,61 @@
+# Gene Wars native port (gwport)
+
+Runs the original DOS game natively on 32-bit/64-bit Windows, without DOSBox.
+
+## How it works
+
+`gwport.exe` contains **no original game code or data**. At startup it reads
+the player's own `GW.EXE` (v1.1, verified by size and CRC32), maps its code and
+data into memory and applies its 25,000 relocations (`le.c`). The game code then
+runs directly on the CPU.
+
+Everything DOS-specific traps on Windows and is emulated (`trap.c`):
+
+| What the game does | Where it's handled |
+|---|---|
+| `int 21h` file, memory and vector calls (Watcom C runtime) | `dos.c` |
+| `int 31h` DPMI calls (DOS/4GW extender) | `dpmi.c` |
+| BIOS interrupts and I/O ports | `bios.c` |
+| Timer interrupt (IRQ0) from the programmed PIT rate | `irq.c` |
+| Loading fake selectors into segment registers | `trap.c` |
+
+Watcom's startup code (`cstrt386`) is replaced by `setup_runtime()` in `main.c`.
+
+Higher-level game and library functions are replaced with C code through
+hooks (`hook.c`, `hookthunk.S`), the same approach KeeperFX and swars use. The
+first replaced module is CD audio (`cdaudio.c`): the CD becomes a virtual drive
+`Q:` mapped to the game folder, and the CD music tracks come from `MUSIC\*.mp3`.
+The game's own `config.ini` is never read; the port generates one.
+
+Addresses for GW.EXE v1.1 live in `gwv11.h` and next to the hooks that use them.
+`tools/` has the Python scripts used to analyse GW.EXE (LE parser, MAIN.MAP
+parser, symbol transfer).
+
+## Status
+
+Starts, initialises the C runtime, timer, memory manager and CD check, then
+stops at video setup (VESA). Next: SDL3 replacements for the Bullfrog screen,
+palette, mouse and keyboard functions.
+
+## Building
+
+MSYS2 with the 32-bit MinGW toolchain (`C:\msys64\mingw32`) and the SDL3
+MinGW development package. Run from PowerShell (the MSYS2 shell's temp
+directory setup breaks GCC in some environments):
+
+```
+$env:PATH = "C:\msys64\mingw32\bin;C:\msys64\usr\bin;$env:PATH"
+make -C port
+```
+
+Output: `build\gwport.exe` and `build\SDL3.dll`.
+
+`port\run-test.ps1` builds, runs the port against the game folder for a few
+seconds and prints the log (`gwport.log` in the game folder). `-Trace` logs
+every DOS call.
+
+## Running
+
+Copy `gwport.exe` and `SDL3.dll` into the Gene Wars `GAME` folder (patched to
+v1.1) and run `gwport.exe`, or run it from anywhere with
+`--game-dir <path to GAME>`.
