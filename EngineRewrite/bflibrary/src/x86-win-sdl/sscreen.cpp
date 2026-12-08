@@ -43,6 +43,7 @@ static unsigned char *physical_buffer;
 
 void (*lbScreenBeforePresent)(void);
 unsigned int lbFrameRateLimit = 30;
+TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
 
 void LbScreenLimitFrameRate(void)
@@ -173,6 +174,10 @@ TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width, TbScreenCo
         return Lb_FAIL;
     LbMouseSuspend();
     int pw = lbScreenModeInfo[m].Width, ph = lbScreenModeInfo[m].Height;
+    if (lbScreenGraphicsFollowsMode) {
+        width = pw;
+        height = ph;
+    }
     if (!open_window(pw, ph))
         return Lb_FAIL;
     if (!physical_buffer)

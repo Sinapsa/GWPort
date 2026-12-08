@@ -203,6 +203,9 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | Offset | Obj | Name | Notes |
 |---|---|---|---|
 | 0x14ca0 | data | `b_screen` | u8* | verified | Background (terrain) screen. Allocated at 0x82b71 as GraphicsScreenWidth × Height. Copied whole to WScreen with a 0x4b000 (640×480) length at 0x590e and 0x5a561. |
+| 0xc440 | code | set W_SCREEN/B_SCREEN buffer sizes | wc | verified | size = mode 13 Width × Height × BitsPerPixel / 8 (lbScreenModeInfo[13] at 0x7d9a) → data 0x3578 (B_SCREEN) and 0x4078 (W_SCREEN). |
+| 0x3554 / 0x4054 | data | setup-table records `*B_SCREEN` / `*W_SCREEN` | 44-byte records: name[28], ptr, ?, size, flags | verified | The pointer variables are 0x14ca0 (b_screen) and 0x9ca5c (lbDisplay.WScreen). Other records: `*VESA` (0x9f484, 0x100), `*SCRATCH`, data files. |
+| 0x590e / 0x5a561 | code | `b_screen` → WScreen full copies | inline | verified | Fixed 0x4b000 (640×480) length; widescreen must size these from the screen. |
 | 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
 | 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 

@@ -18,6 +18,7 @@ int LbScreenFindVideoModes(void);
 int LbScreenSwap(void);
 int LbScreenWaitVbi(void);
 extern unsigned int lbFrameRateLimit;
+extern unsigned char lbScreenGraphicsFollowsMode; /* TbBool */
 extern unsigned long lbFrameCount;
 void LbScreenLimitFrameRate(void);
 
@@ -31,6 +32,7 @@ int LbWindowsControl(void);
 extern unsigned char lbMouseGrab; /* TbBool */
 
 /* lbDisplay fields (TbDisplayStruct at data 0x9ca58) */
+#define LB_SCREEN_MODE_INFO 0x7bac  /* TbScreenModeInfo[], 38 bytes each */
 #define LBD_PHYS_SCREEN   0x9ca58
 #define LBD_WSCREEN       0x9ca5c
 #define LBD_PHYS_W        0x9ca70

@@ -191,6 +191,9 @@ TbResult LbScreenWaitVbi(void);
  * game's own blitters); 0 = unlimited. The DOS game was limited by the
  * hardware, and per-frame things (edge scrolling, menu animations) run too
  * fast without it. */
+/** Widescreen experiment: the graphics screen takes the mode's size instead
+ * of the size the game asks for. */
+extern TbBool lbScreenGraphicsFollowsMode;
 extern unsigned int lbFrameRateLimit;
 /** Frames ended so far (calls to LbScreenLimitFrameRate). */
 extern unsigned long lbFrameCount;

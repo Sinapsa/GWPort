@@ -8,6 +8,7 @@
  *     code writes to directly, banked with LbVesaSetPage.
  * The game's own blitters to that window are wrapped so their output is
  * shown. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -203,6 +204,17 @@ void video_hooks_install(void)
     const char *limit = getenv("GWPORT_FPS_LIMIT");
     if (limit) lbFrameRateLimit = (unsigned)atoi(limit);
     if (getenv("GWPORT_NOGRAB")) lbMouseGrab = 0;
+    /* Widescreen experiment: GWPORT_WIDE=WxH makes mode 13 (the game's
+     * 640x480) that size. The game sizes W_SCREEN/B_SCREEN from this entry
+     * (0xc440). */
+    const char *wide = getenv("GWPORT_WIDE");
+    int ww, wh;
+    if (wide && sscanf(wide, "%dx%d", &ww, &wh) == 2) {
+        D16(LB_SCREEN_MODE_INFO + 13 * 38) = (uint16_t)ww;
+        D16(LB_SCREEN_MODE_INFO + 13 * 38 + 2) = (uint16_t)wh;
+        lbScreenGraphicsFollowsMode = 1;
+        gw_log("widescreen experiment: mode 13 = %dx%d", ww, wh);
+    }
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];
