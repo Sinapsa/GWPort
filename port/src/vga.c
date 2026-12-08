@@ -99,8 +99,8 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu)", (lbFrameCount - frames0) / secs,
-               presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4]);
+        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu)",
+               (lbFrameCount - frames0) / secs, presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4]);
         memset(blit_calls, 0, sizeof(blit_calls));
         presents = 0;
         start = now;
@@ -110,7 +110,6 @@ static void count_frame(void)
 
 static void window_end(void)
 {
-    count_frame();
     if (!window_active) return;
     uint32_t len;
     uint8_t *b = bank_ptr(window_page, &len);
@@ -149,6 +148,14 @@ static void window_patch(void)
             gw_fatal("VGA window reference at %06x: unexpected value %08x", window_refs[i], *op);
         *op = (uint32_t)(uintptr_t)vga_window + (*op - 0xA0000);
     }
+}
+
+/* lbScreenBeforePresent: write the mapped bank back before the screen is
+ * shown, and count presents for GWPORT_FPS. */
+static void before_present(void)
+{
+    count_frame();
+    window_end();
 }
 
 /* The game's own blitters to the VGA window: run with the window mapped,
@@ -192,7 +199,7 @@ void video_hooks_install(void)
     hook_jump(0x8ffe0, wct_LbScreenSwap, swap, sizeof(swap));
     hook_jump(0x907f8, wct_LbScreenWaitVbi, vbi, sizeof(vbi));
     hook_jump(0x9deac, wcs_LbPaletteSet, pal, sizeof(pal));
-    lbScreenBeforePresent = window_end;
+    lbScreenBeforePresent = before_present;
     const char *limit = getenv("GWPORT_FPS_LIMIT");
     if (limit) lbFrameRateLimit = (unsigned)atoi(limit);
     if (getenv("GWPORT_NOGRAB")) lbMouseGrab = 0;
