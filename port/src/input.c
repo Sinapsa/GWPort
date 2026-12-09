@@ -301,6 +301,8 @@ void LbInputPoll(void)
     npressed_now = 0;
     for (int i = 0; i < n; i++) kb_code(deferred[i], 0);
     debug_keys();
+    extern void vid_autoload_poll(void);
+    vid_autoload_poll();
 }
 
 /* ---------------------------------------------------------------- mouse */

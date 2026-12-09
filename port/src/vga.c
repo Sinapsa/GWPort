@@ -472,15 +472,62 @@ uint32_t vid_interface_switch(void)
     return in;
 }
 
+/* GWPORT_LOAD=N (1..8): load save slot N at startup without simulated input.
+ * Once the main menu is up, the options screen is requested the way the
+ * menu's Options button and the main loop do it (0x157f0 = the current
+ * interface, 0x157ec = IFCOptions); on the options screen's first update the
+ * gadget hit test answers 4, the Load button, with slot N-1 selected
+ * (this+4). Load then runs the game's own path (IFCOptions::Update 0x5aca7:
+ * save\saveN.sav, Game::Load, level interface). The interface pointers
+ * point at the object's vtable member (+0x130); Update's `this` and the
+ * slot fields are relative to the object itself. */
+#define IFC_CURRENT      0x157e8
+#define IFC_MAIN_MENU    0x84ad8
+#define IFC_OPTIONS      0x86034     /* interface pointer */
+#define IFC_OPTIONS_THIS 0x85f04     /* the IFCOptions object (= pointer - 0x130) */
+static int autoload_slot = -1;   /* 0-based; -1 not read yet */
+static int autoload_state;       /* 0 off, 1 wait for the menu, 2 options requested, 3 done */
+
+void vid_autoload_poll(void);
+void vid_autoload_poll(void)
+{
+    if (autoload_slot == -1) {
+        const char *e = getenv("GWPORT_LOAD");
+        int n = e ? atoi(e) : 0;
+        autoload_slot = n - 1;
+        autoload_state = n >= 1 && n <= 8;
+        if (e && !autoload_state) gw_log("autoload: GWPORT_LOAD=%s is not a slot 1..8", e);
+        if (autoload_slot < 0) autoload_slot = -2;
+    }
+    if (autoload_state != 1 || D32(IFC_CURRENT) != g_data_base + IFC_MAIN_MENU || D32(IFC_PLUG_IN))
+        return;
+    D32(IFC_PULL_OUT) = D32(IFC_CURRENT);
+    D32(IFC_PLUG_IN) = g_data_base + IFC_OPTIONS;
+    autoload_state = 2;
+    gw_log("autoload: main menu up, opening options for slot %d", autoload_slot + 1);
+}
+
 /* ESC closes the options screen like its OK button (gadget 9, which goes
  * back to the interface that opened it). Wraps the gadget hit test in
  * IFCOptions::Update (call at 0x5ab41). Not while a save name is being
  * typed (this+0x126 >= 0), and only after ESC was up once on this screen,
- * so the ESC that opened options does not close it again. */
+ * so the ESC that opened options does not close it again. Also answers
+ * the autoload's Load (above). */
 uint32_t vid_options_hit(uint32_t ifc);
 uint32_t vid_options_hit(uint32_t ifc)
 {
     uint32_t id = GAME_CALL(0x98ed0, ifc, ifc, 0, 0) & 0xffff;
+    if (autoload_state == 2 && ifc == g_data_base + IFC_OPTIONS_THIS) {
+        autoload_state = 3;
+        uint32_t o = IFC_OPTIONS_THIS;
+        if (!D8(o + 0x19 + (uint32_t)autoload_slot)) {
+            gw_log("autoload: save slot %d is empty", autoload_slot + 1);
+        } else {
+            D8(o + 4) = (uint8_t)autoload_slot;
+            gw_log("autoload: loading save slot %d", autoload_slot + 1);
+            return 4;   /* the Load button */
+        }
+    }
     if (!D8(LB_KEY_ON_ESC)) {
         options_esc_armed = 1;
     } else if (options_esc_armed && id > 9 && (int8_t)D8(ifc - g_data_base + 0x126) < 0) {
