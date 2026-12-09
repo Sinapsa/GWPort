@@ -536,6 +536,10 @@ static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t
         /* The full copy (0xc4a0) and the dirty-block copy (0xcfa0) assume
          * 640x480 and VESA banks; copy the whole work screen instead. */
         uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
+        /* a bank still mapped (blit 3, the cursor-only update, maps one) goes
+         * back first: written back at the present, it would put an older
+         * 64 KB band over this frame (black right after a canvas switch) */
+        window_end();
         memcpy((void *)(uintptr_t)D32(LBD_PHYS_SCREEN), (void *)(uintptr_t)D32(LBD_WSCREEN), n);
     } else {
         window_begin();
