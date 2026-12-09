@@ -99,3 +99,6 @@ _wct_vid_setup_vecs:
 
         /* memory pools (mem.c) */
         WC_THUNK mem_setup_pools, 0
+
+        /* functions rewritten in EngineRewrite (er_hooks.c) */
+        WC_THUNK er_DrawSingleColumn, 3

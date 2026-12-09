@@ -49,6 +49,8 @@ def main(md_path, ld_path, asm_path):
         if not m or name.startswith('`.') or not status or status.startswith('guessed'):
             continue
         sym = m.group(1)
+        if name[m.end():].startswith('::'):
+            continue    # C++ member: documented only, never a link symbol
         if sym in seen:
             raise SystemExit(f'{md_path}: symbol {sym} defined twice')
         seen.add(sym)
@@ -82,9 +84,14 @@ def main(md_path, ld_path, asm_path):
                 continue
             # Watcom register convention: args in EAX, EDX, EBX, ECX; the
             # callee preserves everything but EAX. Only EBX needs saving.
+            # Arguments past the fourth go on the stack (pushed last to
+            # first); the Watcom callee pops them.
             f.write('        push    %ebx\n')
+            extra = max(0, nargs - 4)
+            for j in range(nargs - 1, 3, -1):
+                f.write(f'        pushl   {8 + 4 * j + 4 * (nargs - 1 - j)}(%esp)\n')
             for i, reg in enumerate(['eax', 'edx', 'ebx', 'ecx'][:nargs]):
-                f.write(f'        mov     {8 + 4 * i}(%esp), %{reg}\n')
+                f.write(f'        mov     {8 + 4 * i + 4 * extra}(%esp), %{reg}\n')
             f.write(f'        call    {target}\n        pop     %ebx\n        ret\n')
     print(f'gen_gwlink: {len(data)} data symbols, {len(code)} call stubs')
 

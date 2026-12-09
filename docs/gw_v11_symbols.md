@@ -218,19 +218,27 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 | Offset | Obj | Name | Notes |
 |---|---|---|---|
+| 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
+
+## Screen buffers and map display
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
 | 0x14ca0 | data | `b_screen` | u8* | verified | Background (terrain) screen. Allocated at 0x82b71 as GraphicsScreenWidth × Height. Copied whole to WScreen with a 0x4b000 (640×480) length at 0x590e and 0x5a561. |
 | 0xc440 | code | set W_SCREEN/B_SCREEN buffer sizes | wc | verified | size = mode 13 Width × Height × BitsPerPixel / 8 (lbScreenModeInfo[13] at 0x7d9a) → data 0x3578 (B_SCREEN) and 0x4078 (W_SCREEN). |
 | 0x3554 / 0x4054 | data | setup-table records `*B_SCREEN` / `*W_SCREEN` | 44-byte records: name[28], ptr, ?, size, flags | verified | The pointer variables are 0x14ca0 (b_screen) and 0x9ca5c (lbDisplay.WScreen). Other records: `*VESA` (0x9f484, 0x100), `*SCRATCH`, data files. |
-| 0x590e / 0x5a561 | code | `b_screen` → WScreen full copies | inline | verified | Fixed 0x4b000 (640×480) length. 0x590e is in IFCLevel::PlugIn (planet screen), 0x5a561 in the options pull-out. GWPORT_WIDE patches the length to W×H. |
+| 0x590e / 0x5a561 | code | b_screen → WScreen full copies | inline | verified | Fixed 0x4b000 (640×480) length. 0x590e is in IFCLevel::PlugIn (planet screen), 0x5a561 in the options pull-out. GWPORT_WIDE patches the length to W×H. |
 | 0x5b4a | code | IFCLevel::PlugIn: clip window 0,0–639,479 (fields +0x920..+0x92c) | inline | verified | Planet/briefing screen (front end), not the in-game map. |
-| 0x9340 | code | `IFCLevel::calculate_clipping_window` | wc | verified | Clamps the clip rectangle to 0..639 × 0..479. Planet screen. |
+| 0x9340 | code | IFCLevel::calculate_clipping_window | wc | verified | Clamps the clip rectangle to 0..639 × 0..479. Planet screen. |
 | 0x6c610 | code | in-game map draw (per frame) | wc (eax = display object) | guessed | For columns c = (panel ? 4 : 0) .. 19 with flag obj+0x11bd[c] ≠ 0 it calls 0x6c230(obj, c, flag) and clears the flag. Then setup_vecs(WScreen, full screen), and when obj+0x11d5 ≥ 2 a full refresh: clears the 20×15 dirty table 0x9cbf8 (rows of 20, 15 rows, 0x12c bytes). Calls 0xc600, 0x689a0, 0xcae0, 0x69100, 0x69320. |
-| 0x6c590 | code | map column redraw (all flagged columns) | wc | guessed | Same column loop as 0x6c610, without the frame work. |
-| 0x6c230 | code | draw one 32-px map column into the background buffer | wc (obj, col, flag) | guessed | See 0x6c280–0x6c450. |
+| 0x6c590 | code | MapDisplay::DrawRefreshColumns (all flagged columns) | wc | guessed | Same column loop as 0x6c610, without the frame work. |
+| 0x6c230 | code | `MapDisplay::DrawSingleColumn(col, kind)` | wc (eax = MapDisplay*, dl = col, bl = MapRefreshColumn) | rewritten | ER `bio/src/mapdisp.cpp`, hooked in port `er_hooks.c` (GWPORT_NO_ER=1 runs the original). Draws one 32-px map column into b_screen (640-pitch torus): with scroll.y ≠ 0 first the part above the wrap (rows other.y..GraphicsScreenHeight into b_screen + scroll.x), then rows 0..other.y at b_screen + scroll.y×640 + scroll.x. Each part calls setup_vecs (window width 640 when col×32 + scroll.x ≥ GraphicsScreenWidth, else other.x + leftEdge) and draw_delta_column (kind = RC_FLAGS) or draw_column. flags bit 2 is set around the second part. Then marks refresh_HR rows ≥ 2: the ymin/32..ymax/32 rows (RC_FLAGS), else all 15. |
+| 0x55f20 | code | `MapDisplay_draw_column(md, col, y0, y1)` | wc | verified | MapDisplay::draw_column: draws the terrain tiles of a column, rows y0..y1, through the polygon renderer into the setup_vecs window. |
+| 0x565b0 | code | `MapDisplay_draw_delta_column(md, col, y0, y1, ymin, ymax)` | wc + 2 stack args (ymin*, ymax*), ret 8 | verified | MapDisplay::draw_delta_column: redraws only changed tiles and widens *ymin/*ymax to the pixel rows it drew (unchanged when nothing was drawn: 9999 / -9999). |
+| 0x9cbf8 | data | `refresh_HR` | u8[15][20] | verified | Dirty table of 32×32 screen blocks (drawsprr). Values ≥ 2 = copy from b_screen. About 40 users. |
 | — | data | display object fields | | guessed | +0x08/+0x0a view x/y, +0x1d panel width (0 = no panel; the column loop starts at 4 = 128 px when set), +0x33/+0x35 view w/h, +0x11bd u8[20] column redraw flags, +0x11d5 refresh level, +0x11d6 counter. |
 | 0x6c280–0x6c450 | code | in-game terrain tile blit setup | — | guessed | Per 32-px tile: compares col*32 + view_x with GraphicsScreenWidth. Background-buffer address = b_screen + y*640 + x (640 pitch hard-coded). Calls setup_vecs from 0x6c2cc / 0x6c38d / 0x6c43c. The display object has +0x08/+0x0a = view x/y and +0x33/+0x35 = view w/h. |
 | 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
-| 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 
 ## Strings / misc data
 

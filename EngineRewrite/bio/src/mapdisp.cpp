@@ -20,6 +20,39 @@
 
 #include "map.hpp"
 #include "sndsample.hpp"
+#include "data.hpp"
+#include "bfscreen.h"
+#include "drawsprr.h"
+#include "poly.h"
+
+/* Functions of GW.EXE v1.1 that are not rewritten yet; the port links these
+ * names to the original code (docs/gw_v11_symbols.md). */
+extern "C" {
+void MapDisplay_draw_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1);
+void MapDisplay_draw_delta_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1,
+    SLONG *ymin, SLONG *ymax);
+}
+
+void MapDisplay::draw_column(SLONG col, SLONG y0, SLONG y1)
+{
+    MapDisplay_draw_column(this, col, y0, y1);
+}
+
+void MapDisplay::draw_delta_column(SLONG col, SLONG y0, SLONG y1, SLONG &ymin, SLONG &ymax)
+{
+    MapDisplay_draw_delta_column(this, col, y0, y1, &ymin, &ymax);
+}
+
+/** Row width of the background buffer (b_screen); the map wraps around in it. */
+#define BSCREEN_WRAP_WIDTH 640
+
+/** Marks rows first_row..last_row of a refresh_HR column as needing a copy. */
+static void mark_column_refresh(UBYTE col, SLONG first_row, SLONG last_row)
+{
+    for (SLONG row = first_row; row <= last_row; row++)
+        if (refresh_HR[row][col] <= 2)
+            refresh_HR[row][col] = 2;
+}
 
 BBOOL MapDisplay::CanSelectThing()
 {
@@ -180,9 +213,59 @@ void MapDisplay::ProjectCircle(XY cor1, ULONG cor2, UBYTE arg3, MySprite *arg4, 
 // code at 0001:00055946
 }
 
-void MapDisplay::DrawSingleColumn(UBYTE arg1, MapRefreshColumn arg2)
+/** Draws one 32-pixel map column into the background buffer. The buffer
+ * wraps around: scroll is the position of the view's top left corner in it,
+ * so a column may be drawn in two parts (rows from scroll.y down, then the
+ * rows that wrapped to the top). RC_FLAGS redraws only the changed parts
+ * (draw_delta_column reports the rows), otherwise the whole column.
+ * GW.EXE v1.1 0x6c230. */
+void MapDisplay::DrawSingleColumn(UBYTE col, MapRefreshColumn kind)
 {
-// code at 0001:00055b49
+    SLONG ymin = 9999, ymax = -9999;
+    UBYTE c = (leftEdge == 0) ? col : (UBYTE)(col - 4);
+    SLONG gw = lbDisplay.GraphicsScreenWidth, gh = lbDisplay.GraphicsScreenHeight;
+
+    for (int part = (scroll.y != 0) ? 0 : 1; part < 2; part++) {
+        SLONG x = c * 32 + scroll.x;
+        SLONG row = (part == 0) ? 0 : scroll.y;
+        unsigned char *screen;
+        SLONG width;
+        if (x >= gw) {
+            screen = b_screen + row * BSCREEN_WRAP_WIDTH + (scroll.x - BSCREEN_WRAP_WIDTH);
+            width = BSCREEN_WRAP_WIDTH;
+        } else {
+            screen = b_screen + row * BSCREEN_WRAP_WIDTH + (scroll.x - (SLONG)leftEdge);
+            width = other.x + (SLONG)leftEdge;
+        }
+        if (part == 0) {
+            /* map rows other.y..gh-1 wrapped to the top of the buffer */
+            setup_vecs(screen, 0, 0, width, scroll.y);
+            if (kind == RC_FLAGS)
+                draw_delta_column(col, other.y, gh, ymin, ymax);
+            else
+                draw_column(col, other.y, gh);
+        } else {
+            setup_vecs(screen, 0, 0, width, other.y);
+            flags |= 4;
+            if (kind == RC_FLAGS)
+                draw_delta_column(col, 0, other.y, ymin, ymax);
+            else
+                draw_column(col, 0, other.y);
+        }
+    }
+    flags &= ~4;
+
+    if (kind != RC_FLAGS) {
+        mark_column_refresh(col, 0, 14);
+        return;
+    }
+    if (ymax == -9999)
+        return;
+    SLONG last = ymax / 32, first = ymin / 32;
+    if (last > 14) last = 14;
+    if (first < 0) first = 0;
+    if (first <= last)
+        mark_column_refresh(col, first, last);
 }
 
 void MapDisplay::DrawRefreshColumns()
@@ -200,15 +283,8 @@ void MapDisplay::ResetForPullOut()
 // code at 0001:000561ec
 }
 
-void MapDisplay::draw_column(SLONG arg1, SLONG arg2, SLONG arg3)
-{
-// code at 0001:0004ab0b
-}
-
-void MapDisplay::draw_delta_column(SLONG arg1, SLONG arg2, SLONG arg3, SLONG &arg4, SLONG &arg5)
-{
-// code at 0001:0004b3be
-}
+/* draw_column / draw_delta_column: see the forwarders to the v1.1 code
+ * near the top of this file (0x55f20 / 0x565b0). */
 
 char unsigned MapDisplay::IsFullScreen()
 {
@@ -316,3 +392,10 @@ BBOOL MapDisplay::IsExploredTerrainInView()
 }*/
 
 /******************************************************************************/
+
+/* Entry points for the port's hooks (GW.EXE calls these with Watcom
+ * register arguments through thunks). */
+extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind)
+{
+    md->DrawSingleColumn(col, (MapRefreshColumn)kind);
+}

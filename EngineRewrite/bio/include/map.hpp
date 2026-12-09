@@ -27,7 +27,10 @@ class GridTile;
 class Planet;
 class Thing;
 
-enum MapRefreshColumn { // type=int8_t
+/* Layouts must match GW.EXE v1.1 (Watcom, byte-packed). */
+#pragma pack(push, 1)
+
+enum MapRefreshColumn : SBYTE { // type=int8_t (GW.EXE v1.1: 1 byte)
     RC_NODRAW = 0,
     RC_FLAGS,
     RC_WHOLE,
@@ -94,6 +97,8 @@ public:
     void SetNewTop(UBYTE arg1, UBYTE arg2);
     void SetNewXlatedTop(UBYTE arg1, UBYTE arg2);
 };
+
+#pragma pack(pop)
 
 #endif // BIO_MAP_HPP_
 /******************************************************************************/

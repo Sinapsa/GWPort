@@ -19,6 +19,8 @@
 #ifndef BIO_MAPDISP_HPP_
 #define BIO_MAPDISP_HPP_
 
+#include <stddef.h>
+
 #include "bftypes.h"
 #include "myspr.h"
 #include "pixbuf.h"
@@ -28,7 +30,13 @@
 class Thing;
 class GridTile;
 
-class MapDisplay { // sizeof=217
+/* Layout must match GW.EXE v1.1 (Watcom, byte-packed). */
+class MapDisplay;
+extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
+
+#pragma pack(push, 1)
+
+class MapDisplay { // sizeof=4569
 public:
     XY win; // offset=0
     XY oldWin; // offset=4
@@ -105,13 +113,23 @@ private:
     void DrawBottomRow(SWORD arg1);
     void DrawLeftColumn(UBYTE arg1);
     void DrawRightColumn(UBYTE arg1);
-    void DrawSingleColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain
+    void DrawSingleColumn(UBYTE col, MapRefreshColumn kind); // verified v1.1 0x6c230
+    friend void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
     void DrawRefreshColumns();
     BBOOL RegisterPoint(XY cor1, SBYTE arg2);
     void SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain
     void SelectAmbientSound();
     void RegisterFoundationGrid(XY cor1, UBYTE arg2);
 };
+
+#pragma pack(pop)
+
+static_assert(offsetof(MapDisplay, scroll) == 8, "MapDisplay.scroll");
+static_assert(offsetof(MapDisplay, leftEdge) == 0x1d, "MapDisplay.leftEdge");
+static_assert(offsetof(MapDisplay, other) == 0x33, "MapDisplay.other");
+static_assert(offsetof(MapDisplay, refreshColumns) == 0x11bd, "MapDisplay.refreshColumns");
+static_assert(offsetof(MapDisplay, scrollCount) == 0x11d5, "MapDisplay.scrollCount");
+static_assert(sizeof(MapDisplay) == 4569, "MapDisplay");
 
 #endif // BIO_MAPDISP_HPP_
 /******************************************************************************/

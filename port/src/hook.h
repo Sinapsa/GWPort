@@ -16,6 +16,10 @@ void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len
  * relocation and patching) and continues in the original. */
 void *hook_wrap(uint32_t off, void *target, int len, const uint8_t *expect, int expect_len);
 
+/* Functions rewritten in EngineRewrite (er_hooks.c): call counters */
+enum { ER_DRAW_SINGLE_COLUMN, ER_HOOK_COUNT };
+extern unsigned long er_calls[ER_HOOK_COUNT];
+
 /* Install all replacements for GW.EXE v1.1 */
 void hooks_install(void);
 

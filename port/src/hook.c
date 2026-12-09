@@ -43,10 +43,12 @@ void *hook_wrap(uint32_t off, void *target, int len, const uint8_t *expect, int 
 void cd_hooks_install(void);
 void video_hooks_install(void);
 void mem_hooks_install(void);
+void er_hooks_install(void);
 
 void hooks_install(void)
 {
     mem_hooks_install();
     cd_hooks_install();
     video_hooks_install();
+    er_hooks_install();
 }

@@ -8,6 +8,7 @@
  * shrinks to nothing. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <SDL3/SDL.h>
 
@@ -128,13 +129,31 @@ void LbInputMouseButton(int button, unsigned char pressed);
 /* GWPORT_KEYS="ms:sc,ms:cX.Y,ms:mX.Y,...": for automated testing, at ms
  * milliseconds after start
  *   sc     press set-1 scancode sc (hex) and release it 500 ms later;
+ *          "mod+sc" holds mod too (2a+2c = Shift+Z), "sc/N" holds N ms;
  *   cX.Y   move the mouse to screen pixel X,Y (decimal) and left-click
  *          (released 200 ms later);
  *   mX.Y   move the mouse to X,Y. */
+/* ASCII for a set-1 scancode as typed on a US keyboard (0 if none) */
+static unsigned char debug_key_ascii(unsigned sc, int shift)
+{
+    static const char *rows[] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
+    static const unsigned first[] = {0x02, 0x10, 0x1e, 0x2c};
+    if (sc == 0x01) return 27;
+    if (sc == 0x1C) return 13;
+    if (sc == 0x39) return ' ';
+    for (int r = 0; r < 4; r++)
+        if (sc >= first[r] && sc < first[r] + strlen(rows[r])) {
+            char ch = rows[r][sc - first[r]];
+            return (unsigned char)(shift && ch >= 'a' ? ch - 32 : ch);
+        }
+    return 0;
+}
+
 static void debug_keys(void)
 {
     static const char *p;
     static int init, held = -1;   /* scancode, or 0x100 = left button */
+    static int held_mod = -1;     /* first key of a chord (e.g. Shift) */
     static uint64_t release_at;
     if (!init) {
         init = 1;
@@ -143,10 +162,11 @@ static void debug_keys(void)
     if (held >= 0 && SDL_GetTicks() >= release_at) {
         if (held == 0x100) LbInputMouseButton(0, 0);
         else LbInputKey((unsigned)held, 0, 0);
-        held = -1;
+        if (held_mod >= 0) LbInputKey((unsigned)held_mod, 0, 0);
+        held = held_mod = -1;
     }
     while (held < 0 && p && *p) {
-        unsigned ms, sc;
+        unsigned ms, sc, sc2, hold = 500;
         int x, y, n;
         char op;
         if (sscanf(p, "%u:%n", &ms, &n) != 1) { p = NULL; break; }
@@ -163,11 +183,20 @@ static void debug_keys(void)
                 release_at = SDL_GetTicks() + 200;
             }
         } else if (sscanf(q, "%x%n", &sc, &n) == 1) {
+            /* "sc", "mod+sc" (chord) and an optional "/ms" hold time */
             q += n;
+            if (*q == '+' && sscanf(q + 1, "%x%n", &sc2, &n) == 1) {
+                q += 1 + n;
+                LbInputKey(sc, 1, 0);
+                held_mod = (int)sc;
+                sc = sc2;
+            }
+            if (*q == '/' && sscanf(q + 1, "%u%n", &hold, &n) == 1)
+                q += 1 + n;
             gw_log("debug key %02x at %u ms", sc, ms);
-            LbInputKey(sc, 1, sc == 1 ? 27 : sc == 0x1C ? 13 : sc == 0x39 ? ' ' : 0);
+            LbInputKey(sc, 1, debug_key_ascii(sc, held_mod == 0x2a || held_mod == 0x36));
             held = (int)sc;
-            release_at = SDL_GetTicks() + 500;
+            release_at = SDL_GetTicks() + hold;
         } else {
             p = NULL;
             break;

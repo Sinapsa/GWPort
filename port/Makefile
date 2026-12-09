@@ -28,7 +28,7 @@ LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm
 ER_SRCS := \
     bflibrary/src/x86-win-sdl/sscreen.cpp \
     bflibrary/src/x86-win-sdl/spalette.cpp \
-    bflibrary/src/x86-win-sdl/swindows.cpp
+    bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp
 ER_CSRCS :=     bflibrary/src/general/poly_setup.c
 
 SRCS  := $(wildcard src/*.c)
@@ -53,6 +53,10 @@ $(BUILD)/obj/%.o: src/%.c src/*.h | $(BUILD)/obj
 
 $(BUILD)/obj/%.o: src/%.S | $(BUILD)/obj
 	$(CC) -pipe -m32 -c -o $@ $<
+
+# bio (game classes) needs the other EngineRewrite libraries' headers; most of
+# its functions are still empty stubs, hence -Wno-return-type
+$(BUILD)/obj/er/bio/%.o: CXXFLAGS += -I$(ER)/bio/include -I$(ER)/bfmydraw/include     -I$(ER)/bfsoundlib/include -I$(ER)/bfnet2lib/include -I$(ER)/smacklib/include     -Wno-return-type -Wno-overloaded-virtual
 
 $(BUILD)/obj/er/%.o: $(ER)/%.cpp $(wildcard $(ER)/bflibrary/include/*.h) $(wildcard $(ER)/bflibrary/src/x86-win-sdl/*.h)
 	mkdir -p $(dir $@)
