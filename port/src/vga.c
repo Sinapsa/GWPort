@@ -522,7 +522,16 @@ void video_hooks_install(void)
      * (0xc440). */
     const char *wide = getenv("GWPORT_WIDE");
     int ww = 640, wh = 480;
-    if (wide && sscanf(wide, "%dx%d", &ww, &wh) == 2 && ww >= 640 && wh >= 480) {
+    int wide_ok = wide && sscanf(wide, "%dx%d", &ww, &wh) == 2 && ww >= 640 && wh >= 480;
+    if (wide_ok && (ww > 3840 || wh > 2160)) {   /* LB_SDL_MAX_WIDTH/HEIGHT */
+        gw_log("GWPORT_WIDE=%s: over 3840x2160, ignored", wide);
+        wide_ok = 0;
+    }
+    if (!wide_ok) {
+        ww = 640;
+        wh = 480;
+    }
+    if (wide_ok) {
         wide_w = ww;
         wide_h = wh;
         D16(LB_SCREEN_MODE_INFO + 13 * 38) = (uint16_t)ww;

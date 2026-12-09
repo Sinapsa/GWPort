@@ -18,8 +18,8 @@
 #include <SDL3/SDL.h>
 #include <stdint.h>
 
-#define LB_SDL_MAX_WIDTH  1600
-#define LB_SDL_MAX_HEIGHT 1200
+#define LB_SDL_MAX_WIDTH  3840   /* UHD */
+#define LB_SDL_MAX_HEIGHT 2160
 
 extern SDL_Window *lbSdlWindow;
 extern SDL_Renderer *lbSdlRenderer;

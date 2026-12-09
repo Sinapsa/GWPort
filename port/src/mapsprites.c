@@ -27,7 +27,7 @@
 #define MAP_DISPLAY       0x6cd70   /* data offset of the mapDisplay object */
 #define MD_BUCKETS        0xa3b     /* MapBucketThing *buckets[480] */
 #define MD_BUCKETS_END    0x11bb    /* numBucketThings, right after the array */
-#define MAX_BUCKETS       2048
+#define MAX_BUCKETS       2160   /* screen rows, up to UHD */
 
 static uint32_t map_buckets[MAX_BUCKETS];   /* MapBucketThing * */
 
@@ -79,6 +79,16 @@ uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     return GAME_CALL(0x86338, x - (uint32_t)map_strip_dx, y, w + (uint32_t)map_strip_dx, h);
+}
+
+/* The same for windows a thing's Draw sets itself, but only during a strip
+ * pass (the current window starts at x = 0); elsewhere unchanged. */
+uint32_t map_strip_window_thing(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+uint32_t map_strip_window_thing(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    if (map_strip_dx > 0 && D32(0x9ca80) == 0 && (int32_t)x == map_strip_dx)
+        return map_strip_window(x, y, w, h);
+    return GAME_CALL(0x86338, x, y, w, h);
 }
 
 /* The leaf sprite drawers, relative to the graphics window: 0x88fb0
@@ -197,6 +207,18 @@ static void strip_install(void)
     /* their graphics window (leftEdge, 0, W - leftEdge, H) */
     hook_call(0x69121, wct_map_strip_window, 0x86338);
     hook_call(0x69341, wct_map_strip_window, 0x86338);
+    /* A building's own Draw (the 0x75xxx thing drawer) sets absolute windows
+     * at leftEdge: (leftEdge, 0, W - leftEdge, rows) to clip a building that
+     * is rising out of the ground or sinking, then (leftEdge, 0, W, H) to
+     * restore. Inside a strip pass that moved every later sprite right by
+     * leftEdge (bugs.md: monolith spawn, building destroyed). */
+    extern char wct_map_strip_window_thing[];
+    static const uint32_t thing_windows[] = {0x753f0, 0x754c7, 0x75f76, 0x760bc};
+    for (unsigned i = 0; i < sizeof thing_windows / sizeof thing_windows[0]; i++)
+        hook_call(thing_windows[i], wct_map_strip_window_thing, 0x86338);
+    /* ...and the rising building's clip height is capped at row 479 */
+    patch32(0x75f59, 479, (uint32_t)(map_os_h - 1));
+    patch32(0x75f60, 479, (uint32_t)(map_os_h - 1));
 }
 
 static void patch16_data(uint32_t off, uint16_t expect, uint16_t value)
@@ -251,6 +273,22 @@ void map_sprites_install(int width, int height)
     patch32(0x54770, 480, (uint32_t)height);
     patch32(0x54813, 640, (uint32_t)width);
     patch32(0x5480e, 480, (uint32_t)height);
+
+    /* the panel's building menu (0x10265): clip window (55, 165, 640, 480)
+     * while drawing, then reset to 640 x 480 at 0x10459. That reset clipped
+     * the "LEVEL COMPLETE. PRESS RETURN" message drawn later at x = 640. */
+    patch32(0x10266, 480, (uint32_t)height);
+    patch32(0x1026b, 640, (uint32_t)width);
+    patch32(0x1045a, 480, (uint32_t)height);
+    patch32(0x1045f, 640, (uint32_t)width);
+    /* The other 640 / 480 arguments of 0x5ee60 (0x5ee60 clamps to the
+     * graphics screen, so these are no-ops on 640x480 screens). Untested:
+     * 0x62056 (444, 0, 58, 480), a column in an unidentified screen;
+     * 0x84e64 / 0x84e70 (0, 0, 640, 480), unidentified, looks like level
+     * setup (the 0x9a908 call between keeps ecx). */
+    patch32(0x62057, 480, (uint32_t)height);
+    patch32(0x84e65, 480, (uint32_t)height);
+    patch32(0x84e71, 640, (uint32_t)width);
 
     map_os_w = width;
     map_os_h = height;
