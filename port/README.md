@@ -65,7 +65,8 @@ v1.1) and run `gwport.exe`, or run it from anywhere with
 `GWPort\` at the repository root (not committed) is a copy of the Gene Wars
 v1.1 CD with only the files the port uses; `play.ps1` and `run-test.ps1` run
 against `GWPort\GAME` by default (`-GameDir` to change it). The untouched
-original stays in `Genewars-DOS-EN\Gene_Wars_ISO`. Left out of the copy:
+original CD stays in `references\Gene_Wars_ISO` (not committed either); files
+needed later are copied over from there. Left out of the copy:
 
 - the installer (`INSTALL\`, `INSTALL.EXE`, `README.TXT`), the patch readmes
   (`readp1*.txt`) and the pre-patch backup;
