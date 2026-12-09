@@ -218,6 +218,29 @@ static void debug_keys(void)
             glide_t0 = SDL_GetTicks();
             glide_ms = sc ? sc : 1;
             glide_on = 1;
+        } else if ((*q == 'P' || *q == 'R') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
+            /* press / release the left button with the real pointer at window X,Y:
+             * an SDL event, through the window mapping like a real click */
+            op = *q;
+            q += 1 + n;
+            gw_log("debug mouse (window) %c %d,%d at %u ms", op, x, y, ms);
+            int nwin = 0;
+            SDL_Window **wins = SDL_GetWindows(&nwin);
+            if (wins && nwin > 0) {
+                lbMouseScripted = 0;
+                SDL_WarpMouseInWindow(wins[0], (float)x, (float)y);
+                SDL_Event ev;
+                SDL_zero(ev);
+                ev.type = op == 'P' ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                ev.button.windowID = SDL_GetWindowID(wins[0]);
+                ev.button.button = SDL_BUTTON_LEFT;
+                ev.button.down = op == 'P';
+                ev.button.clicks = 1;
+                ev.button.x = (float)x;
+                ev.button.y = (float)y;
+                SDL_PushEvent(&ev);
+            }
+            SDL_free(wins);
         } else if ((*q == 'p' || *q == 'r') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
             op = *q;   /* press / release the left button at X,Y (drags) */
             q += 1 + n;

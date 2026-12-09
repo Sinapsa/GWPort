@@ -71,12 +71,17 @@ static unsigned int set1_code(SDL_Scancode s)
     }
 }
 
+/** Buttons held, and the layer (GUI / map) the first of them was pressed on:
+ * until all are released the pointer stays in that layer's coordinates, so a
+ * drag from the map over the panel does not jump to panel coordinates. */
+static int mouse_held, mouse_held_layer = LB_SDL_LAYER_ANY, mouse_last_layer = LB_SDL_LAYER_MAP;
+
 /** Window coordinates -> graphics screen coordinates */
 static void mouse_to_screen(float wx, float wy)
 {
     if (!lbSdlRenderer || !lbSdlTexWidth) return;
     long tx, ty;
-    lb_sdl_window_to_screen(wx, wy, &tx, &ty);
+    mouse_last_layer = lb_sdl_window_to_screen(wx, wy, &tx, &ty, mouse_held ? mouse_held_layer : LB_SDL_LAYER_ANY);
     long gw = lbDisplay.GraphicsScreenWidth, gh = lbDisplay.GraphicsScreenHeight;
     if (gw > 0 && gh > 0 && (gw != lbSdlTexWidth || gh != lbSdlTexHeight)) {
         tx = tx * gw / lbSdlTexWidth;
@@ -160,6 +165,11 @@ TbResult LbWindowsControl(void)
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
             mouse_to_screen(ev.button.x, ev.button.y);
+            if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                if (!mouse_held) mouse_held_layer = mouse_last_layer;
+                mouse_held |= 1 << (ev.button.button & 31);
+            } else
+                mouse_held &= ~(1 << (ev.button.button & 31));
             mouse_button(ev.button.button, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
             break;
         }

@@ -251,24 +251,32 @@ void LbScreenPresent(void)
 /* Window coordinates -> physical screen pixel, through the last frame's
  * layout: the GUI layer where it has a pixel, else the (cropped) screen. A
  * point on the area's edge maps to the screen's edge, so edge scrolling still
- * works when the view is cropped. */
-void lb_sdl_window_to_screen(float wx, float wy, long *x, long *y)
+ * works when the view is cropped. `layer` forces one layer (LB_SDL_LAYER_MAP /
+ * _GUI, e.g. while a button is held: a drag that starts on the map stays in
+ * map coordinates over the panel) or is LB_SDL_LAYER_ANY. Returns the layer
+ * used. */
+int lb_sdl_window_to_screen(float wx, float wy, long *x, long *y, int layer)
 {
     float px, py;
     SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &px, &py);
-    if (last_gui_w > 0 && px >= last_gui.x && py >= last_gui.y
-        && px < last_gui.x + last_gui.w && py < last_gui.y + last_gui.h) {
-        long gx = (long)((px - last_gui.x) / last_gui_scale), gy = (long)((py - last_gui.y) / last_gui_scale);
+    if (last_gui_w > 0 && layer != LB_SDL_LAYER_MAP) {
+        long gx = (long)SDL_floorf((px - last_gui.x) / last_gui_scale);
+        long gy = (long)SDL_floorf((py - last_gui.y) / last_gui_scale);
+        if (layer == LB_SDL_LAYER_GUI) {
+            *x = gx < 0 ? 0 : gx >= last_gui_w ? last_gui_w - 1 : gx;
+            *y = gy < 0 ? 0 : gy >= last_gui_h ? last_gui_h - 1 : gy;
+            return LB_SDL_LAYER_GUI;
+        }
         if (gx >= 0 && gy >= 0 && gx < last_gui_w && gy < last_gui_h && last_gui_mask[gy * last_gui_w + gx]) {
             *x = gx;
             *y = gy;
-            return;
+            return LB_SDL_LAYER_GUI;
         }
     }
     long tx, ty;
     if (last_tex_w <= 0 || last_tex_h <= 0) {
         *x = *y = 0;
-        return;
+        return LB_SDL_LAYER_MAP;
     }
     if (last_area.w <= 0 || last_area.h <= 0) {
         tx = (long)px;
@@ -287,6 +295,7 @@ void lb_sdl_window_to_screen(float wx, float wy, long *x, long *y)
     if (ty >= last_tex_h) ty = last_tex_h - 1;
     *x = tx;
     *y = ty;
+    return LB_SDL_LAYER_MAP;
 }
 
 static TbBool open_window(int w, int h)
