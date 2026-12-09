@@ -1,0 +1,37 @@
+GWPort - Gene Wars for modern Windows
+=====================================
+
+GWPort runs Bullfrog's Gene Wars (1996) natively on Windows, without DOSBox.
+It contains no game files: you need your own copy of Gene Wars, patched to
+version 1.1 (the official GWP.EXE / PATCH.EXE update).
+
+Starting
+--------
+1. Keep gwport.exe and SDL3.dll together in one folder.
+2. Start gwport.exe. The launcher opens.
+3. Press Browse... and choose the GAME folder of your Gene Wars installation
+   (picking the CD or install folder above it also works). The checks under
+   the path turn on when the folder is right.
+4. Choose view, screen, game speed and films, then press START GAME.
+
+Your choices are saved in gwport.ini next to gwport.exe. With "Start directly"
+the game starts at once next time; hold Shift while starting gwport.exe to
+see the launcher again.
+
+While playing
+-------------
+  Mouse wheel    zoom the map (Modern view)
+  Alt + Enter    fullscreen or window
+  Scroll Lock    free or catch the mouse
+
+Music
+-----
+The CD's audio tracks are played from MP3 files in a MUSIC folder inside the
+GAME folder, in name order (the first file is the CD's track 2, the first
+audio track). Rip them from your CD, e.g. as Track01.mp3 ... Track04.mp3.
+Without them the game runs with sound effects and speech only.
+
+Problems
+--------
+gwport.log and GW.ERR in the GAME folder describe what happened; please
+include them when you report a problem.

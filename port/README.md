@@ -50,6 +50,12 @@ make -C port
 
 Output: `build\gwport.exe` and `build\SDL3.dll`.
 
+`make -C port dist` makes the build for players: no console window (Windows
+subsystem) and no debug info, compiled in `build-dist\`, packaged in
+`dist\GWPort\` as `gwport.exe`, `SDL3.dll` and `README.txt` (from
+`port\dist-README.txt`). No game files go in; the logs (`gwport.log`, the
+game's `GW.ERR`) are still written in the game folder.
+
 `port\run-test.ps1` builds, runs the port against the game folder for a few
 seconds and prints the log (`gwport.log` in the game folder). `-Trace` logs
 every DOS call.

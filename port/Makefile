@@ -10,8 +10,16 @@ SDL3    ?= /d/Dev/Tools/sdl3/SDL3-3.4.18/i686-w64-mingw32
 PYTHON  ?= py -3.11
 CC      := $(MINGW)/bin/gcc
 CXX     := $(MINGW)/bin/g++
+# make dist: the build for players - no console window (Windows subsystem),
+# no debug info, own object folder; packaged into ../dist/GWPort with
+# SDL3.dll and README.txt (never any game files). Logs are still written.
+DIST    ?= 0
+ifeq ($(DIST),1)
+BUILD   := ../build-dist
+else
 BUILD   := ../build
-OUT     := $(BUILD)/gwport.exe
+endif
+OUT    := $(BUILD)/gwport.exe
 ER      := ../EngineRewrite
 SYMS    := ../docs/gw_v11_symbols.md
 GEN     := $(BUILD)/gen
@@ -22,6 +30,11 @@ CXXFLAGS := -pipe -m32 -std=gnu++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -
             -I$(ER)/bflibrary/include -I$(SDL3)/include
 LDFLAGS  := -pipe -m32 -g -Wl,--stack,16777216 -Wl,--large-address-aware \
             -Wl,--image-base,0x20000000 -Wl,--disable-dynamicbase
+ifeq ($(DIST),1)
+CFLAGS   := $(filter-out -g,$(CFLAGS))
+CXXFLAGS := $(filter-out -g,$(CXXFLAGS))
+LDFLAGS  := $(filter-out -g,$(LDFLAGS)) -mwindows -s
+endif
 LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm -lgdi32 -lole32 -luuid -lshell32
 
 # EngineRewrite sources that hold rewritten functions (the symbol file says
@@ -71,7 +84,16 @@ $(BUILD)/obj/er/%.o: $(ER)/%.c $(wildcard $(ER)/bflibrary/include/*.h)
 $(BUILD)/obj $(GEN):
 	mkdir -p $@
 
+DISTDIR := ../dist/GWPort
+
+dist:
+	$(MAKE) DIST=1 all
+	rm -rf $(DISTDIR)
+	mkdir -p $(DISTDIR)
+	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
+	cp dist-README.txt $(DISTDIR)/README.txt
+
 clean:
 	rm -rf $(BUILD)/obj $(GEN) $(OUT)
 
-.PHONY: all clean
+.PHONY: all clean dist
