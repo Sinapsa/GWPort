@@ -64,6 +64,27 @@ void map_sprites_install(int width, int height)
     patch32(0x692fc, 640, (uint32_t)width);
     patch32(0x694e7, 480, (uint32_t)height);
     patch32(0x694ec, 640, (uint32_t)width);
+
+    /* Inlined MapDisplay::IsOnScreen(x, y) (out of line at 0x154e0, never
+     * called): 0 <= x < 640 - leftEdge && 0 <= y < 480. Map overlays use it
+     * to skip things off screen: the selection arrow over people, the range
+     * markers of ProjectLine (0x6bf1e) / ProjectCircle (0x6c157), ...
+     * Pairs: imm32 of `mov $640, reg`, imm32 of `cmp $480, eax`. */
+    static const uint32_t on_screen[][2] = {
+        {0xe802, 0xe825}, {0xe880, 0xe89b}, {0x12e6d, 0x12e88}, {0x154ef, 0x15507},
+        {0x46ee5, 0x46f00}, {0x54739, 0x54754}, {0x5ba3a, 0x5ba55}, {0x5c644, 0x5c65e},
+        {0x6bf1e, 0x6bf32}, {0x6c157, 0x6c16b},
+    };
+    for (unsigned i = 0; i < sizeof on_screen / sizeof on_screen[0]; i++) {
+        patch32(on_screen[i][0], 640, (uint32_t)width);
+        patch32(on_screen[i][1], 480, (uint32_t)height);
+    }
+    /* the overlay drawer after 0x54739: clip window (640 - leftEdge) x 480
+     * while drawing, then reset to 640 x 480 */
+    patch32(0x54769, 640, (uint32_t)width);
+    patch32(0x54770, 480, (uint32_t)height);
+    patch32(0x54813, 640, (uint32_t)width);
+    patch32(0x5480e, 480, (uint32_t)height);
 }
 
 /* The patches assume the map display is the global object. */
