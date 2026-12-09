@@ -1,0 +1,283 @@
+/* Display modes and map zoom (docs/GOALS.md, "Display modes and map zoom").
+ *
+ * GWPORT_MODE selects how the level is shown; the canvas is the game's
+ * screen (GraphicsScreenWidth x Height), which LbScreenPresent fits to the
+ * window with sharp bilinear scaling:
+ *   classic      640 x 480 (default)
+ *   classicwide  480 rows, as wide as the desktop's aspect; the original
+ *                panel covers the left side, everything scales together
+ *   modern       540 rows at 1x (960 x 540 at 16:9: x2 = 1080p, x4 = 2160p),
+ *                with map zoom steps 0.5 / 0.75 / 1 / 1.5 / 2 on the wheel.
+ *
+ * Zoom out (< 1x) renders a larger canvas (720 or 1080 rows); zoom in
+ * (> 1x) shows a centred crop of the 540-row canvas. Steps change smoothly:
+ * the crop rectangle is animated in the presenter. When the canvas grows,
+ * the camera (MapDisplay::win, whole iso tiles) moves by half the growth so
+ * the view keeps its centre; the part of that move that whole tiles cannot
+ * make is taken up by the crop, which then animates to the full canvas.
+ * When it shrinks, the crop first animates to exactly the part the smaller
+ * canvas will show, then the canvas switches. So no step jumps.
+ *
+ * The side panel stays at the 540-row scale whatever the zoom: it is drawn
+ * as a separate GUI layer (lbScreenView.gui_*) from the top-left of the
+ * canvas. Its pixels are those of the panel rectangle (x < leftEdge,
+ * y < 480) plus every pixel in GUI_W x 480 that differs from a snapshot
+ * taken right after the map is drawn (the minimap ring and the info box
+ * stick out over the map). */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <SDL3/SDL.h>
+
+#include "er.h"
+#include "game.h"
+#include "trap.h"
+
+#define MAP_DISPLAY   0x6cd70     /* the global MapDisplay */
+#define MD_LEFT_EDGE  0x1d
+#define ENGINE_BASE_X 0x84aac     /* Engine.BaseX / BaseY (win) */
+#define ENGINE_BASE_Y 0x84ab0
+#define GUI_W         192         /* the panel and what sticks out of it */
+#define GUI_H         480
+#define BASE_ROWS     540
+
+enum { MODE_CLASSIC, MODE_CLASSICWIDE, MODE_MODERN };
+static int mode;
+static double aspect = 16.0 / 9.0;
+
+static const float steps[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+#define NSTEPS (int)(sizeof steps / sizeof steps[0])
+#define STEP_1X 2
+static int target = STEP_1X;
+
+static int level_active;          /* the level canvas is on screen */
+static int canvas_w, canvas_h;    /* the level canvas now */
+static int pending_rows;          /* canvas switch at the next map draw */
+static int shrink_rows;           /* switch once the crop reaches tgt */
+static double cx, cy, cw, ch;     /* crop now (canvas pixels) */
+static double tx, ty, tw, th;     /* crop target */
+static uint64_t last_ns;
+
+static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
+
+/* vga.c */
+void vid_set_level_canvas(int w, int h);
+
+static int width_for(int rows)
+{
+    int w = (int)lround(rows * aspect / 32.0) * 32;
+    return w < 640 ? 640 : w;
+}
+
+static int rows_for(float z)
+{
+    return z < 1.0f ? (int)lround(BASE_ROWS / z) : BASE_ROWS;
+}
+
+/* GWPORT_MODE: 0 = classic. Otherwise the largest canvas, for the buffers. */
+int zoom_config(int *max_w, int *max_h)
+{
+    const char *m = getenv("GWPORT_MODE");
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    if (sw > 0 && sh > 0) aspect = (double)sw / sh;
+    const char *a = getenv("GWPORT_ASPECT");   /* e.g. 16:10 */
+    int an, ad;
+    if (a && sscanf(a, "%d:%d", &an, &ad) == 2 && an > 0 && ad > 0) aspect = (double)an / ad;
+    if (aspect < 4.0 / 3.0) aspect = 4.0 / 3.0;
+    if (m && !_stricmp(m, "classicwide")) mode = MODE_CLASSICWIDE;
+    else if (m && !_stricmp(m, "modern")) mode = MODE_MODERN;
+    else return 0;
+    int rows = mode == MODE_MODERN ? rows_for(steps[0]) : 480;
+    *max_w = width_for(rows);
+    *max_h = rows;
+    if (*max_w > 3840) { *max_w = 3840; }
+    gw_log("display mode %s, aspect %.3f, largest canvas %dx%d", m, aspect, *max_w, *max_h);
+    return 1;
+}
+
+static void rect_for(float z, int w, int h, double *x, double *y, double *rw, double *rh)
+{
+    double vh = BASE_ROWS / z;
+    if (vh > h) vh = h;
+    double vw = vh * w / h;
+    *rw = vw;
+    *rh = vh;
+    *x = (w - vw) / 2;
+    *y = (h - vh) / 2;
+}
+
+/* The level canvas for the current zoom target (vga.c, entering the level). */
+void zoom_level_canvas(int *w, int *h)
+{
+    if (mode == MODE_MODERN) {
+        int rows = rows_for(steps[target]);
+        *w = width_for(rows);
+        *h = rows;
+    } else if (mode == MODE_CLASSICWIDE) {
+        *w = width_for(480);
+        *h = 480;
+    }
+}
+
+/* vga.c: the level interface is (de)activated with this canvas size */
+void zoom_level_set(int active, int w, int h)
+{
+    level_active = active;
+    canvas_w = w;
+    canvas_h = h;
+    pending_rows = shrink_rows = 0;
+    if (active && mode == MODE_MODERN) {
+        rect_for(steps[target], w, h, &cx, &cy, &cw, &ch);
+        tx = cx; ty = cy; tw = cw; th = ch;
+    }
+    if (!active || mode != MODE_MODERN)
+        memset(&lbScreenView, 0, sizeof lbScreenView);
+}
+
+/* Camera move (whole tiles) that keeps the centre when the canvas changes
+ * from w0 x h0 to w1 x h1, and the pixel shift it makes (content of the old
+ * canvas at q is at q - p in the new one). win.x + 1 moves the view by
+ * (+32, +16), win.y + 1 by (-32, +16) (ScrollHandler's tables). */
+static void camera_move(int w0, int h0, int w1, int h1, int *wx, int *wy, int *px, int *py)
+{
+    double dx = -(w1 - w0) / 2.0, dy = -(h1 - h0) / 2.0;
+    int a = (int)lround(dx / 32), b = (int)lround(dy / 16);
+    if ((a + b) & 1) {   /* a = wx - wy and b = wx + wy have the same parity */
+        int best_a = a + 1, best_b = b;
+        double best = fabs(32.0 * (a + 1) - dx) + 2 * fabs(16.0 * b - dy), e;
+        if ((e = fabs(32.0 * (a - 1) - dx) + 2 * fabs(16.0 * b - dy)) < best) { best = e; best_a = a - 1; best_b = b; }
+        if ((e = fabs(32.0 * a - dx) + 2 * fabs(16.0 * (b + 1) - dy)) < best) { best = e; best_a = a; best_b = b + 1; }
+        if ((e = fabs(32.0 * a - dx) + 2 * fabs(16.0 * (b - 1) - dy)) < best) { best = e; best_a = a; best_b = b - 1; }
+        a = best_a;
+        b = best_b;
+    }
+    *wx = (a + b) / 2;
+    *wy = (b - a) / 2;
+    *px = 32 * a;
+    *py = 16 * b;
+}
+
+static void plan(void)
+{
+    int need = rows_for(steps[target]);
+    shrink_rows = 0;
+    pending_rows = 0;
+    if (need > canvas_h) {
+        pending_rows = need;          /* grow at the next map draw */
+        return;
+    }
+    if (need < canvas_h) {
+        int w1 = width_for(need), wx, wy, px, py;
+        camera_move(canvas_w, canvas_h, w1, need, &wx, &wy, &px, &py);
+        rect_for(steps[target], w1, need, &tx, &ty, &tw, &th);
+        tx += px;                     /* in the current canvas */
+        ty += py;
+        shrink_rows = need;
+        return;
+    }
+    rect_for(steps[target], canvas_w, canvas_h, &tx, &ty, &tw, &th);
+}
+
+static void wheel(float dy)
+{
+    if (mode != MODE_MODERN || !level_active) return;
+    int t = target + (dy > 0 ? 1 : -1);
+    if (t < 0 || t >= NSTEPS) return;
+    target = t;
+    plan();
+}
+
+/* er_MapDraw, before the map is drawn: a pending canvas switch */
+void zoom_map_draw(void *md)
+{
+    if (!pending_rows || !level_active || mode != MODE_MODERN) return;
+    int h1 = pending_rows, w1 = width_for(h1), wx, wy, px, py;
+    pending_rows = 0;
+    camera_move(canvas_w, canvas_h, w1, h1, &wx, &wy, &px, &py);
+    int16_t *win = (int16_t *)md;
+    win[0] = (int16_t)((win[0] + wx + 128) & 127);
+    win[1] = (int16_t)((win[1] + wy + 128) & 127);
+    D32(ENGINE_BASE_X) = (uint32_t)(int32_t)win[0];
+    D32(ENGINE_BASE_Y) = (uint32_t)(int32_t)win[1];
+    uint8_t *iso = (uint8_t *)md + 39;   /* isoMap.topX / topY, as ScrollHandler */
+    iso[9] = (uint8_t)((uint8_t)win[0] - 0x26) & 0x7f;
+    iso[10] = (uint8_t)((uint8_t)win[1] - 0x30) & 0x7f;
+    gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d), shift (%d, %d)",
+           canvas_w, canvas_h, w1, h1, wx, wy, px, py);
+    vid_set_level_canvas(w1, h1);
+    /* the crop now in the new canvas: old q is at q - p */
+    cx -= px;
+    cy -= py;
+    canvas_w = w1;
+    canvas_h = h1;
+    plan();
+}
+
+/* er_MapDraw, after the map: the snapshot for the GUI layer's mask */
+void zoom_after_map(void)
+{
+    if (!level_active || mode != MODE_MODERN) return;
+    const uint8_t *ws = (const uint8_t *)(uintptr_t)D32(LBD_WSCREEN);
+    int w = (int)D32(LBD_GFX_W), h = (int)D32(LBD_GFX_H);
+    if (!ws || w < GUI_W || h < GUI_H) return;
+    for (int y = 0; y < GUI_H; y++)
+        memcpy(snap + y * GUI_W, ws + y * w, GUI_W);
+}
+
+/* lbScreenBeforePresent: animate the crop, build the GUI mask */
+void zoom_before_present(void)
+{
+    if (!level_active || mode != MODE_MODERN) return;
+    uint64_t now = SDL_GetTicksNS();
+    double dt = last_ns ? (now - last_ns) / 1e9 : 0;
+    last_ns = now;
+    if (dt > 0.1) dt = 0.1;
+    double f = 1 - exp(-dt / 0.07);
+    double ccx = cx + cw / 2, ccy = cy + ch / 2, tcx = tx + tw / 2, tcy = ty + th / 2;
+    ccx += (tcx - ccx) * f;
+    ccy += (tcy - ccy) * f;
+    cw = exp(log(cw) + (log(tw) - log(cw)) * f);
+    ch = cw * th / tw;
+    cx = ccx - cw / 2;
+    cy = ccy - ch / 2;
+    if (fabs(cw - tw) < 0.3 && fabs(cx - tx) < 0.3 && fabs(cy - ty) < 0.3) {
+        cx = tx; cy = ty; cw = tw; ch = th;
+        if (shrink_rows) {
+            pending_rows = shrink_rows;
+            shrink_rows = 0;
+        }
+    }
+    TbScreenView *v = &lbScreenView;
+    v->crop_x = (float)cx;
+    v->crop_y = (float)cy;
+    v->crop_w = (float)cw;
+    v->crop_h = (float)ch;
+    /* the GUI layer, unless the canvas is shown 1:1 at the base scale */
+    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
+    const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
+    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h;
+    if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
+        v->gui_w = 0;
+        return;
+    }
+    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    for (int y = 0; y < GUI_H; y++) {
+        const uint8_t *p = ps + y * w, *s = snap + y * GUI_W;
+        uint8_t *m = mask + y * GUI_W;
+        for (int x = 0; x < GUI_W; x++)
+            m[x] = x < le || p[x] != s[x];
+    }
+    v->gui_w = GUI_W;
+    v->gui_h = GUI_H;
+    v->gui_rows = BASE_ROWS;
+    v->gui_mask = mask;
+}
+
+void zoom_install(void)
+{
+    if (mode == MODE_MODERN)
+        lbMouseWheel = wheel;
+}

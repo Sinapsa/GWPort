@@ -257,12 +257,14 @@ static void debug_watch(void)
 
 /* lbScreenBeforePresent: write the mapped bank back before the screen is
  * shown, and count presents for GWPORT_FPS. */
+void zoom_before_present(void);   /* zoom.c */
 static void before_present(void)
 {
     count_frame();
     debug_dump();
     debug_watch();
     window_end();
+    zoom_before_present();
 }
 
 /* The game's own blitters to the VGA window: run with the window mapped,
@@ -315,16 +317,45 @@ void vid_setup_vecs(uint32_t screen, uint32_t map, long screen_width, long windo
 #define LBD_MOUSE_WIN 0x9ca90   /* MouseWindowX, Y, Width, Height */
 #define LBD_MOUSE_X   0x9caa0   /* MouseX, MouseY */
 int vid_map_redraw_pending;
-static int wide_w = 640, wide_h = 480;
+static int wide_w = 640, wide_h = 480;   /* the largest level canvas (buffers) */
+/* zoom.c */
+int zoom_config(int *max_w, int *max_h);
+void zoom_level_canvas(int *w, int *h);
+void zoom_level_set(int active, int w, int h);
+void zoom_before_present(void);
+void zoom_install(void);
+/* mapsprites.c: screen size for the inlined on-screen tests and the strip */
+extern int32_t map_os_w, map_os_h;
 #define LB_KEY_ON_ESC 0x9caf1   /* lbKeyOn[1] */
 static int options_esc_armed;      /* see vid_options_hit */
 static int screen_w = 640, screen_h = 480;
+
+/* WScreen re-laid from pitch w0 to w1, keeping the top-left min(w0, w1) x
+ * min(h0, h1) (the side panel, which is not redrawn every frame) */
+static void relayout(uint8_t *buf, int w0, int h0, int w1, int h1)
+{
+    int rows = h0 < h1 ? h0 : h1, cols = w0 < w1 ? w0 : w1;
+    if (w1 > w0) {
+        for (int y = rows - 1; y >= 0; y--) {
+            memmove(buf + (size_t)y * w1, buf + (size_t)y * w0, (size_t)cols);
+            memset(buf + (size_t)y * w1 + cols, 0, (size_t)(w1 - cols));
+        }
+    } else {
+        for (int y = 0; y < rows; y++)
+            memmove(buf + (size_t)y * w1, buf + (size_t)y * w0, (size_t)cols);
+    }
+    if (h1 > rows)
+        memset(buf + (size_t)rows * w1, 0, (size_t)(h1 - rows) * w1);
+}
+
+static int keep_layout;   /* set_screen_size: relayout WScreen instead of clearing it */
 
 static void set_screen_size(int w, int h)
 {
     if (w == screen_w && h == screen_h && (int)D32(LBD_GFX_W) == w && (int)D32(LBD_GFX_H) == h)
         return;
     gw_log("screen size %dx%d -> %dx%d", screen_w, screen_h, w, h);
+    int w0 = screen_w, h0 = screen_h;
     screen_w = w;
     screen_h = h;
     D32(LBD_PHYS_W) = (uint32_t)w;
@@ -346,12 +377,30 @@ static void set_screen_size(int w, int h)
         if ((int)D32(pos[i] + 4) >= h) D32(pos[i] + 4) = (uint32_t)(h - 1);
     }
     /* stale pixels laid out for the old width */
-    memset((void *)(uintptr_t)D32(LBD_WSCREEN), 0, (size_t)wide_w * wide_h);
+    if (keep_layout && w0 > 0 && h0 > 0) {
+        /* b_screen holds the panel too: the refresh after ForceRedraw
+         * copies it back from there */
+        relayout((uint8_t *)(uintptr_t)D32(LBD_WSCREEN), w0, h0, w, h);
+        if (D32(0x14ca0))
+            relayout((uint8_t *)(uintptr_t)D32(0x14ca0), w0, h0, w, h);
+    } else
+        memset((void *)(uintptr_t)D32(LBD_WSCREEN), 0, (size_t)wide_w * wide_h);
     if (D32(LBD_PHYS_SCREEN))
         memset((void *)(uintptr_t)D32(LBD_PHYS_SCREEN), 0, (size_t)wide_w * wide_h);
     /* b_screen is laid out for the old width (and the save code uses it as
      * scratch): MapDisplay::ForceRedraw at the next map Draw */
     vid_map_redraw_pending = 1;
+}
+
+/* zoom.c: the level canvas changes size mid-level (map zoom) */
+void vid_set_level_canvas(int w, int h);
+void vid_set_level_canvas(int w, int h)
+{
+    keep_layout = 1;
+    set_screen_size(w, h);
+    keep_layout = 0;
+    map_os_w = w;
+    map_os_h = h;
 }
 
 static int ifc_wants_wide(uint32_t ifc)
@@ -398,10 +447,17 @@ uint32_t vid_interface_switch(void)
     if (wide_screen) {
         gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
                (unsigned long)(in - g_data_base));
-        if (ifc_wants_wide(in))
-            set_screen_size(wide_w, wide_h);
-        else
+        if (ifc_wants_wide(in)) {
+            int lw = wide_w, lh = wide_h;
+            zoom_level_canvas(&lw, &lh);
+            set_screen_size(lw, lh);
+            map_os_w = lw;
+            map_os_h = lh;
+            zoom_level_set(1, lw, lh);
+        } else {
             set_screen_size(640, 480);
+            zoom_level_set(0, 640, 480);
+        }
     }
     return in;
 }
@@ -530,6 +586,7 @@ void video_hooks_install(void)
     if (!wide_ok) {
         ww = 640;
         wh = 480;
+        wide_ok = zoom_config(&ww, &wh);   /* GWPORT_MODE */
     }
     if (wide_ok) {
         wide_w = ww;
@@ -580,6 +637,7 @@ void video_hooks_install(void)
     /* map sprite buckets and clip resets sized to the screen */
     void map_sprites_install(int width, int height);
     map_sprites_install(wide_screen ? ww : 640, wide_screen ? wh : 480);
+    zoom_install();
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];

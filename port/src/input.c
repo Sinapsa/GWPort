@@ -132,7 +132,8 @@ void LbInputMouseButton(int button, unsigned char pressed);
  *          "mod+sc" holds mod too (2a+2c = Shift+Z), "sc/N" holds N ms;
  *   cX.Y   move the mouse to screen pixel X,Y (decimal) and left-click
  *          (released 200 ms later);
- *   mX.Y   move the mouse to X,Y. */
+ *   mX.Y   move the mouse to X,Y;
+ *   wN     turn the mouse wheel N notches (positive = zoom in). */
 /* ASCII for a set-1 scancode as typed on a US keyboard (0 if none) */
 static unsigned char debug_key_ascii(unsigned sc, int shift)
 {
@@ -172,7 +173,11 @@ static void debug_keys(void)
         if (sscanf(p, "%u:%n", &ms, &n) != 1) { p = NULL; break; }
         if (SDL_GetTicks() < ms) break;
         const char *q = p + n;
-        if ((*q == 'c' || *q == 'm') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
+        if (*q == 'w' && sscanf(q + 1, "%d%n", &x, &n) == 1) {
+            q += 1 + n;
+            gw_log("debug wheel %d at %u ms", x, ms);
+            if (lbMouseWheel) lbMouseWheel((float)x);
+        } else if ((*q == 'c' || *q == 'm') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
             op = *q;
             q += 1 + n;
             gw_log("debug mouse %c %d,%d at %u ms", op, x, y, ms);

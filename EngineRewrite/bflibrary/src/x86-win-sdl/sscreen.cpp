@@ -66,7 +66,7 @@ void LbScreenLimitFrameRate(void)
  * output without looking at the window. With a start time `from` (ms) the
  * shots begin there and any interval is allowed (0 = every frame).
  * At most 100 shots (400 with a start time). */
-static void debug_shot(int w, int h)
+static void debug_shot(int w, int h, bool window)
 {
     static int interval = -1, n, enabled;
     static uint64_t last, from;
@@ -85,17 +85,84 @@ static void debug_shot(int w, int h)
     if (now < from) return;
     if (n && now - last < (uint64_t)interval) return;
     last = now;
+    char name[48];
+    if (window) {   /* GWPORT_SHOTS_WINDOW=1: the window's output, as shown */
+        SDL_Surface *o = SDL_RenderReadPixels(lbSdlRenderer, NULL);
+        if (!o) return;
+        snprintf(name, sizeof(name), "shot%03d_%06llu.bmp", n++, (unsigned long long)now);
+        SDL_SaveBMP(o, name);
+        SDL_DestroySurface(o);
+        return;
+    }
     SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_XRGB8888);
     if (!s) return;
     for (int y = 0; y < h; y++) {
         uint32_t *dst = (uint32_t *)((uint8_t *)s->pixels + y * s->pitch);
         for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[physical_buffer[y * w + x]];
     }
-    char name[48];
     snprintf(name, sizeof(name), "shot%03d_%06llu.bmp", n++, (unsigned long long)now);
     SDL_SaveBMP(s, name);
     SDL_DestroySurface(s);
 }
+
+TbScreenView lbScreenView;
+
+/* Sharp bilinear scaling (as GWRecomp's "sharp" filter): the source rect is
+ * enlarged by the next whole number with nearest-neighbour sampling into a
+ * render target, then that is fitted to the destination with linear
+ * filtering, so pixel interiors stay solid and only the seams blend. Plain
+ * nearest when the scale is a whole number, plain linear when shrinking. */
+static SDL_Texture *sharp_tex[2];
+static int sharp_w[2], sharp_h[2];
+
+static bool whole(float v) { float r = SDL_roundf(v); return r >= 1.0f && SDL_fabsf(v - r) < 0.001f; }
+
+static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL_FRect *d, bool alpha)
+{
+    float sx = d->w / s->w, sy = d->h / s->h;
+    SDL_SetTextureBlendMode(src, alpha ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+    if ((whole(sx) && whole(sy) && s->x == SDL_floorf(s->x) && s->y == SDL_floorf(s->y))
+        || (sx <= 1.0f && sy <= 1.0f)) {
+        SDL_SetTextureScaleMode(src, (sx < 1.0f || sy < 1.0f) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        SDL_RenderTexture(lbSdlRenderer, src, s, d);
+        return;
+    }
+    int k = (int)SDL_ceilf(sx > sy ? sx : sy);
+    float x0 = SDL_floorf(s->x), y0 = SDL_floorf(s->y);
+    int iw = (int)SDL_ceilf(s->x + s->w) - (int)x0, ih = (int)SDL_ceilf(s->y + s->h) - (int)y0;
+    if (!sharp_tex[slot] || sharp_w[slot] < iw * k || sharp_h[slot] < ih * k) {
+        if (sharp_tex[slot]) SDL_DestroyTexture(sharp_tex[slot]);
+        sharp_w[slot] = SDL_max(sharp_w[slot], iw * k);
+        sharp_h[slot] = SDL_max(sharp_h[slot], ih * k);
+        sharp_tex[slot] = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888,
+                                            SDL_TEXTUREACCESS_TARGET, sharp_w[slot], sharp_h[slot]);
+        if (!sharp_tex[slot]) {
+            sharp_w[slot] = sharp_h[slot] = 0;
+            SDL_SetTextureScaleMode(src, SDL_SCALEMODE_LINEAR);
+            SDL_RenderTexture(lbSdlRenderer, src, s, d);
+            return;
+        }
+    }
+    SDL_Texture *t = sharp_tex[slot];
+    SDL_SetRenderTarget(lbSdlRenderer, t);
+    SDL_SetTextureScaleMode(src, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
+    SDL_FRect is = { x0, y0, (float)iw, (float)ih }, id = { 0, 0, (float)(iw * k), (float)(ih * k) };
+    SDL_RenderTexture(lbSdlRenderer, src, &is, &id);
+    SDL_SetRenderTarget(lbSdlRenderer, NULL);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    SDL_SetTextureBlendMode(t, alpha ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
+    SDL_FRect ts = { (s->x - x0) * k, (s->y - y0) * k, s->w * k, s->h * k };
+    SDL_RenderTexture(lbSdlRenderer, t, &ts, d);
+}
+
+/* the last frame's layout, for mapping the mouse back (output pixels) */
+static SDL_FRect last_area, last_crop, last_gui;
+static float last_gui_scale;
+static int last_tex_w, last_tex_h, last_gui_w, last_gui_h;
+static const unsigned char *last_gui_mask;
+static SDL_Texture *gui_tex;
+static int gui_tex_w, gui_tex_h;
 
 void LbScreenPresent(void)
 {
@@ -106,11 +173,8 @@ void LbScreenPresent(void)
     if (!texture || lbSdlTexWidth != w || lbSdlTexHeight != h) {
         if (texture) SDL_DestroyTexture(texture);
         texture = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
-        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
         lbSdlTexWidth = w;
         lbSdlTexHeight = h;
-        SDL_SetRenderLogicalPresentation(lbSdlRenderer, w, lb_sdl_logical_height(h),
-                                         SDL_LOGICAL_PRESENTATION_LETTERBOX);
     }
     void *pixels;
     int pitch;
@@ -124,11 +188,105 @@ void LbScreenPresent(void)
         SDL_UnlockTexture(texture);
     }
     lbSdlPaletteChanged = 0;
-    debug_shot(w, h);
+    static int shot_window = -1;
+    if (shot_window < 0) shot_window = getenv("GWPORT_SHOTS_WINDOW") != NULL;
+    if (!shot_window) debug_shot(w, h, false);
+
+    /* the area: the whole screen fitted to the output, letterboxed */
+    int ow = 0, oh = 0;
+    SDL_GetCurrentRenderOutputSize(lbSdlRenderer, &ow, &oh);
+    float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
+    float sc = SDL_min((float)ow / lw, (float)oh / lh);
+    SDL_FRect area = { SDL_roundf((ow - lw * sc) / 2), SDL_roundf((oh - lh * sc) / 2),
+                       SDL_roundf(lw * sc), SDL_roundf(lh * sc) };
+    const TbScreenView *v = &lbScreenView;
+    SDL_FRect crop = { 0, 0, (float)w, (float)h };
+    if (v->crop_w > 0 && v->crop_h > 0)
+        crop = (SDL_FRect){ v->crop_x, v->crop_y, v->crop_w, v->crop_h };
+
     SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
     SDL_RenderClear(lbSdlRenderer);
-    SDL_RenderTexture(lbSdlRenderer, texture, NULL, NULL);
+    draw_sharp(0, texture, &crop, &area, false);
+
+    /* the GUI layer */
+    last_gui_w = 0;
+    int gw = SDL_min(v->gui_w, w), gh = SDL_min(v->gui_h, h);
+    if (gw > 0 && gh > 0 && v->gui_mask && v->gui_rows > 0) {
+        if (!gui_tex || gui_tex_w != gw || gui_tex_h != gh) {
+            if (gui_tex) SDL_DestroyTexture(gui_tex);
+            gui_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, gw, gh);
+            gui_tex_w = gw;
+            gui_tex_h = gh;
+        }
+        if (gui_tex && SDL_LockTexture(gui_tex, NULL, &pixels, &pitch)) {
+            for (int y = 0; y < gh; y++) {
+                uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+                const unsigned char *src = physical_buffer + y * w, *m = v->gui_mask + y * gw;
+                for (int x = 0; x < gw; x++)
+                    dst[x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+            }
+            SDL_UnlockTexture(gui_tex);
+            float gs = area.h / v->gui_rows;
+            SDL_FRect gs_src = { 0, 0, (float)gw, (float)gh };
+            SDL_FRect gd = { area.x, area.y, SDL_roundf(gw * gs), SDL_roundf(gh * gs) };
+            draw_sharp(1, gui_tex, &gs_src, &gd, true);
+            last_gui = gd;
+            last_gui_scale = gs;
+            last_gui_w = gw;
+            last_gui_h = gh;
+            last_gui_mask = v->gui_mask;
+        }
+    }
+    if (shot_window) debug_shot(w, h, true);
+    bool moved = memcmp(&last_area, &area, sizeof area) || memcmp(&last_crop, &crop, sizeof crop)
+        || last_tex_w != w || last_tex_h != h;
+    last_area = area;
+    last_crop = crop;
+    last_tex_w = w;
+    last_tex_h = h;
     SDL_RenderPresent(lbSdlRenderer);
+    if (moved) lb_sdl_mouse_refresh();
+}
+
+/* Window coordinates -> physical screen pixel, through the last frame's
+ * layout: the GUI layer where it has a pixel, else the (cropped) screen. A
+ * point on the area's edge maps to the screen's edge, so edge scrolling still
+ * works when the view is cropped. */
+void lb_sdl_window_to_screen(float wx, float wy, long *x, long *y)
+{
+    float px, py;
+    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &px, &py);
+    if (last_gui_w > 0 && px >= last_gui.x && py >= last_gui.y
+        && px < last_gui.x + last_gui.w && py < last_gui.y + last_gui.h) {
+        long gx = (long)((px - last_gui.x) / last_gui_scale), gy = (long)((py - last_gui.y) / last_gui_scale);
+        if (gx >= 0 && gy >= 0 && gx < last_gui_w && gy < last_gui_h && last_gui_mask[gy * last_gui_w + gx]) {
+            *x = gx;
+            *y = gy;
+            return;
+        }
+    }
+    long tx, ty;
+    if (last_tex_w <= 0 || last_tex_h <= 0) {
+        *x = *y = 0;
+        return;
+    }
+    if (last_area.w <= 0 || last_area.h <= 0) {
+        tx = (long)px;
+        ty = (long)py;
+    } else {
+        tx = (long)SDL_floorf(last_crop.x + (px - last_area.x) * last_crop.w / last_area.w);
+        ty = (long)SDL_floorf(last_crop.y + (py - last_area.y) * last_crop.h / last_area.h);
+        if (px <= last_area.x + 1) tx = 0;
+        if (py <= last_area.y + 1) ty = 0;
+        if (px >= last_area.x + last_area.w - 2) tx = last_tex_w - 1;
+        if (py >= last_area.y + last_area.h - 2) ty = last_tex_h - 1;
+    }
+    if (tx < 0) tx = 0;
+    if (ty < 0) ty = 0;
+    if (tx >= last_tex_w) tx = last_tex_w - 1;
+    if (ty >= last_tex_h) ty = last_tex_h - 1;
+    *x = tx;
+    *y = ty;
 }
 
 static TbBool open_window(int w, int h)
@@ -138,12 +296,16 @@ static TbBool open_window(int w, int h)
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
-    /* largest integer scale that fits comfortably on the desktop */
-    int scale = 1, lh = lb_sdl_logical_height(h);
+    /* largest whole-number scale that fits comfortably on the desktop, or
+     * smaller than 1:1 when even that does not fit (large canvases) */
+    int lh = lb_sdl_logical_height(h);
+    float scale = 1.0f;
     const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    if (dm)
-        while (w * (scale + 1) <= dm->w * 9 / 10 && lh * (scale + 1) <= dm->h * 9 / 10) scale++;
-    lbSdlWindow = SDL_CreateWindow("Gene Wars", w * scale, lh * scale, SDL_WINDOW_RESIZABLE);
+    if (dm) {
+        float fit = SDL_min(dm->w * 0.9f / w, dm->h * 0.9f / lh);
+        scale = fit >= 1.0f ? SDL_floorf(fit) : fit;
+    }
+    lbSdlWindow = SDL_CreateWindow("Gene Wars", (int)(w * scale), (int)(lh * scale), SDL_WINDOW_RESIZABLE);
     if (!lbSdlWindow) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return false;
@@ -190,11 +352,7 @@ TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width, TbScreenCo
         return Lb_FAIL;
     if (!physical_buffer)
         physical_buffer = (unsigned char *)calloc(1, LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT);
-    if (!(SDL_GetWindowFlags(lbSdlWindow) & SDL_WINDOW_FULLSCREEN)) {
-        int ww, wh, lh = lb_sdl_logical_height(ph);
-        SDL_GetWindowSize(lbSdlWindow, &ww, &wh);
-        if (ww < pw || wh < lh) SDL_SetWindowSize(lbSdlWindow, pw, lh);
-    }
+    /* any window size works: LbScreenPresent fits the screen to it */
     memset(physical_buffer, 0, LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT);
 
     lbDisplay.OldVideoMode = 3;

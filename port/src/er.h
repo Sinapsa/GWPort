@@ -21,6 +21,15 @@ extern unsigned int lbFrameRateLimit;
 extern unsigned char lbScreenGraphicsFollowsMode; /* TbBool */
 extern unsigned long lbFrameCount;
 void LbScreenLimitFrameRate(void);
+typedef struct TbScreenView {
+    float crop_x, crop_y, crop_w, crop_h;
+    int gui_w, gui_h;
+    float gui_rows;
+    const unsigned char *gui_mask;
+} TbScreenView;
+extern TbScreenView lbScreenView;
+extern void (*lbMouseWheel)(float dy);
+void lb_sdl_mouse_refresh(void);
 
 /* bfpalette.h */
 int LbPaletteGet(unsigned char *palette);

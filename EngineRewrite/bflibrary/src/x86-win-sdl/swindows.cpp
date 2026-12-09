@@ -75,19 +75,28 @@ static unsigned int set1_code(SDL_Scancode s)
 static void mouse_to_screen(float wx, float wy)
 {
     if (!lbSdlRenderer || !lbSdlTexWidth) return;
-    float lx, ly;
-    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &lx, &ly);
-    long tx = (long)lx, ty = (long)(ly * lbSdlTexHeight / lb_sdl_logical_height(lbSdlTexHeight));
-    if (tx < 0) tx = 0;
-    if (ty < 0) ty = 0;
-    if (tx >= lbSdlTexWidth) tx = lbSdlTexWidth - 1;
-    if (ty >= lbSdlTexHeight) ty = lbSdlTexHeight - 1;
+    long tx, ty;
+    lb_sdl_window_to_screen(wx, wy, &tx, &ty);
     long gw = lbDisplay.GraphicsScreenWidth, gh = lbDisplay.GraphicsScreenHeight;
     if (gw > 0 && gh > 0 && (gw != lbSdlTexWidth || gh != lbSdlTexHeight)) {
         tx = tx * gw / lbSdlTexWidth;
         ty = ty * gh / lbSdlTexHeight;
     }
     LbInputMouseMove(tx, ty);
+}
+
+void (*lbMouseWheel)(float dy);
+
+/** The window-to-screen mapping changed (map zoom): the pointer's screen
+ * position follows the pointer that has not moved in the window. */
+static bool mouse_moved;   /* the real pointer has moved in the window */
+
+void lb_sdl_mouse_refresh(void)
+{
+    float mx, my;
+    if (!mouse_moved || !lbSdlWindow || !(SDL_GetWindowFlags(lbSdlWindow) & SDL_WINDOW_MOUSE_FOCUS)) return;
+    SDL_GetMouseState(&mx, &my);
+    mouse_to_screen(mx, my);
 }
 
 static void mouse_button(int sdl_button, TbBool down)
@@ -139,7 +148,12 @@ TbResult LbWindowsControl(void)
             break;
         }
         case SDL_EVENT_MOUSE_MOTION:
+            mouse_moved = true;
             mouse_to_screen(ev.motion.x, ev.motion.y);
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (lbMouseWheel && ev.wheel.y != 0)
+                lbMouseWheel(ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -ev.wheel.y : ev.wheel.y);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:

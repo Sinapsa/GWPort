@@ -206,6 +206,24 @@ void LbScreenPresent(void);
  * host write back pending video memory (the port's VGA window). */
 extern void (*lbScreenBeforePresent)(void);
 
+/** How LbScreenPresent() shows the physical screen. The whole physical
+ * screen is fitted to the window (letterboxed to its aspect); with a crop,
+ * only that part of it fills the same area (map zoom). The GUI layer, when
+ * gui_w > 0, is the top-left gui_w x gui_h of the physical screen, pixels
+ * with a nonzero gui_mask only, drawn over it from the area's top-left at
+ * area height / gui_rows. All scaling is sharp bilinear: whole-number
+ * nearest-neighbour enlargement, then a linear fit. */
+typedef struct TbScreenView {
+    float crop_x, crop_y, crop_w, crop_h;   /* crop_w <= 0: the whole screen */
+    int gui_w, gui_h;
+    float gui_rows;
+    const unsigned char *gui_mask;          /* gui_w * gui_h */
+} TbScreenView;
+extern TbScreenView lbScreenView;
+
+/** Mouse wheel (SDL units, positive = away from the user); NULL = ignored. */
+extern void (*lbMouseWheel)(float dy);
+
 #ifdef __cplusplus
 };
 #endif

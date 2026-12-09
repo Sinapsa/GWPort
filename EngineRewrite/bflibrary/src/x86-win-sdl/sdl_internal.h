@@ -30,6 +30,10 @@ extern uint32_t lbSdlPalette32[256];
 extern int lbSdlPaletteChanged;
 
 /** Logical (displayed) height: 200- and 400-line modes are shown at 4:3. */
+/** window coordinates -> physical screen pixel (sscreen.cpp) */
+void lb_sdl_window_to_screen(float wx, float wy, long *x, long *y);
+/** re-map the pointer after a layout change (swindows.cpp) */
+void lb_sdl_mouse_refresh(void);
 static inline int lb_sdl_logical_height(int h) { return h == 200 || h == 400 ? h * 6 / 5 : h; }
 
 #endif
