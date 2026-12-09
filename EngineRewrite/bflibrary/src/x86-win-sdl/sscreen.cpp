@@ -43,7 +43,7 @@ static unsigned char *physical_buffer;
 
 void (*lbScreenBeforePresent)(void);
 void (*lbScreenAfterPresent)(void);
-unsigned int lbFrameRateLimit = 30;
+unsigned int lbFrameRateLimit = 60;
 TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
 
@@ -54,7 +54,11 @@ void LbScreenLimitFrameRate(void)
     if (!lbFrameRateLimit) return;
     const uint64_t period = 1000000000ull / lbFrameRateLimit;
     uint64_t now = SDL_GetTicksNS();
-    if (next < now || next > now + period) next = now;   /* late or reset: no catching up */
+    /* Frames that end up late keep the schedule (the next frames skip their
+     * wait until it is caught up), so the game turns follow wall time exactly,
+     * like GWRecomp's turn backlog. Only a long stall (a load, over 100 ms)
+     * or a limit change starts over without catching up. */
+    if (next + 100000000ull < now || next > now + period) next = now;
     while ((now = SDL_GetTicksNS()) < next) {
         uint64_t left = next - now;
         if (left > 2000000) SDL_DelayNS(left - 1000000);
