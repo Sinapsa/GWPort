@@ -357,13 +357,7 @@ void LbInputMouseMove(long x, long y)
     if (rx <= 0) rx = 1;
     if (ry <= 0) ry = 1;
     int dx = ((int)x - cx) * rx, dy = ((int)y - cy) * ry;
-    static int log_mouse = -1;   /* GWPORT_LOGMOUSE=1 */
-    if (log_mouse < 0) log_mouse = getenv("GWPORT_LOGMOUSE") != NULL;
-    if (log_mouse) gw_log("mouse move %ld,%ld from %d,%d ratio %d,%d", x, y, cx, cy, rx, ry);
     if (dx || dy) mouse_send(1, dx, dy);
-    if (log_mouse) gw_log("  -> mmouse %d,%d pending %d %d,%d lock %d", (int)D32(LBD_MMOUSE_X),
-                          (int)D32(LBD_MMOUSE_Y), (int)D32(MOUSE_PENDING), (int)D32(MOUSE_PENDING_X),
-                          (int)D32(MOUSE_PENDING_Y), (int)D32(0x9ee5c));
 }
 
 void LbInputMouseButton(int button, unsigned char pressed)

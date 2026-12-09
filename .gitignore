@@ -1,7 +1,7 @@
 # Original game files and third-party reference trees: never commit
 Genewars-DOS-EN/
-KeeperFX/
-swars/
+GWPort/
+references/
 *.EXE
 *.exe
 *.DAT

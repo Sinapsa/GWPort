@@ -42,13 +42,12 @@ static int num_tracks;
 static int volume = 255;
 
 /* Track 1 is the data track. Audio tracks 2..N+1 are the music files in
- * MUSIC\, in name order (Track01*.mp3 = CD track 2, ...); the MP3 player in
- * EngineRewrite (cd_mp3.c) scans them and knows their lengths. */
+ * the game folder's MUSIC\, in name order (Track01*.mp3 = CD track 2, ...);
+ * the MP3 player in EngineRewrite (cd_mp3.c) scans them and knows their
+ * lengths. */
 uint32_t cd_hook_init(void)
 {
     int audio = cdmp3_scan("MUSIC");
-    if (!audio)
-        audio = cdmp3_scan("../MUSIC");
     num_tracks = 1 + audio;
     if (num_tracks > MAX_TRACKS) num_tracks = MAX_TRACKS;
     uint32_t pos = 2 * FRAMES_PER_SEC;          /* 2 s lead-in, like a real disc */

@@ -24,7 +24,7 @@ Watcom's startup code (`cstrt386`) is replaced by `setup_runtime()` in `main.c`.
 Higher-level game and library functions are replaced with C code through
 hooks (`hook.c`, `hookthunk.S`), the same approach KeeperFX and swars use. The
 first replaced module is CD audio (`cdaudio.c`): the CD becomes a virtual drive
-`Q:` mapped to the game folder, and the CD music tracks come from `MUSIC\*.mp3`.
+`Q:` mapped to the game folder, and the CD music tracks come from `GAME\MUSIC\*.mp3`.
 The game's own `config.ini` is never read; the port generates one.
 
 Addresses for GW.EXE v1.1 live in `gwv11.h` and next to the hooks that use them.
@@ -59,3 +59,21 @@ every DOS call.
 Copy `gwport.exe` and `SDL3.dll` into the Gene Wars `GAME` folder (patched to
 v1.1) and run `gwport.exe`, or run it from anywhere with
 `--game-dir <path to GAME>`.
+
+## Game folder used for development
+
+`GWPort\` at the repository root (not committed) is a copy of the Gene Wars
+v1.1 CD with only the files the port uses; `play.ps1` and `run-test.ps1` run
+against `GWPort\GAME` by default (`-GameDir` to change it). The untouched
+original stays in `Genewars-DOS-EN\Gene_Wars_ISO`. Left out of the copy:
+
+- the installer (`INSTALL\`, `INSTALL.EXE`, `README.TXT`), the patch readmes
+  (`readp1*.txt`) and the pre-patch backup;
+- what the port replaces: `DOS4GW.EXE` (the runtime loader), the Miles sound
+  drivers in `SOUND\` (`*.DIG`, `*.MDI`, `*.LST`, FM patches; only
+  `SOUND.DAT`, `MUSIC.DAT` and `BULLFROG.SBK` stay), `SETSOUND.EXE`,
+  `CONFIG.INI` (generated) and the Windows version's DLLs and `GENEWARS.EXE`;
+- `MAIN.MAP` (only the `tools\` scripts read it, from the original).
+
+`MUSIC\` (the CD audio tracks as MP3) is inside `GAME\`. The `S\` folder is
+kept.
