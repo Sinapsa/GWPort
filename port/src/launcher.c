@@ -213,24 +213,34 @@ static struct {
     HFONT f_title, f_sub, f_head, f_body, f_small, f_label, f_button, f_start, f_key;
 } cv;
 
-/* colours: dark lab green, lime and teal, a magenta second strand */
-#define C_BG      0x07120F
-#define C_GLOW    0x123F36
-#define C_SIDE0   0x0D231D
-#define C_SIDE1   0x081512
-#define C_LINE    0x1F3D34
-#define C_CARD    0x0E211C
-#define C_CARDHI  0x163A31
-#define C_LIME    0xA6E86B
-#define C_LIMEDK  0x5FAE3A
-#define C_TEAL    0x5FC8B4
-#define C_PINK    0xE06AD0
-#define C_TEXT    0xDCEEE6
-#define C_DIM     0x7C9A90
-#define C_DARK    0x0A1A10
-#define C_OK      0x6EE08C
-#define C_BAD     0xFF6B5B
-#define C_AMBER   0xF2B84B
+/* colours from the game's own palette (main menu and side panel; the map is
+ * left out): deep-space blue-black behind the menu, the panel's purple-slate
+ * metal with lavender highlights, dark insets, the cyan of its displays on
+ * dark teal, and the salmon / red of the energy bar and the red button */
+#define C_BG      0x08061C   /* space behind the menu (#000020 .. #000051) */
+#define C_GLOW    0x2C2858   /* nebula */
+#define C_SIDE0   0x3C3859   /* panel metal, lit */
+#define C_SIDE1   0x2C2841   /* panel metal, shade */
+#define C_LINE    0x4D4979   /* metal edge */
+#define C_EDGE    0x6965A2   /* lavender highlight */
+#define C_CARD    0x1C1C28   /* inset */
+#define C_CARD2   0x181420
+#define C_CARDHI  0x302C49
+#define C_LIME    0x30F3DB   /* display cyan (the main accent) */
+#define C_LIMEDK  0x387D71
+#define C_LIMEHI  0x8AF7E8
+#define C_SCREEN  0x003038   /* display background, dark teal */
+#define C_SCREEN2 0x004D51
+#define C_TEAL    0x45D3BE
+#define C_PINK    0xC3694D   /* energy bar salmon (second strand) */
+#define C_TEXT    0xC9C3E8   /* light lavender */
+#define C_DIM     0x7D7992
+#define C_OFF     0x4D4979
+#define C_DARK    0x002428
+#define C_OK      0x30F3DB
+#define C_BAD     0xAA4D45   /* the red button */
+#define C_AMBER   0xC3694D   /* section labels */
+#define C_WARN    0xA6A265
 
 static int U(float v) { return (int)lroundf(v * cv.s); }
 
@@ -364,11 +374,11 @@ static int button(float x, float y, float w, float h, const wchar_t *label, int 
     int hot = style != B_DISABLED && over(x, y, w, h);
     if (style == B_PRIMARY) {
         if (hot) rr_fill(x - 3, y - 3, w + 6, h + 6, h / 2 + 3, C_LIME, C_LIME, 0.18f);
-        rr_fill(x, y, w, h, h / 2, hot ? 0xC4F58E : C_LIME, hot ? 0x7FCB4C : C_LIMEDK, 1);
+        rr_fill(x, y, w, h, h / 2, hot ? C_LIMEHI : C_LIME, hot ? C_TEAL : C_LIMEDK, 1);
         text_in(f, x, y, w, h, C_DARK, label);
     } else {
         rr_fill(x, y, w, h, 8, hot ? C_CARDHI : C_CARD, hot ? C_CARDHI : C_CARD, 1);
-        rr_line(x, y, w, h, 8, 1.2f, style == B_DISABLED ? C_LINE : hot ? C_LIME : 0x2E5A4E, 1);
+        rr_line(x, y, w, h, 8, 1.2f, style == B_DISABLED ? C_SIDE1 : hot ? C_LIME : C_LINE, 1);
         text_in(f, x, y, w, h, style == B_DISABLED ? C_DIM : hot ? C_LIME : C_TEXT, label);
     }
     return hot && ui.click;
@@ -378,7 +388,7 @@ static int button(float x, float y, float w, float h, const wchar_t *label, int 
 static int segments(float x, float y, float w, float h, const wchar_t *const *labels, int n, int cur, unsigned dis)
 {
     rr_fill(x, y, w, h, h / 2, C_CARD, C_CARD, 1);
-    rr_line(x, y, w, h, h / 2, 1.2f, 0x2E5A4E, 1);
+    rr_line(x, y, w, h, h / 2, 1.2f, C_LINE, 1);
     float sw = (w - 8) / n;
     int hit = -1;
     for (int i = 0; i < n; i++) {
@@ -386,7 +396,7 @@ static int segments(float x, float y, float w, float h, const wchar_t *const *la
         int off = (dis >> i) & 1, hot = !off && over(sx, sy, sw, sh);
         if (i == cur) rr_fill(sx, sy, sw, sh, sh / 2, C_LIME, C_LIMEDK, 1);
         else if (hot) rr_fill(sx, sy, sw, sh, sh / 2, C_CARDHI, C_CARDHI, 1);
-        text_in(cv.f_label, sx, sy, sw, sh, i == cur ? C_DARK : off ? 0x4A6A60 : hot ? C_LIME : C_TEXT, labels[i]);
+        text_in(cv.f_label, sx, sy, sw, sh, i == cur ? C_DARK : off ? C_OFF : hot ? C_LIME : C_TEXT, labels[i]);
         if (hot && ui.click && i != cur) hit = i;
     }
     return hit;
@@ -406,27 +416,39 @@ static void changed(void)
 
 /* ---- pieces of the window ------------------------------------------------- */
 
-/* the static backdrop: a soft glow behind the content and a faint cell
- * pattern, drawn once */
+/* the static backdrop, drawn once: space as behind the main menu (a blue
+ * nebula glow and a star field) and the sidebar as panel metal */
 static void draw_backdrop(void)
 {
     for (int y = 0; y < cv.h; y++)
         for (int x = 0; x < cv.w; x++) {
             float ux = x / cv.s, uy = y / cv.s;
-            float dx = (ux - 640) / 420, dy = (uy - 230) / 300;
+            float dx = (ux - 700) / 380, dy = (uy - 200) / 260;
             float g = 1 - (dx * dx + dy * dy);
-            cv.px[y * cv.w + x] = mix(C_BG, C_GLOW, g > 0 ? g * g * 0.8f : 0);
+            float dx2 = (ux - 330) / 260, dy2 = (uy - 520) / 160;
+            float g2 = 1 - (dx2 * dx2 + dy2 * dy2);
+            uint32_t c = mix(C_BG, C_GLOW, g > 0 ? g * g * 0.7f : 0);
+            cv.px[y * cv.w + x] = mix(c, 0x000051, g2 > 0 ? g2 * 0.5f : 0);
         }
-    /* cells: small rings on a staggered grid, fading towards the bottom */
-    for (int row = 0; row < 26; row++)
-        for (int col = 0; col < 34; col++) {
-            float cx = 250 + col * 22 + (row & 1) * 11, cy = 10 + row * 19;
-            float a = 0.05f * (1 - cy / UH);
-            if (a > 0) rr_line(cx - 3, cy - 3, 6, 6, 3, 0.8f, C_TEAL, a);
-        }
-    /* sidebar */
+    uint32_t r = 0x9E3779B9u;
+    for (int i = 0; i < 260; i++) {   /* stars: mostly faint, a few bright with a halo */
+        r = r * 1664525u + 1013904223u; float x = 236 + (r >> 8) % 724;
+        r = r * 1664525u + 1013904223u; float y = (r >> 8) % UH;
+        r = r * 1664525u + 1013904223u; int k = (r >> 8) % 16;
+        uint32_t c = k < 3 ? 0xFFFFFF : k < 8 ? 0xA2C3DF : 0x6965A2;
+        if (k == 0) disc(x, y, 2.2f, c, 0.25f);
+        disc(x, y, k < 3 ? 0.9f : 0.6f, c, k < 3 ? 1 : 0.7f);
+    }
+    /* sidebar: panel metal with a lit edge on the left and a dark one on the right */
     rr_fill(0, 0, 232, UH, 0, C_SIDE0, C_SIDE1, 1);
-    rr_fill(231, 0, 1, UH, 0, C_LINE, C_LINE, 1);
+    for (int i = 0; i < 70; i++) {   /* brushed streaks */
+        r = r * 1664525u + 1013904223u; float y = (r >> 8) % UH;
+        r = r * 1664525u + 1013904223u; float x = (r >> 8) % 200;
+        rr_fill(x, y, 10 + (r >> 20) % 40, 1, 0, C_EDGE, C_EDGE, 0.10f);
+    }
+    rr_fill(0, 0, 2, UH, 0, C_EDGE, C_EDGE, 0.6f);
+    rr_fill(229, 0, 3, UH, 0, C_CARD2, C_CARD2, 1);
+    rr_fill(228, 0, 1, UH, 0, C_LINE, C_LINE, 1);
     memcpy(cv.bg, cv.px, (size_t)cv.w * cv.h * 4);
 }
 
@@ -468,10 +490,10 @@ static void draw_sidebar(void)
             rr_fill(14, y, 204, 38, 8, C_CARDHI, C_CARD, 1);
             rr_fill(14, y + 8, 4, 22, 2, C_LIME, C_LIME, 1);
         } else if (hot) rr_fill(14, y, 204, 38, 8, C_CARD, C_CARD, 1);
-        text(cv.f_button, 32, y + 9, disabled ? 0x4A6A60 : active || hot ? C_LIME : C_TEXT, items[i], 0);
+        text(cv.f_button, 32, y + 9, disabled ? C_OFF : active || hot ? C_LIME : C_TEXT, items[i], 0);
         if (disabled) {
-            rr_line(150, y + 11, 54, 17, 8.5f, 1, 0x3A5A50, 1);
-            text_in(cv.f_small, 150, y + 11, 54, 17, 0x5A7A70, L"later");
+            rr_line(150, y + 11, 54, 17, 8.5f, 1, C_OFF, 1);
+            text_in(cv.f_small, 150, y + 11, 54, 17, C_DIM, L"later");
         }
         if (hot && ui.click) ui.page = i;
     }
@@ -484,7 +506,8 @@ static const wchar_t *const speed_names[3] = {L"Slow 30", L"Normal 45", L"Fast 6
 static void chip(float *x, float y, const wchar_t *s)
 {
     float w = extent(cv.f_small, s).cx / cv.s + 20;
-    rr_line(*x, y, w, 22, 11, 1, 0x2E5A4E, 1);
+    rr_fill(*x, y, w, 22, 11, C_SCREEN, C_SCREEN, 1);
+    rr_line(*x, y, w, 22, 11, 1, C_SCREEN2, 1);
     text_in(cv.f_small, *x, y, w, 22, C_TEAL, s);
     *x += w + 8;
 }
@@ -526,8 +549,8 @@ static void draw_play(void)
     text(cv.f_small, 262, 426, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
 
     /* keys card */
-    rr_fill(684, 100, 252, 242, 12, C_CARD, C_SIDE1, 0.92f);
-    rr_line(684, 100, 252, 242, 12, 1, C_LINE, 1);
+    rr_fill(684, 100, 252, 242, 12, C_CARD, C_CARD2, 0.94f);
+    rr_line(684, 100, 252, 242, 12, 1.5f, C_LINE, 1);
     text(cv.f_label, 704, 118, C_AMBER, L"WHILE PLAYING", 0);
     static const wchar_t *const keys[][2] = {
         {L"Mouse wheel", L"zoom the map (Modern)"},
@@ -587,8 +610,8 @@ static void draw_display(void)
 
 static void draw_folder(void)
 {
-    rr_fill(260, 470, 676, 112, 12, C_CARD, C_SIDE1, 0.95f);
-    rr_line(260, 470, 676, 112, 12, 1, C_LINE, 1);
+    rr_fill(260, 470, 676, 112, 12, C_CARD, C_CARD2, 0.95f);
+    rr_line(260, 470, 676, 112, 12, 1.5f, C_LINE, 1);
     text(cv.f_label, 280, 484, C_AMBER, L"GENE WARS FOLDER", 0);
 
     wchar_t w[MAX_PATH + 4];
@@ -613,7 +636,7 @@ static void draw_folder(void)
         {ui.st.music ? L"MUSIC" : L"no MUSIC", ui.st.music ? 1 : 2}};
     float x = 282;
     for (int i = 0; i < 5; i++) {
-        uint32_t col = it[i].state == 1 ? C_OK : it[i].state == 2 ? C_AMBER : C_BAD;
+        uint32_t col = it[i].state == 1 ? C_OK : it[i].state == 2 ? C_WARN : C_BAD;
         if (!ui.s->game_dir[0]) col = C_DIM;
         disc(x + 4, 555, 4, col, 1);
         x += 14 + text(cv.f_small, x + 14, 546, col, it[i].name, 0) + 20;
@@ -624,8 +647,8 @@ static void draw_toast(void)
 {
     if (!ui.toast[0] || SDL_GetTicks() > ui.toast_until) return;
     float w = extent(cv.f_body, ui.toast).cx / cv.s + 40;
-    rr_fill(598 - w / 2, 434, w, 30, 15, C_LIMEDK, 0x3E7E28, 0.96f);
-    text_in(cv.f_body, 598 - w / 2, 434, w, 30, 0xFFFFFF, ui.toast);
+    rr_fill(598 - w / 2, 434, w, 30, 15, C_SCREEN2, C_SCREEN, 0.97f);
+    text_in(cv.f_body, 598 - w / 2, 434, w, 30, C_LIME, ui.toast);
 }
 
 static void draw(void)
