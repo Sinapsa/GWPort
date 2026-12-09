@@ -408,44 +408,87 @@ void zoom_before_present(void)
     v->gui_mask = mask;
 }
 
-/* The message layer. The messages at the top of the level ("LEVEL COMPLETE.
- * PRESS RETURN", the engineer's reports, ...) are text boxes whose drawer
- * renders them with the font renderer 0x5f120 (eax = font state, edx = x,
- * ebx = y, ecx = text) straight into WScreen, so they scaled with the map
- * zoom. In a level in modern mode that one call (0xd6e0) draws into a buffer
- * of the 1x canvas size instead, which the presenter shows at the GUI scale
- * (lbScreenView.msg). The game centres the text over the map area of its
- * canvas; it is moved to the same place over the 1x canvas. The game redraws
- * the box about 30 times a second, so at 60 fps not on every frame: the last
- * picture stays up until the next draw, and the layer goes away when no draw
- * came for 3 presents. */
-#define MSG_DRAW_CALL 0xd6e0      /* call 0x5f120 in the message box drawer */
+/* The message layer: a buffer of the 1x canvas size (msg_w x BASE_ROWS,
+ * 0xfe = transparent) that the presenter shows at the GUI scale
+ * (lbScreenView.msg). In a modern-mode level two things are drawn into it
+ * instead of WScreen, where they scaled and moved with the map zoom:
+ *
+ *  - the level messages at the top ("LEVEL COMPLETE. PRESS RETURN", the
+ *    engineer's reports, ...): text objects (0xd440, the message display's is
+ *    at data 0x5278) whose drawer renders them with the font renderer 0x5f120
+ *    (eax = font state = object + 0x36, edx = x, ebx = y, ecx = text) at
+ *    0xd6e0. The game centres the text over the map area of its canvas; it is
+ *    moved to the same place over the 1x canvas. Other text objects (the help
+ *    bubble's, the panel's) go through the same call and are left alone;
+ *  - the help bubble (help mode, a click on a building or plant): its drawer
+ *    (0x14c60, called once at 0x134a0) centres it on the 640x480 screen and
+ *    draws the frame, the picture (a direct copy into WScreen) and two text
+ *    objects into a text window. WScreen points into the layer at the offset
+ *    that centres a 640x480 screen in it, with the layer's pitch, so all of
+ *    it lands centred at the GUI scale. In the map canvas it had covered the
+ *    panel edge (pieces of it showed at the GUI scale through the panel mask)
+ *    and its text, sent to the message layer, had ended up at the top left.
+ *
+ * The game redraws them about 30 times a second, so at 60 fps not on every
+ * frame: the last picture stays up until the next draw, and the layer goes
+ * away when no draw came for 3 presents. */
+#define MSG_DRAW_CALL 0xd6e0      /* call 0x5f120 in the text object drawer 0xd440 */
+#define MSG_DISPLAY   0x5278      /* the message display's text object */
+#define HELP_DRAW_CALL 0x134a0    /* call 0x14c60 (eax = the help bubble, data 0x80bfc) */
+#define HELP_ACTIVE   0x48        /* byte: the bubble is up */
 #define LBD_STRUCT    0x9ca58     /* lbDisplay, 118 bytes */
 #define SPRITE_CLIP   0x148e4     /* 0x5ee60's clip window (x, y, w, h as words) */
-uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
-uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+
+/* Starts a picture in the message layer if this is the first draw since the
+ * last present; saves lbDisplay and the sprite clip and points WScreen at
+ * (x0, y0) of the layer, w x h. 0: no layer, draw as usual. */
+static uint8_t msg_lbd[118], msg_clip[28];
+static int msg_redirect(int x0, int y0, int w, int h)
 {
-    if (!cursor_layer_on()) return GAME_CALL(0x5f120, a, d, b, c);
     if (!msg_buf) {
         msg_w = width_for(BASE_ROWS);
         msg_buf = malloc((size_t)msg_w * BASE_ROWS);
-        if (!msg_buf) return GAME_CALL(0x5f120, a, d, b, c);
+        if (!msg_buf) return 0;
     }
-    if (!msg_used)   /* the first draw since the last present starts a new picture */
+    if (!msg_used)
         memset(msg_buf, 0xfe, (size_t)msg_w * BASE_ROWS);
-    uint8_t lbd[118], clip[28];
-    memcpy(lbd, (void *)(uintptr_t)(g_data_base + LBD_STRUCT), sizeof lbd);
-    memcpy(clip, (void *)(uintptr_t)(g_data_base + SPRITE_CLIP), sizeof clip);
-    D32(LBD_WSCREEN) = (uint32_t)(uintptr_t)msg_buf;
-    D32(LBD_GFX_W) = (uint32_t)msg_w;
-    D32(LBD_GFX_H) = BASE_ROWS;
-    GAME_CALL(0x86338, 0, 0, (uint32_t)msg_w, BASE_ROWS);   /* graphics window */
-    GAME_CALL(0x5ee60, 0, 0, (uint32_t)msg_w, BASE_ROWS);   /* sprite clip */
+    memcpy(msg_lbd, DPTR(LBD_STRUCT), sizeof msg_lbd);
+    memcpy(msg_clip, DPTR(SPRITE_CLIP), sizeof msg_clip);
+    D32(LBD_WSCREEN) = (uint32_t)(uintptr_t)(msg_buf + (size_t)y0 * msg_w + x0);
+    D32(LBD_GFX_W) = (uint32_t)msg_w;   /* the pitch */
+    D32(LBD_GFX_H) = (uint32_t)h;
+    GAME_CALL(0x86338, 0, 0, (uint32_t)w, (uint32_t)h);   /* graphics window */
+    GAME_CALL(0x5ee60, 0, 0, (uint32_t)w, (uint32_t)h);   /* sprite clip */
+    return 1;
+}
+static void msg_restore(void)
+{
+    memcpy(DPTR(LBD_STRUCT), msg_lbd, sizeof msg_lbd);
+    memcpy(DPTR(SPRITE_CLIP), msg_clip, sizeof msg_clip);
+    msg_used = 1;
+}
+
+uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (!cursor_layer_on() || a != g_data_base + MSG_DISPLAY + 0x36 || !msg_redirect(0, 0, width_for(BASE_ROWS), BASE_ROWS))
+        return GAME_CALL(0x5f120, a, d, b, c);
     int x = (int32_t)d + (msg_w - canvas_w) / 2;
     uint32_t r = GAME_CALL(0x5f120, a, (uint32_t)x, b, c);
-    memcpy((void *)(uintptr_t)(g_data_base + LBD_STRUCT), lbd, sizeof lbd);
-    memcpy((void *)(uintptr_t)(g_data_base + SPRITE_CLIP), clip, sizeof clip);
-    msg_used = 1;
+    msg_restore();
+    return r;
+}
+
+uint32_t zoom_help_draw(uint32_t a);
+uint32_t zoom_help_draw(uint32_t a)
+{
+    if (!cursor_layer_on() || !*(uint8_t *)(uintptr_t)(a + HELP_ACTIVE))
+        return GAME_CALL(0x14c60, a, 0, 0, 0);
+    int w = width_for(BASE_ROWS);
+    if (w < 640 || !msg_redirect((w - 640) / 2, (BASE_ROWS - 480) / 2, 640, 480))
+        return GAME_CALL(0x14c60, a, 0, 0, 0);
+    uint32_t r = GAME_CALL(0x14c60, a, 0, 0, 0);
+    msg_restore();
     return r;
 }
 
@@ -508,6 +551,8 @@ void zoom_install(void)
         orig_mouse_place = hook_wrap(0x916f0, wct_zoom_mouse_place, sizeof place, place, sizeof place);
         extern char wct_zoom_msg_text[];
         hook_call(MSG_DRAW_CALL, wct_zoom_msg_text, 0x5f120);
+        extern char wct_zoom_help_draw[];
+        hook_call(HELP_DRAW_CALL, wct_zoom_help_draw, 0x14c60);
         extern char wct_zoom_box_draw[];
         hook_call(BOX_DRAW_CALL, wct_zoom_box_draw, 0x86ad0);
         extern char wct_zoom_drag_draw[];
