@@ -213,6 +213,20 @@ void LbScreenPresent(void)
     SDL_RenderClear(lbSdlRenderer);
     draw_sharp(0, texture, &crop, &area, false);
 
+    /* the box, in screen pixels through the crop, under the GUI layer */
+    if (v->box) {
+        float kx = area.w / crop.w, ky = area.h / crop.h;
+        float x0 = area.x + (v->box_x0 - crop.x) * kx, y0 = area.y + (v->box_y0 - crop.y) * ky;
+        float x1 = area.x + (v->box_x1 + 1 - crop.x) * kx, y1 = area.y + (v->box_y1 + 1 - crop.y) * ky;
+        float tx = SDL_max(1.0f, SDL_roundf(kx)), ty = SDL_max(1.0f, SDL_roundf(ky));
+        x0 = SDL_roundf(x0); y0 = SDL_roundf(y0); x1 = SDL_roundf(x1); y1 = SDL_roundf(y1);
+        uint32_t c = lbSdlPalette32[v->box_colour];
+        SDL_SetRenderDrawBlendMode(lbSdlRenderer, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(lbSdlRenderer, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
+        SDL_FRect e[4] = { { x0, y0, x1 - x0, ty }, { x0, y1 - ty, x1 - x0, ty },
+                           { x0, y0, tx, y1 - y0 }, { x1 - tx, y0, tx, y1 - y0 } };
+        SDL_RenderFillRects(lbSdlRenderer, e, 4);
+    }
     /* the GUI layer */
     last_gui_w = 0;
     int gw = SDL_min(v->gui_w, w), gh = SDL_min(v->gui_h, h);

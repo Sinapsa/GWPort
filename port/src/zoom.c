@@ -66,6 +66,8 @@ static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
 static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
 static int msg_w, msg_used;     /* msg_used: drawn since the last present */
 static int msg_age = 99;          /* presents since the last draw */
+static uint32_t drag_obj;          /* the drag-select object, from its draw call */
+static int box_on, box_age = 99, box_x0, box_y0, box_x1, box_y1, box_colour;
 
 /* The mouse cursor. The game draws it straight into the physical screen
  * (0x92340, from the mouse handler on every move, saving what was under it at
@@ -81,6 +83,10 @@ static int msg_age = 99;          /* presents since the last draw */
 #define CURSOR_OFF_Y  0x9de58
 #define CURSOR_SAVED  0x9ce2c   /* 1 = the background under the cursor is saved */
 #define MOUSE_XY      0x9caa0   /* lbDisplay.MouseX / MouseY */
+#define CURRENT_IFC   0x157e8   /* gw_currentIFC */
+#define IFC_LEVEL     0x85e9a   /* the level interface */
+#define DRAG_FLAGS    0x267     /* the drag object's state byte */
+#define LBD_GWIN_X    0x9ca80   /* lbDisplay.GraphicsWindowX, Y, Width, Height */
 static void *orig_cursor_draw;
 static float cursor_scale = 1.0f;
 
@@ -240,6 +246,21 @@ static void wheel(float dy)
     if (t < 0 || t >= NSTEPS) return;
     target = t;
     plan();
+    /* Quick fix: a drag-select during a zoom step changed shape too much (the
+     * game keeps its corners in screen pixels while the view moves under
+     * them), so a zoom cancels it. The drag object (see zoom_drag_draw) keeps
+     * its state at +0x267: bit 1 pressed, bit 0 box active (on release the
+     * box selects, 0xe1e0). With both clear the release only clears bit 1,
+     * so nothing is selected. */
+    if (drag_obj && D32(CURRENT_IFC) == g_data_base + IFC_LEVEL) {
+        uint8_t *flags = (uint8_t *)(uintptr_t)(drag_obj + DRAG_FLAGS);
+        if (*flags & 3) {
+            *flags &= (uint8_t)~3;
+            box_on = 0;
+            box_age = 99;
+            gw_log("zoom: drag-select cancelled");
+        }
+    }
 }
 
 /* lbScreenAfterPresent: a pending canvas switch, between two frames. The
@@ -253,6 +274,8 @@ static void zoom_after_present(void)
 {
     msg_age = msg_used ? 0 : msg_age + 1;
     msg_used = 0;
+    box_age = box_on ? 0 : box_age + 1;
+    box_on = 0;
     if (!pending_rows || !level_active || mode != MODE_MODERN) return;
     int h1 = pending_rows, w1 = width_for(h1), wx, wy, px, py;
     pending_rows = 0;
@@ -352,6 +375,9 @@ void zoom_before_present(void)
     } else
         v->cursor = NULL;
     v->msg = msg_buf && (msg_used || msg_age < 3) ? msg_buf : NULL;
+    v->box = cursor_layer_on() && (box_on || box_age < 3);
+    v->box_x0 = box_x0; v->box_y0 = box_y0; v->box_x1 = box_x1; v->box_y1 = box_y1;
+    v->box_colour = (unsigned char)box_colour;
     v->msg_w = msg_w;
     v->msg_h = BASE_ROWS;
     v->gui_rows = BASE_ROWS;
@@ -362,7 +388,9 @@ void zoom_before_present(void)
     /* the GUI layer, unless the canvas is shown 1:1 at the base scale */
     int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
     const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
-    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h;
+    /* at 1x the panel is just part of the screen, unless a box is drawn
+     * over the map: then the GUI layer is needed to cover it */
+    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h && !v->box;
     if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
         v->gui_w = 0;
         return;
@@ -421,6 +449,50 @@ uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     return r;
 }
 
+/* The drag-select box. The level draw (0xe000) draws it with
+ * LbDrawBoxCoords (0x86ad0) at 0xe097, relative to the map's graphics window
+ * (x = leftEdge), so it was cut off at the panel; zoomed out, the part in the
+ * panel area (the GUI layer's mask) was even shown at the GUI scale. In a
+ * modern-mode level the call only records the box, and the presenter draws
+ * it through the map's crop under the GUI layer (lbScreenView.box): dragged
+ * over the panel, it goes on under the panel to the pointer. */
+#define BOX_DRAW_CALL 0xe097
+#define DRAG_DRAW_CALL 0x12f92   /* call 0xe000 (eax = the drag object) in the level draw */
+
+/* 0x12f92: the level draw calls the drag object's draw (0xe000); its
+ * address is kept for the zoom's cancel (wheel). */
+uint32_t zoom_drag_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_drag_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    drag_obj = a;
+    return GAME_CALL(0xe000, a, d, b, c);
+}
+uint32_t zoom_box_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_box_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint32_t colour = *(uint8_t *)(uintptr_t)(g_data_base + 0x86a4d);   /* what 0xe07b pushes */
+    int ox = (int)D32(LBD_GWIN_X), oy = (int)D32(LBD_GWIN_X + 4);
+    int x0 = (int32_t)a, y0 = (int32_t)d, x1 = (int32_t)b, y1 = (int32_t)c, t;
+    if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
+    if (!cursor_layer_on()) {
+        /* not in a level: draw it into WScreen as the game would (outline,
+         * clipped to the graphics window) */
+        uint8_t *ws = (uint8_t *)(uintptr_t)D32(LBD_WSCREEN);
+        int pitch = (int)D32(LBD_GFX_W), ww = (int)D32(LBD_GWIN_X + 8), wh = (int)D32(LBD_GWIN_X + 12);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+                if ((y == y0 || y == y1 || x == x0 || x == x1) && x >= 0 && y >= 0 && x < ww && y < wh)
+                    ws[(oy + y) * pitch + ox + x] = (uint8_t)colour;
+        return 1;
+    }
+    box_x0 = x0 + ox; box_y0 = y0 + oy;
+    box_x1 = x1 + ox; box_y1 = y1 + oy;
+    box_colour = (int)colour;
+    box_on = 1;
+    return 1;
+}
+
 void zoom_install(void)
 {
     if (mode == MODE_MODERN) {
@@ -436,5 +508,9 @@ void zoom_install(void)
         orig_mouse_place = hook_wrap(0x916f0, wct_zoom_mouse_place, sizeof place, place, sizeof place);
         extern char wct_zoom_msg_text[];
         hook_call(MSG_DRAW_CALL, wct_zoom_msg_text, 0x5f120);
+        extern char wct_zoom_box_draw[];
+        hook_call(BOX_DRAW_CALL, wct_zoom_box_draw, 0x86ad0);
+        extern char wct_zoom_drag_draw[];
+        hook_call(DRAG_DRAW_CALL, wct_zoom_drag_draw, 0xe000);
     }
 }

@@ -237,6 +237,11 @@ typedef struct TbScreenView {
      * msg == NULL: none. */
     const unsigned char *msg;
     int msg_w, msg_h;
+    /* a box outline in screen (canvas) pixels, corners inclusive, in palette
+     * colour box_colour, drawn with the screen's crop under the GUI layer:
+     * the drag-select box. box == 0: none. */
+    int box, box_x0, box_y0, box_x1, box_y1;
+    unsigned char box_colour;
 } TbScreenView;
 extern TbScreenView lbScreenView;
 
