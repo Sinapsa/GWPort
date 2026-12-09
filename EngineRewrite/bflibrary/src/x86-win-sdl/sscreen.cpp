@@ -398,7 +398,12 @@ static TbBool open_window(int w, int h)
         float fit = SDL_min(dm->w * 0.9f / w, dm->h * 0.9f / lh);
         scale = fit >= 1.0f ? SDL_floorf(fit) : fit;
     }
-    lbSdlWindow = SDL_CreateWindow("Gene Wars", (int)(w * scale), (int)(lh * scale), SDL_WINDOW_RESIZABLE);
+    /* GWPORT_FULLSCREEN=1 (launcher): start in borderless fullscreen at the
+     * desktop size; Alt+Enter still toggles */
+    const char *fs = getenv("GWPORT_FULLSCREEN");
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
+    if (fs && *fs && *fs != '0') flags |= SDL_WINDOW_FULLSCREEN;
+    lbSdlWindow = SDL_CreateWindow("Gene Wars", (int)(w * scale), (int)(lh * scale), flags);
     if (!lbSdlWindow) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return false;

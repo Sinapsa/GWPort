@@ -56,9 +56,15 @@ every DOS call.
 
 ## Running
 
-Copy `gwport.exe` and `SDL3.dll` into the Gene Wars `GAME` folder (patched to
-v1.1) and run `gwport.exe`, or run it from anywhere with
-`--game-dir <path to GAME>`.
+Run `gwport.exe` (with `SDL3.dll` next to it) without arguments: the launcher
+opens. Choose the Gene Wars `GAME` folder (patched to v1.1) with Browse, set the
+view, screen, game speed and films, and press START GAME. Every change is saved
+in `gwport.ini` next to `gwport.exe`. With "Start directly" the next start skips
+the launcher; hold Shift while starting, or pass `--launcher`, to see it again.
+Copied into the `GAME` folder, `gwport.exe` uses that folder by default.
+
+`--game-dir <path to GAME>` starts the game at once and ignores `gwport.ini`;
+the options then come from the `GWPORT_*` variables (`play.ps1`, `run-test.ps1`).
 
 ## Game folder used for development
 

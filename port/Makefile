@@ -22,7 +22,7 @@ CXXFLAGS := -pipe -m32 -std=gnu++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -
             -I$(ER)/bflibrary/include -I$(SDL3)/include
 LDFLAGS  := -pipe -m32 -g -Wl,--stack,16777216 -Wl,--large-address-aware \
             -Wl,--image-base,0x20000000 -Wl,--disable-dynamicbase
-LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm
+LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm -lgdi32 -lole32 -luuid -lshell32
 
 # EngineRewrite sources that hold rewritten functions (the symbol file says
 # which functions each one replaces)

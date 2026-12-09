@@ -9,6 +9,7 @@
 
 #include "gwv11.h"
 #include "hook.h"
+#include "launcher.h"
 #include "le.h"
 #include "trap.h"
 
@@ -66,7 +67,7 @@ static uint32_t crc32_buf(const uint8_t *p, size_t n)
     return ~c;
 }
 
-static int check_version(const char *path)
+int check_version(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -138,8 +139,24 @@ static void setup_runtime(int argc, char **argv)
 int main(int argc, char **argv)
 {
     const char *game_dir = NULL;
-    for (int i = 1; i < argc - 1; i++)
-        if (!strcmp(argv[i], "--game-dir")) game_dir = argv[i + 1];
+    int force_launcher = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir = argv[i + 1];
+        if (!strcmp(argv[i], "--launcher")) force_launcher = 1;
+    }
+    /* Started like a player would (no --game-dir): the settings come from
+     * gwport.ini and the launcher shows first, unless it was turned off and
+     * the folder is fine (Shift or --launcher bring it back). Test scripts
+     * pass --game-dir and keep using the GWPORT_* variables alone. */
+    static GwSettings settings;
+    if (!game_dir) {
+        launcher_load(&settings);
+        int show = force_launcher || settings.show || !launcher_folder_ok(settings.game_dir) ||
+                   (GetAsyncKeyState(VK_SHIFT) & 0x8000);
+        if (show && !launcher_run(&settings)) return 0;
+        launcher_apply(&settings);
+        if (settings.game_dir[0]) game_dir = settings.game_dir;
+    }
     if (game_dir && !SetCurrentDirectoryA(game_dir))
         gw_fatal("Cannot open game folder %s", game_dir);
     /* The game saves to save\saveN.sav but never creates the folder (the DOS

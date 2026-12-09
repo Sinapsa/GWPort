@@ -1,0 +1,823 @@
+/* The launcher: a small settings window shown when gwport.exe is started
+ * like a player would (double-click, no --game-dir), or with --launcher, or
+ * with Shift held. Every change is written to gwport.ini next to the
+ * executable at once; START GAME returns to main(), which applies the
+ * settings (launcher_apply: the GWPORT_* variables the port reads) and runs
+ * the game from the chosen folder.
+ *
+ * Drawing: one software canvas the size of the window (a GDI DIB section:
+ * shapes are written into it directly, text goes through GDI with
+ * antialiased fonts), uploaded to an SDL texture each frame. The layout is
+ * in 960 x 600 units scaled to the window. The window closes (and SDL's
+ * video subsystem with it) before the game opens its own.
+ *
+ * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp and
+ * <prefix>_display.bmp and quits; GWPORT_LAUNCHER_AUTO=1 presses START GAME
+ * on the first frame (when the folder is ready). */
+#define COBJMACROS
+#include <windows.h>
+#include <shobjidl.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <SDL3/SDL.h>
+
+#include "launcher.h"
+
+int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
+
+/* ---- settings (gwport.ini) ---------------------------------------------- */
+
+static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
+static const int speed_fps[2] = {30, 60};
+static const char *const videos_ini[3] = {"all", "nointro", "none"};
+
+static void exe_dir(char *out, size_t n)
+{
+    char p[MAX_PATH];
+    DWORD len = GetModuleFileNameA(NULL, p, sizeof p);
+    char *s = len ? strrchr(p, '\\') : NULL;
+    if (s) { s[1] = 0; snprintf(out, n, "%s", p); } else out[0] = 0;
+}
+
+static void ini_path(char *out, size_t n)   /* out: MAX_PATH + 16 */
+{
+    char d[MAX_PATH];
+    exe_dir(d, sizeof d);
+    if (strlen(d) + 11 > n) { out[0] = 0; return; }
+    memcpy(out, d, strlen(d));
+    strcpy(out + strlen(d), "gwport.ini");
+}
+
+static void trim(char *t)
+{
+    char *e = t + strlen(t);
+    while (e > t && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
+    char *b = t;
+    while (*b == ' ' || *b == '\t') b++;
+    if (b != t) memmove(t, b, strlen(b) + 1);
+}
+
+static int pick(const char *v, const char *const *names, int n, int def)
+{
+    for (int i = 0; i < n; i++)
+        if (!_stricmp(v, names[i])) return i;
+    return def;
+}
+
+void launcher_load(GwSettings *s)
+{
+    memset(s, 0, sizeof *s);
+    s->view = VIEW_MODERN;
+    s->speed = SPEED_NORMAL;
+    s->videos = VIDEOS_ALL;
+    s->show = 1;
+    /* installed into the game folder: that is the default folder */
+    char d[MAX_PATH], p[MAX_PATH + 16];
+    exe_dir(d, sizeof d);
+    snprintf(p, sizeof p, "%sGW.EXE", d);
+    if (d[0] && GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) {
+        snprintf(s->game_dir, sizeof s->game_dir, "%s", d);
+        size_t l = strlen(s->game_dir);
+        if (l > 3 && s->game_dir[l - 1] == '\\') s->game_dir[l - 1] = 0;
+    }
+    char ip[MAX_PATH];
+    ini_path(ip, sizeof ip);
+    FILE *f = fopen(ip, "r");
+    if (!f) return;
+    char line[MAX_PATH + 64];
+    while (fgets(line, sizeof line, f)) {
+        if (line[0] == ';' || line[0] == '#') continue;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *k = line, *v = eq + 1;
+        trim(k); trim(v);
+        if (!_stricmp(k, "game_dir")) snprintf(s->game_dir, sizeof s->game_dir, "%s", v);
+        else if (!_stricmp(k, "view")) s->view = pick(v, view_ini, 3, s->view);
+        else if (!_stricmp(k, "fullscreen")) s->fullscreen = atoi(v) != 0;
+        else if (!_stricmp(k, "speed")) {
+            int fps = atoi(v);
+            s->speed = fps <= 30 ? SPEED_SLOW : SPEED_NORMAL;
+        }
+        else if (!_stricmp(k, "fps")) s->smooth = atoi(v) >= 120;
+        else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
+        else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
+    }
+    fclose(f);
+}
+
+static int save_settings(const GwSettings *s)
+{
+    char ip[MAX_PATH];
+    ini_path(ip, sizeof ip);
+    FILE *f = fopen(ip, "w");
+    if (!f) return 0;
+    fprintf(f, "; GWPort settings, written by the launcher (gwport.exe without --game-dir)\n"
+               "; the Gene Wars v1.1 GAME folder\n"
+               "game_dir = %s\n"
+               "; classic (640x480), classicwide (480 rows, screen shape), modern (map zoom)\n"
+               "view = %s\n"
+               "; 1 = borderless fullscreen (Alt+Enter switches while playing)\n"
+               "fullscreen = %d\n"
+               "; game speed in turns per second: 30 slow, 60 normal\n"
+               "speed = %d\n"
+               "; pictures per second: 60, or 120 with in-between pictures (not yet in use)\n"
+               "fps = %d\n"
+               "; all, nointro (skip the intro films), none (skip every film)\n"
+               "videos = %s\n"
+               "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
+               "launcher = %d\n",
+            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show);
+    fclose(f);
+    return 1;
+}
+
+static void put_env(const char *k, const char *v)
+{
+    char b[600];
+    snprintf(b, sizeof b, "%s=%s", k, v);   /* an empty value removes it */
+    _putenv(b);
+}
+
+void launcher_apply(const GwSettings *s)
+{
+    char n[16];
+    put_env("GWPORT_MODE", view_ini[s->view]);
+    snprintf(n, sizeof n, "%d", speed_fps[s->speed]);
+    put_env("GWPORT_FPS_LIMIT", n);
+    put_env("GWPORT_NOINTRO", s->videos >= VIDEOS_NOINTRO ? "1" : "");
+    put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
+    put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
+}
+
+/* ---- the game folder ------------------------------------------------------ */
+
+typedef struct {
+    int exe;            /* 0 missing, 1 v1.1, 2 another version */
+    int data, levels, sound;
+    int music;          /* number of MUSIC\*.mp3 */
+    int ready;
+} FolderStatus;
+
+static int is_dir(const char *dir, const char *sub)
+{
+    char p[MAX_PATH * 2];
+    snprintf(p, sizeof p, "%s\\%s", dir, sub);
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void scan_folder(const char *dir, FolderStatus *st)
+{
+    memset(st, 0, sizeof *st);
+    if (!dir[0]) return;
+    char p[MAX_PATH * 2];
+    snprintf(p, sizeof p, "%s\\GW.EXE", dir);
+    if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) st->exe = check_version(p) ? 2 : 1;
+    st->data = is_dir(dir, "DATA");
+    st->levels = is_dir(dir, "LEVELS");
+    st->sound = is_dir(dir, "SOUND");
+    snprintf(p, sizeof p, "%s\\MUSIC\\*.mp3", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(p, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do st->music++; while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    st->ready = st->exe == 1 && st->data && st->levels && st->sound;
+}
+
+int launcher_folder_ok(const char *dir)
+{
+    FolderStatus st;
+    scan_folder(dir, &st);
+    return st.ready;
+}
+
+/* ---- canvas --------------------------------------------------------------- */
+
+#define UW 960
+#define UH 600
+
+static struct {
+    uint32_t *px, *bg;
+    int w, h;
+    float s;            /* canvas pixels per layout unit */
+    HDC dc;
+    HBITMAP bmp;
+    HGDIOBJ old;
+    HFONT f_title, f_sub, f_head, f_body, f_small, f_label, f_button, f_start, f_key;
+} cv;
+
+/* colours: dark lab green, lime and teal, a magenta second strand */
+#define C_BG      0x07120F
+#define C_GLOW    0x123F36
+#define C_SIDE0   0x0D231D
+#define C_SIDE1   0x081512
+#define C_LINE    0x1F3D34
+#define C_CARD    0x0E211C
+#define C_CARDHI  0x163A31
+#define C_LIME    0xA6E86B
+#define C_LIMEDK  0x5FAE3A
+#define C_TEAL    0x5FC8B4
+#define C_PINK    0xE06AD0
+#define C_TEXT    0xDCEEE6
+#define C_DIM     0x7C9A90
+#define C_DARK    0x0A1A10
+#define C_OK      0x6EE08C
+#define C_BAD     0xFF6B5B
+#define C_AMBER   0xF2B84B
+
+static int U(float v) { return (int)lroundf(v * cv.s); }
+
+static uint32_t mix(uint32_t a, uint32_t b, float t)
+{
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    int r = (int)(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
+    int g = (int)(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t);
+    int bl = (int)((a & 255) * (1 - t) + (b & 255) * t);
+    return (uint32_t)(r << 16 | g << 8 | bl);
+}
+
+static void blend(int x, int y, uint32_t c, float a)
+{
+    if (x < 0 || y < 0 || x >= cv.w || y >= cv.h || a <= 0) return;
+    uint32_t *p = &cv.px[y * cv.w + x];
+    *p = mix(*p, c, a);
+}
+
+/* coverage of the pixel (px, py) by a rounded rectangle (pixel coordinates) */
+static float rr_cov(float px, float py, float x0, float y0, float x1, float y1, float r)
+{
+    float cx = px < x0 + r ? x0 + r : px > x1 - r ? x1 - r : px;
+    float cy = py < y0 + r ? y0 + r : py > y1 - r ? y1 - r : py;
+    float dx = px - cx, dy = py - cy;
+    float d = sqrtf(dx * dx + dy * dy);
+    float edge;
+    if (d > 0) edge = r - d;
+    else {
+        float m = px - x0;
+        if (x1 - px < m) m = x1 - px;
+        if (py - y0 < m) m = py - y0;
+        if (y1 - py < m) m = y1 - py;
+        edge = m;
+    }
+    edge += 0.5f;
+    return edge <= 0 ? 0 : edge >= 1 ? 1 : edge;
+}
+
+/* filled rounded rectangle in layout units, vertical gradient c0 -> c1 */
+static void rr_fill(float x, float y, float w, float h, float r, uint32_t c0, uint32_t c1, float alpha)
+{
+    GdiFlush();
+    float X0 = x * cv.s, Y0 = y * cv.s, X1 = (x + w) * cv.s, Y1 = (y + h) * cv.s, R = r * cv.s;
+    for (int py = (int)floorf(Y0); py < (int)ceilf(Y1); py++) {
+        uint32_t c = mix(c0, c1, (py - Y0) / (Y1 - Y0));
+        for (int px = (int)floorf(X0); px < (int)ceilf(X1); px++) {
+            float a = rr_cov(px + 0.5f, py + 0.5f, X0, Y0, X1, Y1, R);
+            if (a > 0) blend(px, py, c, a * alpha);
+        }
+    }
+}
+
+/* rounded outline, t units thick */
+static void rr_line(float x, float y, float w, float h, float r, float t, uint32_t c, float alpha)
+{
+    GdiFlush();
+    float X0 = x * cv.s, Y0 = y * cv.s, X1 = (x + w) * cv.s, Y1 = (y + h) * cv.s, R = r * cv.s;
+    float T = t * cv.s < 1 ? 1 : t * cv.s;
+    for (int py = (int)floorf(Y0); py < (int)ceilf(Y1); py++)
+        for (int px = (int)floorf(X0); px < (int)ceilf(X1); px++) {
+            float a = rr_cov(px + 0.5f, py + 0.5f, X0, Y0, X1, Y1, R) -
+                      rr_cov(px + 0.5f, py + 0.5f, X0 + T, Y0 + T, X1 - T, Y1 - T, R > T ? R - T : 0);
+            if (a > 0) blend(px, py, c, a * alpha);
+        }
+}
+
+static void disc(float cx, float cy, float r, uint32_t c, float alpha)
+{
+    rr_fill(cx - r, cy - r, 2 * r, 2 * r, r, c, c, alpha);
+}
+
+/* ---- text ----------------------------------------------------------------- */
+
+static HFONT font(float h, int weight, const wchar_t *face)
+{
+    return CreateFontW(-U(h), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, face);
+}
+
+static SIZE extent(HFONT f, const wchar_t *s)
+{
+    SIZE z = {0, 0};
+    SelectObject(cv.dc, f);
+    GetTextExtentPoint32W(cv.dc, s, (int)wcslen(s), &z);
+    return z;
+}
+
+/* align: 0 left, 1 centre, 2 right of x */
+static float text(HFONT f, float x, float y, uint32_t c, const wchar_t *s, int align)
+{
+    SIZE z = extent(f, s);
+    int px = U(x) - (align == 1 ? z.cx / 2 : align == 2 ? z.cx : 0);
+    SetTextColor(cv.dc, RGB((c >> 16) & 255, (c >> 8) & 255, c & 255));
+    SetBkMode(cv.dc, TRANSPARENT);
+    TextOutW(cv.dc, px, U(y), s, (int)wcslen(s));
+    GdiFlush();
+    return z.cx / cv.s;
+}
+
+/* text centred in a box */
+static void text_in(HFONT f, float x, float y, float w, float h, uint32_t c, const wchar_t *s)
+{
+    SIZE z = extent(f, s);
+    text(f, x + w / 2, y + (h - z.cy / cv.s) / 2, c, s, 1);
+}
+
+/* ---- widgets -------------------------------------------------------------- */
+
+static struct {
+    float mx, my;       /* pointer in layout units */
+    int click;          /* left button pressed this frame */
+    int page;           /* 0 play, 1 display */
+    GwSettings *s;
+    FolderStatus st;
+    wchar_t toast[160];
+    Uint64 toast_until;
+    int result;         /* 0 running, 1 start, -1 quit, 2 browse */
+} ui;
+
+static int over(float x, float y, float w, float h)
+{
+    return ui.mx >= x && ui.mx < x + w && ui.my >= y && ui.my < y + h;
+}
+
+enum { B_GHOST, B_PRIMARY, B_DISABLED };
+
+static int button(float x, float y, float w, float h, const wchar_t *label, int style, HFONT f)
+{
+    int hot = style != B_DISABLED && over(x, y, w, h);
+    if (style == B_PRIMARY) {
+        if (hot) rr_fill(x - 3, y - 3, w + 6, h + 6, h / 2 + 3, C_LIME, C_LIME, 0.18f);
+        rr_fill(x, y, w, h, h / 2, hot ? 0xC4F58E : C_LIME, hot ? 0x7FCB4C : C_LIMEDK, 1);
+        text_in(f, x, y, w, h, C_DARK, label);
+    } else {
+        rr_fill(x, y, w, h, 8, hot ? C_CARDHI : C_CARD, hot ? C_CARDHI : C_CARD, 1);
+        rr_line(x, y, w, h, 8, 1.2f, style == B_DISABLED ? C_LINE : hot ? C_LIME : 0x2E5A4E, 1);
+        text_in(f, x, y, w, h, style == B_DISABLED ? C_DIM : hot ? C_LIME : C_TEXT, label);
+    }
+    return hot && ui.click;
+}
+
+/* mutually exclusive choices in one capsule; returns the clicked index or -1 */
+static int segments(float x, float y, float w, float h, const wchar_t *const *labels, int n, int cur, unsigned dis)
+{
+    rr_fill(x, y, w, h, h / 2, C_CARD, C_CARD, 1);
+    rr_line(x, y, w, h, h / 2, 1.2f, 0x2E5A4E, 1);
+    float sw = (w - 8) / n;
+    int hit = -1;
+    for (int i = 0; i < n; i++) {
+        float sx = x + 4 + i * sw, sy = y + 4, sh = h - 8;
+        int off = (dis >> i) & 1, hot = !off && over(sx, sy, sw, sh);
+        if (i == cur) rr_fill(sx, sy, sw, sh, sh / 2, C_LIME, C_LIMEDK, 1);
+        else if (hot) rr_fill(sx, sy, sw, sh, sh / 2, C_CARDHI, C_CARDHI, 1);
+        text_in(cv.f_label, sx, sy, sw, sh, i == cur ? C_DARK : off ? 0x4A6A60 : hot ? C_LIME : C_TEXT, labels[i]);
+        if (hot && ui.click && i != cur) hit = i;
+    }
+    return hit;
+}
+
+static void toast(const wchar_t *msg)
+{
+    wcsncpy(ui.toast, msg, 159);
+    ui.toast[159] = 0;
+    ui.toast_until = SDL_GetTicks() + 3500;
+}
+
+static void changed(void)
+{
+    if (!save_settings(ui.s)) toast(L"Could not write gwport.ini next to gwport.exe");
+}
+
+/* ---- pieces of the window ------------------------------------------------- */
+
+/* the static backdrop: a soft glow behind the content and a faint cell
+ * pattern, drawn once */
+static void draw_backdrop(void)
+{
+    for (int y = 0; y < cv.h; y++)
+        for (int x = 0; x < cv.w; x++) {
+            float ux = x / cv.s, uy = y / cv.s;
+            float dx = (ux - 640) / 420, dy = (uy - 230) / 300;
+            float g = 1 - (dx * dx + dy * dy);
+            cv.px[y * cv.w + x] = mix(C_BG, C_GLOW, g > 0 ? g * g * 0.8f : 0);
+        }
+    /* cells: small rings on a staggered grid, fading towards the bottom */
+    for (int row = 0; row < 26; row++)
+        for (int col = 0; col < 34; col++) {
+            float cx = 250 + col * 22 + (row & 1) * 11, cy = 10 + row * 19;
+            float a = 0.05f * (1 - cy / UH);
+            if (a > 0) rr_line(cx - 3, cy - 3, 6, 6, 3, 0.8f, C_TEAL, a);
+        }
+    /* sidebar */
+    rr_fill(0, 0, 232, UH, 0, C_SIDE0, C_SIDE1, 1);
+    rr_fill(231, 0, 1, UH, 0, C_LINE, C_LINE, 1);
+    memcpy(cv.bg, cv.px, (size_t)cv.w * cv.h * 4);
+}
+
+/* a turning double helix down the sidebar */
+static void draw_helix(float t)
+{
+    const float cx = 116, y0 = 262, y1 = 520, amp = 44;
+    const int n = 22;
+    float step = (y1 - y0) / (n - 1);
+    for (int pass = 0; pass < 3; pass++)
+        for (int i = 0; i < n; i++) {
+            float y = y0 + i * step, ph = i * 0.42f + t * 1.1f;
+            float s = sinf(ph), c = cosf(ph);
+            float xa = cx + amp * s, xb = cx - amp * s;
+            float fade = 1 - fabsf((y - (y0 + y1) / 2) / ((y1 - y0) / 2)) * 0.6f;
+            if (pass == 0) {   /* rungs */
+                float l = xa < xb ? xa : xb, r = xa < xb ? xb : xa;
+                if (r - l > 3) rr_fill(l, y - 1, r - l, 2, 1, C_TEAL, C_TEAL, 0.22f * fade);
+            } else {           /* beads: the strand nearer the viewer last */
+                int a_front = c > 0;
+                int draw_a = pass == 1 ? !a_front : a_front;
+                float depth = draw_a ? c : -c;   /* -1 far .. 1 near */
+                float r = 3.2f + 1.6f * depth, al = (0.55f + 0.45f * depth) * fade;
+                if (draw_a) disc(xa, y, r, C_LIME, al);
+                else disc(xb, y, r, C_PINK, al);
+            }
+        }
+}
+
+static void draw_sidebar(void)
+{
+    text(cv.f_title, 24, 22, C_LIME, L"GENE WARS", 0);
+    text(cv.f_sub, 26, 70, C_TEAL, L"N A T I V E   P O R T", 0);
+    static const wchar_t *const items[3] = {L"Play", L"Display", L"Effects"};
+    for (int i = 0; i < 3; i++) {
+        float y = 112 + i * 44;
+        int disabled = i == 2, active = ui.page == i, hot = !disabled && over(14, y, 204, 38);
+        if (active) {
+            rr_fill(14, y, 204, 38, 8, C_CARDHI, C_CARD, 1);
+            rr_fill(14, y + 8, 4, 22, 2, C_LIME, C_LIME, 1);
+        } else if (hot) rr_fill(14, y, 204, 38, 8, C_CARD, C_CARD, 1);
+        text(cv.f_button, 32, y + 9, disabled ? 0x4A6A60 : active || hot ? C_LIME : C_TEXT, items[i], 0);
+        if (disabled) {
+            rr_line(150, y + 11, 54, 17, 8.5f, 1, 0x3A5A50, 1);
+            text_in(cv.f_small, 150, y + 11, 54, 17, 0x5A7A70, L"later");
+        }
+        if (hot && ui.click) ui.page = i;
+    }
+    if (button(24, 548, 184, 34, L"Quit", B_GHOST, cv.f_button)) ui.result = -1;
+}
+
+static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern"};
+static const wchar_t *const speed_names[2] = {L"Slow 30", L"Normal 60"};
+
+static void chip(float *x, float y, const wchar_t *s)
+{
+    float w = extent(cv.f_small, s).cx / cv.s + 20;
+    rr_line(*x, y, w, 22, 11, 1, 0x2E5A4E, 1);
+    text_in(cv.f_small, *x, y, w, 22, C_TEAL, s);
+    *x += w + 8;
+}
+
+static void draw_play(void)
+{
+    GwSettings *s = ui.s;
+    text(cv.f_head, 260, 24, C_TEXT, L"Ready for the planet", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Starts the original title menu with the settings below.", 0);
+
+    float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 600.0f);
+    if (ui.st.ready) {
+        rr_fill(254, 94, 412, 108, 54, C_LIME, C_LIME, 0.06f + 0.06f * pulse);
+        if (button(260, 100, 400, 96, L"START GAME", B_PRIMARY, cv.f_start)) ui.result = 1;
+    } else {
+        rr_fill(260, 100, 400, 96, 48, C_CARD, C_CARD, 1);
+        rr_line(260, 100, 400, 96, 48, 1.2f, C_LINE, 1);
+        text_in(cv.f_button, 260, 100, 400, 96, C_DIM, L"Choose your Gene Wars folder below");
+    }
+    float cx = 262;
+    chip(&cx, 212, view_names[s->view]);
+    chip(&cx, 212, speed_names[s->speed]);
+    chip(&cx, 212, s->fullscreen ? L"Fullscreen" : L"Window");
+
+    text(cv.f_label, 260, 256, C_AMBER, L"FILMS", 0);
+    static const wchar_t *const vids[3] = {L"Play all", L"Skip intro", L"Skip all"};
+    int c = segments(260, 278, 400, 38, vids, 3, s->videos, 0);
+    if (c >= 0) { s->videos = c; changed(); }
+    static const wchar_t *const vid_help[3] = {
+        L"The Bullfrog logo, the intro and every film in the game.",
+        L"Skips the logo, intro and title films; the others still play.",
+        L"No films at all."};
+    text(cv.f_small, 262, 322, C_DIM, vid_help[s->videos], 0);
+
+    text(cv.f_label, 260, 360, C_AMBER, L"THIS WINDOW", 0);
+    static const wchar_t *const show[2] = {L"Show at start", L"Start directly"};
+    c = segments(260, 382, 400, 38, show, 2, s->show ? 0 : 1, 0);
+    if (c >= 0) { s->show = c == 0; changed(); }
+    text(cv.f_small, 262, 426, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
+
+    /* keys card */
+    rr_fill(684, 100, 252, 242, 12, C_CARD, C_SIDE1, 0.92f);
+    rr_line(684, 100, 252, 242, 12, 1, C_LINE, 1);
+    text(cv.f_label, 704, 118, C_AMBER, L"WHILE PLAYING", 0);
+    static const wchar_t *const keys[][2] = {
+        {L"Mouse wheel", L"zoom the map (Modern)"},
+        {L"Alt + Enter", L"fullscreen or window"},
+        {L"Scroll Lock", L"free or catch the mouse"}};
+    for (int i = 0; i < 3; i++) {
+        float y = 150 + i * 64;
+        rr_fill(704, y, 6, 6, 3, C_PINK, C_PINK, 1);
+        text(cv.f_key, 718, y - 6, C_LIME, keys[i][0], 0);
+        text(cv.f_small, 718, y + 17, C_DIM, keys[i][1], 0);
+    }
+}
+
+static void row(float y, const wchar_t *name, const wchar_t *sub)
+{
+    text(cv.f_button, 260, y + 2, C_TEXT, name, 0);
+    text(cv.f_small, 260, y + 26, C_DIM, sub, 0);
+}
+
+static void draw_display(void)
+{
+    GwSettings *s = ui.s;
+    text(cv.f_head, 260, 24, C_TEXT, L"Display and speed", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Saved at once in gwport.ini next to gwport.exe.", 0);
+
+    row(104, L"View", L"How a level is shown");
+    int c = segments(470, 100, 466, 40, view_names, 3, s->view, 0);
+    if (c >= 0) { s->view = c; changed(); }
+    static const wchar_t *const view_help[3] = {
+        L"640 × 480 as in 1996, scaled to the window.",
+        L"480 rows at your screen's shape; panel and map scale together.",
+        L"Map at 540 rows, mouse wheel zooms 0.5×–2×; the panel stays sharp."};
+    text(cv.f_small, 474, 148, C_TEAL, view_help[s->view], 0);
+
+    row(204, L"Screen", L"Alt + Enter switches while playing");
+    static const wchar_t *const scr[2] = {L"Window", L"Fullscreen"};
+    c = segments(470, 200, 466, 40, scr, 2, s->fullscreen, 0);
+    if (c >= 0) { s->fullscreen = c; changed(); }
+    text(cv.f_small, 474, 248, C_TEAL, s->fullscreen ? L"Borderless, at the desktop's size." :
+                                                      L"A window sized to fit your desktop.", 0);
+
+    row(304, L"Game speed", L"Turns per second");
+    c = segments(470, 300, 466, 40, speed_names, 2, s->speed, 0);
+    if (c >= 0) { s->speed = c; changed(); }
+    static const wchar_t *const speed_help[2] = {
+        L"30 turns a second: half speed, for a calmer game.",
+        L"60 turns a second: the port's normal pace."};
+    text(cv.f_small, 474, 348, C_TEAL, speed_help[s->speed], 0);
+
+    row(394, L"Frame rate", L"Pictures per second");
+    static const wchar_t *const fps[2] = {L"60", L"120 smooth  ·  soon"};
+    c = segments(470, 390, 466, 40, fps, 2, s->smooth, 2u);
+    if (c >= 0) { s->smooth = c; changed(); }
+    text(cv.f_small, 474, 438, C_TEAL, L"120: in-between pictures for smoother scrolling; the game speed stays.", 0);
+}
+
+static void draw_folder(void)
+{
+    rr_fill(260, 470, 676, 112, 12, C_CARD, C_SIDE1, 0.95f);
+    rr_line(260, 470, 676, 112, 12, 1, C_LINE, 1);
+    text(cv.f_label, 280, 484, C_AMBER, L"GENE WARS FOLDER", 0);
+
+    wchar_t w[MAX_PATH + 4];
+    if (ui.s->game_dir[0]) MultiByteToWideChar(CP_ACP, 0, ui.s->game_dir, -1, w, MAX_PATH);
+    else wcscpy(w, L"not chosen yet");
+    const wchar_t *p = w;
+    static wchar_t cut[MAX_PATH + 8];
+    if (extent(cv.f_body, p).cx / cv.s > 480) {   /* keep the end of a long path */
+        while (wcslen(p) > 4) {
+            p++;
+            swprintf(cut, MAX_PATH + 8, L"…%ls", p);
+            if (extent(cv.f_body, cut).cx / cv.s <= 480) break;
+        }
+        p = cut;
+    }
+    text(cv.f_body, 280, 506, ui.s->game_dir[0] ? C_TEXT : C_DIM, p, 0);
+    if (button(796, 488, 124, 36, L"Browse…", B_GHOST, cv.f_button)) ui.result = 2;
+
+    struct { const wchar_t *name; int state; } it[5] = {   /* 0 bad, 1 ok, 2 warn */
+        {ui.st.exe == 2 ? L"GW.EXE is not v1.1" : L"GW.EXE v1.1", ui.st.exe == 1},
+        {L"DATA", ui.st.data}, {L"LEVELS", ui.st.levels}, {L"SOUND", ui.st.sound},
+        {ui.st.music ? L"MUSIC" : L"no MUSIC", ui.st.music ? 1 : 2}};
+    float x = 282;
+    for (int i = 0; i < 5; i++) {
+        uint32_t col = it[i].state == 1 ? C_OK : it[i].state == 2 ? C_AMBER : C_BAD;
+        if (!ui.s->game_dir[0]) col = C_DIM;
+        disc(x + 4, 555, 4, col, 1);
+        x += 14 + text(cv.f_small, x + 14, 546, col, it[i].name, 0) + 20;
+    }
+}
+
+static void draw_toast(void)
+{
+    if (!ui.toast[0] || SDL_GetTicks() > ui.toast_until) return;
+    float w = extent(cv.f_body, ui.toast).cx / cv.s + 40;
+    rr_fill(598 - w / 2, 434, w, 30, 15, C_LIMEDK, 0x3E7E28, 0.96f);
+    text_in(cv.f_body, 598 - w / 2, 434, w, 30, 0xFFFFFF, ui.toast);
+}
+
+static void draw(void)
+{
+    memcpy(cv.px, cv.bg, (size_t)cv.w * cv.h * 4);
+    draw_helix(SDL_GetTicks() / 1000.0f);
+    draw_sidebar();
+    if (ui.page == 1) draw_display(); else draw_play();
+    draw_folder();
+    draw_toast();
+    GdiFlush();
+}
+
+/* ---- folder picker -------------------------------------------------------- */
+
+static void browse(SDL_Window *win)
+{
+    HWND owner = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog *dlg = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                   (void **)&dlg))) {
+        DWORD opt = 0;
+        IFileOpenDialog_GetOptions(dlg, &opt);
+        IFileOpenDialog_SetOptions(dlg, opt | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        IFileOpenDialog_SetTitle(dlg, L"Choose your Gene Wars v1.1 folder (the GAME folder with GW.EXE)");
+        if (ui.s->game_dir[0]) {
+            wchar_t w[MAX_PATH];
+            IShellItem *start = NULL;
+            MultiByteToWideChar(CP_ACP, 0, ui.s->game_dir, -1, w, MAX_PATH);
+            if (SUCCEEDED(SHCreateItemFromParsingName(w, NULL, &IID_IShellItem, (void **)&start))) {
+                IFileOpenDialog_SetFolder(dlg, start);
+                IShellItem_Release(start);
+            }
+        }
+        IShellItem *it = NULL;
+        if (SUCCEEDED(IFileOpenDialog_Show(dlg, owner)) && SUCCEEDED(IFileOpenDialog_GetResult(dlg, &it))) {
+            PWSTR wp = NULL;
+            if (SUCCEEDED(IShellItem_GetDisplayName(it, SIGDN_FILESYSPATH, &wp))) {
+                char p[MAX_PATH];
+                if (WideCharToMultiByte(CP_ACP, 0, wp, -1, p, sizeof p, NULL, NULL)) {
+                    /* the CD or install root picked: take its GAME folder */
+                    char g[MAX_PATH + 8];
+                    snprintf(g, sizeof g, "%s\\GAME", p);
+                    if (!launcher_folder_ok(p) && launcher_folder_ok(g) && strlen(g) < MAX_PATH)
+                        snprintf(p, sizeof p, "%s", g);
+                    snprintf(ui.s->game_dir, sizeof ui.s->game_dir, "%s", p);
+                    scan_folder(ui.s->game_dir, &ui.st);
+                    changed();
+                    toast(ui.st.ready ? L"Folder saved" :
+                          ui.st.exe == 2 ? L"That GW.EXE is not v1.1: apply the official 1.1 patch" :
+                                           L"That folder is not a Gene Wars GAME folder");
+                }
+                CoTaskMemFree(wp);
+            }
+            IShellItem_Release(it);
+        }
+        IFileOpenDialog_Release(dlg);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+/* ---- window --------------------------------------------------------------- */
+
+static void save_shot(const char *prefix, const char *name)
+{
+    char p[MAX_PATH];
+    snprintf(p, sizeof p, "%s_%s.bmp", prefix, name);
+    SDL_Surface *sf = SDL_CreateSurfaceFrom(cv.w, cv.h, SDL_PIXELFORMAT_XRGB8888, cv.px, cv.w * 4);
+    if (sf) { SDL_SaveBMP(sf, p); SDL_DestroySurface(sf); }
+}
+
+int launcher_run(GwSettings *s)
+{
+    memset(&ui, 0, sizeof ui);
+    ui.s = s;
+    scan_folder(s->game_dir, &ui.st);
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 1;   /* no window: start with the saved settings */
+
+    /* 960 x 600 units at the largest quarter-step scale that fits 85% of the desktop */
+    float k = 1;
+    const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (dm) {
+        k = SDL_min(dm->w * 0.85f / UW, dm->h * 0.85f / UH);
+        k = k >= 1 ? floorf(k * 4) / 4 : k;
+    }
+    SDL_Window *win = SDL_CreateWindow("Gene Wars", (int)(UW * k), (int)(UH * k), 0);
+    SDL_Renderer *ren = win ? SDL_CreateRenderer(win, NULL) : NULL;
+    int pw = 0, ph = 0;
+    if (win) SDL_GetWindowSizeInPixels(win, &pw, &ph);
+    SDL_Texture *tex = ren && pw > 0 ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                        pw, ph) : NULL;
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = pw;
+    bi.bmiHeader.biHeight = -ph;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void *bits = NULL;
+    cv.dc = tex ? CreateCompatibleDC(NULL) : NULL;
+    cv.bmp = cv.dc ? CreateDIBSection(cv.dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
+    cv.bg = cv.bmp ? malloc((size_t)pw * ph * 4) : NULL;
+    if (!cv.bg) {
+        if (cv.bmp) DeleteObject(cv.bmp);
+        if (cv.dc) DeleteDC(cv.dc);
+        if (tex) SDL_DestroyTexture(tex);
+        if (ren) SDL_DestroyRenderer(ren);
+        if (win) SDL_DestroyWindow(win);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        return 1;
+    }
+    SDL_SetRenderVSync(ren, 1);
+    cv.px = bits;
+    cv.w = pw;
+    cv.h = ph;
+    cv.s = (float)pw / UW;
+    cv.old = SelectObject(cv.dc, cv.bmp);
+    cv.f_title = font(34, FW_BOLD, L"Bahnschrift");
+    cv.f_sub = font(11, FW_NORMAL, L"Segoe UI");
+    cv.f_head = font(26, FW_SEMIBOLD, L"Bahnschrift");
+    cv.f_body = font(15, FW_NORMAL, L"Segoe UI");
+    cv.f_small = font(13, FW_NORMAL, L"Segoe UI");
+    cv.f_label = font(13, FW_SEMIBOLD, L"Segoe UI");
+    cv.f_button = font(16, FW_SEMIBOLD, L"Segoe UI");
+    cv.f_start = font(30, FW_BOLD, L"Bahnschrift");
+    cv.f_key = font(16, FW_SEMIBOLD, L"Bahnschrift");
+    draw_backdrop();
+
+    const char *shot = getenv("GWPORT_LAUNCHER_SHOT");
+    int autostart = getenv("GWPORT_LAUNCHER_AUTO") != NULL;
+    float density = SDL_GetWindowPixelDensity(win);
+    if (density <= 0) density = 1;
+    while (!ui.result) {
+        SDL_Event ev;
+        ui.click = 0;
+        SDL_WaitEventTimeout(NULL, 15);
+        while (SDL_PollEvent(&ev)) {
+            switch (ev.type) {
+            case SDL_EVENT_QUIT:
+                ui.result = -1;
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                ui.mx = ev.motion.x * density / cv.s;
+                ui.my = ev.motion.y * density / cv.s;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (ev.button.button == SDL_BUTTON_LEFT) {
+                    ui.mx = ev.button.x * density / cv.s;
+                    ui.my = ev.button.y * density / cv.s;
+                    ui.click = 1;
+                }
+                break;
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                ui.mx = ui.my = -1;
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                if (ev.key.key == SDLK_ESCAPE) ui.result = -1;
+                else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && ui.st.ready) ui.result = 1;
+                else if (ev.key.key == SDLK_TAB) ui.page ^= 1;
+                break;
+            }
+        }
+        if (ui.result) break;
+        draw();
+        if (shot && shot[0]) {
+            save_shot(shot, ui.page ? "display" : "play");
+            if (ui.page) ui.result = -1; else ui.page = 1;
+            continue;
+        }
+        if (autostart && ui.st.ready) ui.result = 1;
+        if (ui.result == 2) {   /* the dialog is modal, outside the frame */
+            ui.result = 0;
+            browse(win);
+            continue;
+        }
+        SDL_UpdateTexture(tex, NULL, cv.px, cv.w * 4);
+        SDL_RenderTexture(ren, tex, NULL, NULL);
+        SDL_RenderPresent(ren);
+    }
+
+    HFONT fonts[] = {cv.f_title, cv.f_sub, cv.f_head, cv.f_body, cv.f_small, cv.f_label, cv.f_button, cv.f_start,
+                     cv.f_key};
+    SelectObject(cv.dc, cv.old);
+    for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) DeleteObject(fonts[i]);
+    DeleteObject(cv.bmp);
+    DeleteDC(cv.dc);
+    free(cv.bg);
+    memset(&cv, 0, sizeof cv);
+    SDL_DestroyTexture(tex);
+    SDL_DestroyRenderer(ren);
+    SDL_DestroyWindow(win);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return ui.result == 1;
+}

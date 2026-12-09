@@ -1,0 +1,31 @@
+/* The launcher (launcher.c): settings window shown when gwport.exe is
+ * started like a player would (no --game-dir), and the gwport.ini it writes. */
+#ifndef GWPORT_LAUNCHER_H
+#define GWPORT_LAUNCHER_H
+
+#include <windows.h>
+
+enum { VIEW_CLASSIC, VIEW_CLASSICWIDE, VIEW_MODERN };
+enum { SPEED_SLOW, SPEED_NORMAL };
+enum { VIDEOS_ALL, VIDEOS_NOINTRO, VIDEOS_NONE };
+
+typedef struct {
+    char game_dir[MAX_PATH];
+    int view;         /* VIEW_* */
+    int fullscreen;   /* start in borderless fullscreen */
+    int speed;        /* SPEED_*: 30 / 60 turns (and frames) per second */
+    int smooth;       /* 120 fps with in-between pictures (not implemented yet) */
+    int videos;       /* VIDEOS_* */
+    int show;         /* show the launcher at start */
+} GwSettings;
+
+/* gwport.ini next to the executable; defaults for missing keys */
+void launcher_load(GwSettings *s);
+/* nonzero when dir holds a Gene Wars v1.1 GAME folder the port can run */
+int launcher_folder_ok(const char *dir);
+/* runs the window; 1 = start the game with *s, 0 = quit */
+int launcher_run(GwSettings *s);
+/* passes the settings to the port (the GWPORT_* variables it reads) */
+void launcher_apply(const GwSettings *s);
+
+#endif
