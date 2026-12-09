@@ -38,6 +38,14 @@ static void patch32(uint32_t off, uint32_t expect, uint32_t value)
     *p = value;
 }
 
+static void patch16_data(uint32_t off, uint16_t expect, uint16_t value)
+{
+    if (D16(off) != expect)
+        gw_fatal("map sprites: data at %06x: expected %04x, found %04x - wrong GW.EXE version?",
+                 off, expect, D16(off));
+    D16(off) = value;
+}
+
 void map_sprites_install(int width, int height)
 {
     const char *off = getenv("GWPORT_NO_ER");
@@ -79,6 +87,13 @@ void map_sprites_install(int width, int height)
         patch32(on_screen[i][0], 640, (uint32_t)width);
         patch32(on_screen[i][1], 480, (uint32_t)height);
     }
+    /* The planetside gadget table (data 0x65b8, the creature circles of the
+     * panel follow it) starts with a full-screen gadget, id 5: the map.
+     * Clicks, the building ghost and the walk-target flag need the pointer
+     * inside it. */
+    patch16_data(0x65c0, 640, (uint16_t)width);
+    patch16_data(0x65c2, 480, (uint16_t)height);
+
     /* the overlay drawer after 0x54739: clip window (640 - leftEdge) x 480
      * while drawing, then reset to 640 x 480 */
     patch32(0x54769, 640, (uint32_t)width);
