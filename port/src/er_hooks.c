@@ -23,6 +23,7 @@ uint8_t MapDisplay_ScrollHandler_hook(struct MapDisplay *md);
 void MapDisplay_DrawEdge_hook(struct MapDisplay *md, int which, int n);
 uint8_t MapDisplay_RegisterPoint_hook(struct MapDisplay *md, uint32_t xy, int8_t side);
 void MapDisplay_FillRefreshColumns(uint8_t value);
+extern int vid_map_redraw_pending;
 
 void er_DrawSingleColumn(struct MapDisplay *md, uint32_t col, uint32_t kind)
 {
@@ -44,6 +45,12 @@ void er_MapDraw(struct MapDisplay *md)
     er_calls[ER_MAP_DRAW]++;
     map_sprites_check(md);
     er_selftest(md);
+    /* after a screen size change (vga.c): the game's own whole-map redraw,
+     * as GWRecomp does (its 0x79D00), once the level is loaded */
+    if (vid_map_redraw_pending) {
+        vid_map_redraw_pending = 0;
+        GAME_CALL(0x69d00, (uint32_t)(uintptr_t)md, 0, 0, 0);   /* MapDisplay::ForceRedraw */
+    }
     MapDisplay_Draw_hook(md);
 }
 

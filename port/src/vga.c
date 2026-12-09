@@ -263,11 +263,94 @@ void vid_setup_vecs(uint32_t screen, uint32_t map, long screen_width, long windo
                window_width, window_height);
 }
 
+/* Widescreen: the buffers are allocated at wide_w x wide_h (mode 13), but
+ * the screen only uses that size while the level interface (ifcPls) is
+ * plugged in. The front end, options and briefing keep a centred 640x480,
+ * drawn with a 640 stride into the larger buffers. */
+#define IFC_PLUG_IN   0x157ec   /* IFCBase::plugIn: interface to switch to */
+#define IFC_PULL_OUT  0x157f0
+#define IFC_PLS       0x85e9a   /* the level (planetside) interface */
+#define LBD_MOUSE_WIN 0x9ca90   /* MouseWindowX, Y, Width, Height */
+#define LBD_MOUSE_X   0x9caa0   /* MouseX, MouseY */
+int vid_map_redraw_pending;
+static int wide_w = 640, wide_h = 480;
+static int screen_w = 640, screen_h = 480;
+
+static void set_screen_size(int w, int h)
+{
+    if (w == screen_w && h == screen_h && (int)D32(LBD_GFX_W) == w && (int)D32(LBD_GFX_H) == h)
+        return;
+    gw_log("screen size %dx%d -> %dx%d", screen_w, screen_h, w, h);
+    screen_w = w;
+    screen_h = h;
+    D32(LBD_PHYS_W) = (uint32_t)w;
+    D32(LBD_PHYS_H) = (uint32_t)h;
+    D32(LBD_GFX_W) = (uint32_t)w;
+    D32(LBD_GFX_H) = (uint32_t)h;
+    GAME_CALL(0x86338, 0, 0, (uint32_t)w, (uint32_t)h);   /* graphics window */
+    /* raster vectors (poly_screen, vec_screen_width...): the map is drawn
+     * before the game sets them for the frame (as GWRecomp restores
+     * 0x100..0x118 on its switch) */
+    setup_vecs((unsigned char *)(uintptr_t)D32(LBD_WSCREEN), 0, w, w, h);
+    D32(LBD_MOUSE_WIN) = 0;
+    D32(LBD_MOUSE_WIN + 4) = 0;
+    D32(LBD_MOUSE_WIN + 8) = (uint32_t)w;
+    D32(LBD_MOUSE_WIN + 12) = (uint32_t)h;
+    static const uint32_t pos[] = { LBD_MOUSE_X, LBD_MMOUSE_X };
+    for (unsigned i = 0; i < 2; i++) {
+        if ((int)D32(pos[i]) >= w) D32(pos[i]) = (uint32_t)(w - 1);
+        if ((int)D32(pos[i] + 4) >= h) D32(pos[i] + 4) = (uint32_t)(h - 1);
+    }
+    /* stale pixels laid out for the old width */
+    memset((void *)(uintptr_t)D32(LBD_WSCREEN), 0, (size_t)wide_w * wide_h);
+    if (D32(LBD_PHYS_SCREEN))
+        memset((void *)(uintptr_t)D32(LBD_PHYS_SCREEN), 0, (size_t)wide_w * wide_h);
+    /* b_screen is laid out for the old width (and the save code uses it as
+     * scratch): MapDisplay::ForceRedraw at the next map Draw */
+    vid_map_redraw_pending = 1;
+}
+
+static int ifc_wants_wide(uint32_t ifc)
+{
+    return wide_screen && ifc == g_data_base + IFC_PLS;
+}
+
+/* Main loop, between pullOut->PullOut() and plugIn->PlugIn() (0x82824):
+ * size the screen for the incoming interface. Returns plugIn, which the
+ * replaced instruction loaded into EAX. */
+uint32_t vid_interface_switch(void);
+uint32_t vid_interface_switch(void)
+{
+    uint32_t in = D32(IFC_PLUG_IN);
+    if (wide_screen) {
+        gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
+               (unsigned long)(in - g_data_base));
+        if (ifc_wants_wide(in))
+            set_screen_size(wide_w, wide_h);
+        else
+            set_screen_size(640, 480);
+    }
+    return in;
+}
+
+/* LbScreenSetupAnyMode, keeping the size of the current interface. */
+int vid_screen_setup(int mode, long width, long height, unsigned char *palette);
+int vid_screen_setup(int mode, long width, long height, unsigned char *palette)
+{
+    int r = LbScreenSetupAnyMode(mode, width, height, palette);
+    if (wide_screen && mode == 13) {
+        int w = screen_w, h = screen_h;
+        screen_w = screen_h = 0;   /* force */
+        set_screen_size(w, h);
+    }
+    return r;
+}
+
 static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
     blit_calls[i]++;
     uint32_t r = 0;
-    if (wide_screen && (i == 0 || i == 2)) {
+    if (screen_w != 640 && (i == 0 || i == 2)) {
         /* The full copy (0xc4a0) and the dirty-block copy (0xcfa0) assume
          * 640x480 and VESA banks; copy the whole work screen instead. */
         uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
@@ -296,14 +379,14 @@ uint32_t vid_blit4(uint32_t a, uint32_t d, uint32_t b, uint32_t c) { return blit
 void video_hooks_install(void)
 {
     /* EngineRewrite x86-win-sdl replacements (thunks in hookthunk.S) */
-    extern char wcs_LbScreenSetupAnyMode[], wct_LbScreenFindVideoModes[], wct_LbScreenSwap[];
+    extern char wcs_vid_screen_setup[], wct_LbScreenFindVideoModes[], wct_LbScreenSwap[];
     extern char wct_LbScreenWaitVbi[], wcs_LbPaletteSet[];
     static const uint8_t setup[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x83, 0xec, 0x38};
     static const uint8_t findm[] = {0x51, 0x52, 0xe8, 0x39, 0x3b, 0x00};
     static const uint8_t swap[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x83, 0xec, 0x04};
     static const uint8_t vbi[] = {0x52, 0xba, 0xda, 0x03, 0x00, 0x00};
     static const uint8_t pal[] = {0x53, 0x51, 0x52, 0x56, 0x8b, 0x5c, 0x24, 0x14};
-    hook_jump(0x8fd40, wcs_LbScreenSetupAnyMode, setup, sizeof(setup));
+    hook_jump(0x8fd40, wcs_vid_screen_setup, setup, sizeof(setup));
     hook_jump(0x8ff90, wct_LbScreenFindVideoModes, findm, sizeof(findm));
     hook_jump(0x8ffe0, wct_LbScreenSwap, swap, sizeof(swap));
     hook_jump(0x907f8, wct_LbScreenWaitVbi, vbi, sizeof(vbi));
@@ -320,7 +403,9 @@ void video_hooks_install(void)
      * (0xc440). */
     const char *wide = getenv("GWPORT_WIDE");
     int ww = 640, wh = 480;
-    if (wide && sscanf(wide, "%dx%d", &ww, &wh) == 2) {
+    if (wide && sscanf(wide, "%dx%d", &ww, &wh) == 2 && ww >= 640 && wh >= 480) {
+        wide_w = ww;
+        wide_h = wh;
         D16(LB_SCREEN_MODE_INFO + 13 * 38) = (uint16_t)ww;
         D16(LB_SCREEN_MODE_INFO + 13 * 38 + 2) = (uint16_t)wh;
         lbScreenGraphicsFollowsMode = 1;
@@ -334,6 +419,26 @@ void video_hooks_install(void)
                 gw_fatal("screen copy at %06x: unexpected length %08x", screen_copies[i], *imm);
             *imm = (uint32_t)(ww * wh);
         }
+        /* b_screen is allocated as GraphicsScreenWidth x Height (0x82b71),
+         * which is 640x480 outside the level: allocate it at the wide size. */
+        static const uint8_t bscreen_size[] = { 0xa1, 0x78, 0xca, 0x09, 0x00, 0x0f, 0xaf, 0x05 };
+        uint8_t *bs = CODE(0x82b71);
+        if (bs[0] != bscreen_size[0] || bs[5] != 0x0f || bs[6] != 0xaf || bs[7] != 0x05)
+            gw_fatal("b_screen allocation at 082b71: unexpected code");
+        uint32_t bsize = (uint32_t)(ww * wh);
+        bs[0] = 0xb8;                       /* mov eax, W*H */
+        memcpy(bs + 1, &bsize, 4);
+        memset(bs + 5, 0x90, 7);            /* was imul eax, [GraphicsScreenHeight] */
+        /* size the screen per interface (vid_interface_switch) */
+        extern char wct_vid_interface_switch[];
+        uint8_t *p = CODE(0x82824);
+        uint32_t operand;
+        memcpy(&operand, p + 1, 4);
+        if (p[0] != 0xa1 || operand != g_data_base + IFC_PLUG_IN)
+            gw_fatal("interface switch at 082824: unexpected code");
+        int32_t rel = (int32_t)((uintptr_t)wct_vid_interface_switch - (uintptr_t)(p + 5));
+        p[0] = 0xe8;
+        memcpy(p + 1, &rel, 4);
     }
 
     /* map sprite buckets and clip resets sized to the screen */
