@@ -112,6 +112,7 @@ static void setup_runtime(int argc, char **argv)
     snprintf(cmdline, sizeof(cmdline), " -k");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) { i++; continue; }
+        if (!strcmp(argv[i], "--launcher")) continue;   /* ours too: GW.EXE quits on it */
         strncat(cmdline, " ", sizeof(cmdline) - strlen(cmdline) - 1);
         strncat(cmdline, argv[i], sizeof(cmdline) - strlen(cmdline) - 1);
     }
