@@ -33,6 +33,7 @@ class GridTile;
 /* Layout must match GW.EXE v1.1 (Watcom, byte-packed). */
 class MapDisplay;
 extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
+extern "C" void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
 
 #pragma pack(push, 1)
 
@@ -115,6 +116,7 @@ private:
     void DrawRightColumn(UBYTE arg1);
     void DrawSingleColumn(UBYTE col, MapRefreshColumn kind); // verified v1.1 0x6c230
     friend void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
+    friend void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
     void DrawRefreshColumns();
     BBOOL RegisterPoint(XY cor1, SBYTE arg2);
     void SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain

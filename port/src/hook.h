@@ -21,7 +21,7 @@ void hook_call(uint32_t off, void *target, uint32_t expect_callee);
 void *hook_wrap(uint32_t off, void *target, int len, const uint8_t *expect, int expect_len);
 
 /* Functions rewritten in EngineRewrite (er_hooks.c): call counters */
-enum { ER_DRAW_SINGLE_COLUMN, ER_HOOK_COUNT };
+enum { ER_DRAW_SINGLE_COLUMN, ER_DRAW_REFRESH_COLUMNS, ER_MAP_DRAW, ER_HOOK_COUNT };
 extern unsigned long er_calls[ER_HOOK_COUNT];
 
 /* Install all replacements for GW.EXE v1.1 */

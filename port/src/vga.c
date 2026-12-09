@@ -100,9 +100,9 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu)",
+        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu)",
                (lbFrameCount - frames0) / secs, presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
-               er_calls[ER_DRAW_SINGLE_COLUMN]);
+               er_calls[ER_DRAW_SINGLE_COLUMN], er_calls[ER_DRAW_REFRESH_COLUMNS], er_calls[ER_MAP_DRAW]);
         memset(blit_calls, 0, sizeof(blit_calls));
         memset(er_calls, 0, sizeof(er_calls));
         presents = 0;

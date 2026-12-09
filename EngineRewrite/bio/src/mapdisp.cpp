@@ -16,6 +16,7 @@
  *     (at your option) any later version.
  */
 /******************************************************************************/
+#include <string.h>
 #include "mapdisp.hpp"
 
 #include "map.hpp"
@@ -31,7 +32,22 @@ extern "C" {
 void MapDisplay_draw_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1);
 void MapDisplay_draw_delta_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1,
     SLONG *ymin, SLONG *ymax);
+void MapDisplay_FragCopyBScreenToWScreen(MapDisplay *md);
+void MapDisplay_RefreshFromBScreen(MapDisplay *md);
+void MapDisplay_SelectAmbientSound(MapDisplay *md);
+void MapDisplay_StaticSetZones(MapDisplay *md);
+void MapDisplay_DrawMapSprites(MapDisplay *md);
+/* find_mapxy() of bioeng, under a C name */
+void gw_find_mapxy(SWORD *x, SWORD *y, SLONG sx, SLONG sy);
+/* bio.grid: 128 x 128 GridTiles of 14 bytes (the BioGame layout in
+ * EngineRewrite does not match v1.1 yet, so it is addressed directly) */
+extern UBYTE gw_grid[];
+/* pointer position on the screen, as sampled by the game's input code */
+extern XY gw_pointer_xy;
 }
+
+#define GRID_TILE_SIZE 14
+#define GRID_SIZE 128
 
 void MapDisplay::draw_column(SLONG col, SLONG y0, SLONG y1)
 {
@@ -111,11 +127,7 @@ XY MapDisplay::GetDisplayCenter()
 
 void MapDisplay::SelectAmbientSound()
 {
-// code at 0001:00052fe5
-    const SampleID terrain2sound[] = {
-        S_B1OUTERSPACE, S_INVALID, S_B1OUTERSPACE, S_INVALID, S_B1LINES, S_INVALID, S_B1FADEUP, S_INVALID,
-        S_B1FADEUP, S_INVALID, S_B1LINES, S_INVALID, S_B1SMALLSYSTEMSCALEUP, S_INVALID, S_B1SMALLSYSTEMSCALEUP, S_INVALID,
-    };
+    MapDisplay_SelectAmbientSound(this);
 }
 
 MapBucketThing * MapDisplay::PutThingInBucket( Thing * )
@@ -125,12 +137,12 @@ MapBucketThing * MapDisplay::PutThingInBucket( Thing * )
 
 void MapDisplay::StaticSetZones()
 {
-// code at 0001:00053720
+    MapDisplay_StaticSetZones(this);
 }
 
 void MapDisplay::DrawMapSprites()
 {
-// code at 0001:000539aa
+    MapDisplay_DrawMapSprites(this);
 }
 
 void MapDisplay::RefreshRadar()
@@ -268,14 +280,60 @@ void MapDisplay::DrawSingleColumn(UBYTE col, MapRefreshColumn kind)
         mark_column_refresh(col, first, last);
 }
 
+/* v1.1 0x6c590: redraws the flagged map columns into b_screen, then points
+ * the polygon renderer back at the whole WScreen. */
 void MapDisplay::DrawRefreshColumns()
 {
-// code at 0001:00055fa1
+    for (UBYTE col = (leftEdge == 0) ? 0 : 4; col < 20; col++) {
+        if (refreshColumns[col] == RC_NODRAW)
+            continue;
+        DrawSingleColumn(col, refreshColumns[col]);
+        refreshColumns[col] = RC_NODRAW;
+    }
+    setup_vecs(lbDisplay.WScreen, 0, 0, lbDisplay.GraphicsScreenWidth, lbDisplay.GraphicsScreenHeight);
 }
 
+/* v1.1 0x6c610: the per-frame map draw. */
 void MapDisplay::Draw()
 {
-// code at 0001:00056047
+    if (flags & 2)
+        glassBuildingCounter = 3;
+    else if (glassBuildingCounter > 0)
+        glassBuildingCounter--;
+
+    DrawRefreshColumns();
+
+    /* map point under the middle of the view */
+    SLONG gw = lbDisplay.GraphicsScreenWidth, gh = lbDisplay.GraphicsScreenHeight;
+    XY c;
+    gw_find_mapxy(&c.x, &c.y, (SLONG)leftEdge + ((gw - (SLONG)leftEdge) >> 1), gh >> 1);
+    center = c;
+
+    if (scrollCount >= 2) {
+        /* full refresh: copy the whole view, nothing left to patch up */
+        FragCopyBScreenToWScreen();
+        SelectAmbientSound();
+        if (leftEdge != 0) {
+            for (int row = 0; row < 15; row++)
+                for (int col = 4; col < 20; col++)
+                    refresh_HR[row][col] = 0;
+        } else {
+            memset(refresh_HR, 0, 15 * 20);
+        }
+        RefreshFromBScreen();
+    } else {
+        RefreshFromBScreen();
+        StaticSetZones();
+    }
+
+    /* map point under the pointer */
+    gw_find_mapxy(&cursor.x, &cursor.y, gw_pointer_xy.x, gw_pointer_xy.y);
+    ptrG = (GridTile *)(gw_grid + ((((cursor.y >> 8) & 0x7f) * GRID_SIZE)
+        + ((cursor.x >> 8) & 0x7f)) * GRID_TILE_SIZE);
+
+    DrawMapSprites();
+    /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
+     * counts a register down), so it is left out. */
 }
 
 void MapDisplay::ResetForPullOut()
@@ -333,12 +391,12 @@ void MapDisplay::ToggleGlassBuildings()
 
 void MapDisplay::FragCopyBScreenToWScreen()
 {
-// code at 0001:00064137
+    MapDisplay_FragCopyBScreenToWScreen(this);
 }
 
 void MapDisplay::RefreshFromBScreen()
 {
-// code at 0001:00064c2d
+    MapDisplay_RefreshFromBScreen(this);
 }
 
 BBOOL MapDisplay::IsOnScreen(SWORD arg1, SWORD arg2)
@@ -398,4 +456,13 @@ BBOOL MapDisplay::IsExploredTerrainInView()
 extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind)
 {
     md->DrawSingleColumn(col, (MapRefreshColumn)kind);
+}
+extern "C" void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md)
+{
+    md->DrawRefreshColumns();
+}
+
+extern "C" void MapDisplay_Draw_hook(MapDisplay *md)
+{
+    md->Draw();
 }
