@@ -203,10 +203,14 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 ## Movie player
 
-| Offset | Obj | Name | Status | Notes |
-|---|---|---|---|---|
-| 0x9e49f / 0x9e5fa | code | skip check in the movie loops | verified | Skips on lbKeyOn[Esc] (0x9caf1), [Enter] (0x9cb0c), [Space] (0x9cb29) or the left button (0x9cac2), sampled between frames. A key must stay down across a frame. |
-| 0xb47f0 | code | `SmackWait` | guessed | |
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x829d0 | code | play a movie with screen-mode switching | wc (eax = name, dl, bl, cl) | verified | dl ≠ 0: play in 320x200 (mode 1), and afterwards set 640x480 (mode 13) again when bit 6 of 0x17661 is set. bl = 0: calls 0x82030(b_screen) first. Returns at once when bit 3 of byte 0x17660 is set (no mode switching either). Formats the path into 0x17551 ("%s%s", CD prefix + name), calls the Smacker player at 0x82add. Called by the intro sequence (0x82983 logo, 0x82996 biointro, 0x829a9 gw.smk with cl = 1) and from 0x57ae, 0x62304, 0x625f2. |
+| 0x82add | code | the only call of the Smacker player | call rel32 | patched | GWPORT_NOINTRO=1 redirects it to `movie_play` (port movie.c), which skips paths containing `intro\`. |
+| 0x9e2d0 | code | `play_smacker_file(path, edx, flags, ecx)` | wc | verified | Plays a Smacker file; eax = path, bl/bh = flags (bh bit 0 cleared unless 0x9cabc = 1), returns 1. Clears the left-button flag 0x9cac2 first. Calls 0x9e4d8 (DOS memory path when 0xa029c ≠ 0 or flags & 0x84) or 0x9e308. |
+| 0x9e49f / 0x9e5fa | code | skip check in the movie loops | inline | verified | Skips on lbKeyOn[Esc] (0x9caf1), [Enter] (0x9cb0c), [Space] (0x9cb29) or the left button (0x9cac2), sampled between frames. A key must stay down across a frame. |
+| 0xb47f0 | code | SmackWait | | guessed | |
+| 0xe372 / 0xe381 / 0xe394 | data | intro movie names | char[] | verified | `intro\logo.smk`, `intro\biointro.smk`, `intro\gw.smk`. 0xe65f is `intro\biointro.smk` again (single-player intro). |
 
 ## Smacker / timers
 

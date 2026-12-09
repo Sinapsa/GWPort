@@ -19,6 +19,19 @@ void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len
     memcpy(p + 1, &rel, 4);
 }
 
+void hook_call(uint32_t off, void *target, uint32_t expect_callee)
+{
+    uint8_t *p = (uint8_t *)(uintptr_t)(g_code_base + off);
+    if (off + 5 > g_code_size)
+        gw_fatal("call hook at %06x outside code", off);
+    int32_t rel;
+    memcpy(&rel, p + 1, 4);
+    if (p[0] != 0xE8 || off + 5 + (uint32_t)rel != expect_callee)
+        gw_fatal("call hook at %06x: not a call to %06x - wrong GW.EXE version?", off, expect_callee);
+    rel = (int32_t)((uintptr_t)target - (uintptr_t)(p + 5));
+    memcpy(p + 1, &rel, 4);
+}
+
 void *hook_wrap(uint32_t off, void *target, int len, const uint8_t *expect, int expect_len)
 {
     static uint8_t *pool;
@@ -44,6 +57,7 @@ void cd_hooks_install(void);
 void video_hooks_install(void);
 void mem_hooks_install(void);
 void er_hooks_install(void);
+void movie_hooks_install(void);
 
 void hooks_install(void)
 {
@@ -51,4 +65,5 @@ void hooks_install(void)
     cd_hooks_install();
     video_hooks_install();
     er_hooks_install();
+    movie_hooks_install();
 }

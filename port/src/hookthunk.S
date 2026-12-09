@@ -102,3 +102,6 @@ _wct_vid_setup_vecs:
 
         /* functions rewritten in EngineRewrite (er_hooks.c) */
         WC_THUNK er_DrawSingleColumn, 3
+
+        /* movie options (movie.c) */
+        WC_THUNK movie_play, 4

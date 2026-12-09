@@ -10,6 +10,10 @@
  * fails loudly instead of corrupting code. */
 void hook_jump(uint32_t off, void *target, const uint8_t *expect, int expect_len);
 
+/* Redirect the `call rel32` instruction at code offset `off`, which must
+ * currently call code offset `expect_callee`, to `target`. */
+void hook_call(uint32_t off, void *target, uint32_t expect_callee);
+
 /* Like hook_jump, but keeps the original callable: returns a trampoline that
  * runs the first `len` bytes of the original (whole, position-independent
  * instructions, at least 5 bytes; copied as they are in memory, so after
