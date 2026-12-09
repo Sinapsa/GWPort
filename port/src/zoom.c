@@ -55,7 +55,7 @@ static int target = STEP_1X;
 
 static int level_active;          /* the level canvas is on screen */
 static int canvas_w, canvas_h;    /* the level canvas now */
-static int pending_rows;          /* canvas switch at the next map draw */
+static int pending_rows;          /* canvas switch after the next present */
 static int shrink_rows;           /* switch once the crop reaches tgt */
 static double cx, cy, cw, ch;     /* crop now (canvas pixels) */
 static double tx, ty, tw, th;     /* crop target */
@@ -166,7 +166,7 @@ static void plan(void)
     shrink_rows = 0;
     pending_rows = 0;
     if (need > canvas_h) {
-        pending_rows = need;          /* grow at the next map draw */
+        pending_rows = need;          /* grow after the next present */
         return;
     }
     if (need < canvas_h) {
@@ -190,13 +190,20 @@ static void wheel(float dy)
     plan();
 }
 
-/* er_MapDraw, before the map is drawn: a pending canvas switch */
-void zoom_map_draw(void *md)
+/* lbScreenAfterPresent: a pending canvas switch, between two frames. The
+ * things' screen positions (MapDisplay::PutThingInBucket, called from the
+ * game logic of the 18 thing types) are taken before the map is drawn, so a
+ * switch at the map draw showed one frame of sprites placed for the old
+ * camera: the sprites jumped. At the frame boundary the next frame's logic
+ * and drawing both see the new camera; vid_set_level_canvas makes the next
+ * map draw a full redraw. */
+static void zoom_after_present(void)
 {
     if (!pending_rows || !level_active || mode != MODE_MODERN) return;
     int h1 = pending_rows, w1 = width_for(h1), wx, wy, px, py;
     pending_rows = 0;
     camera_move(canvas_w, canvas_h, w1, h1, &wx, &wy, &px, &py);
+    void *md = (void *)(uintptr_t)(g_data_base + MAP_DISPLAY);
     int16_t *win = (int16_t *)md;
     win[0] = (int16_t)((win[0] + wx + 128) & 127);
     win[1] = (int16_t)((win[1] + wy + 128) & 127);
@@ -278,6 +285,8 @@ void zoom_before_present(void)
 
 void zoom_install(void)
 {
-    if (mode == MODE_MODERN)
+    if (mode == MODE_MODERN) {
         lbMouseWheel = wheel;
+        lbScreenAfterPresent = zoom_after_present;
+    }
 }

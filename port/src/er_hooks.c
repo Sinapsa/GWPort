@@ -28,7 +28,6 @@ struct IsoMapBuffer;
 void IsoMapBuffer_ProjectPixelOnWScreen_hook(struct IsoMapBuffer *iso, uint32_t xy, uint8_t colour);
 extern int vid_map_redraw_pending;
 void vid_watch_after_map(void);
-void zoom_map_draw(void *md);   /* zoom.c */
 void zoom_after_map(void);
 
 void er_DrawSingleColumn(struct MapDisplay *md, uint32_t col, uint32_t kind)
@@ -53,7 +52,6 @@ void er_MapDraw(struct MapDisplay *md)
     er_selftest(md);
     /* after a screen size change (vga.c): the game's own whole-map redraw,
      * as GWRecomp does (its 0x79D00), once the level is loaded */
-    zoom_map_draw(md);   /* map zoom: a pending canvas size change */
     if (vid_map_redraw_pending) {
         vid_map_redraw_pending = 0;
         GAME_CALL(0x69d00, (uint32_t)(uintptr_t)md, 0, 0, 0);   /* MapDisplay::ForceRedraw */

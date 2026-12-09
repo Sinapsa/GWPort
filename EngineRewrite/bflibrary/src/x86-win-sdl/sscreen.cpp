@@ -42,6 +42,7 @@ int lbSdlTexWidth, lbSdlTexHeight;
 static unsigned char *physical_buffer;
 
 void (*lbScreenBeforePresent)(void);
+void (*lbScreenAfterPresent)(void);
 unsigned int lbFrameRateLimit = 30;
 TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
@@ -246,6 +247,7 @@ void LbScreenPresent(void)
     last_tex_h = h;
     SDL_RenderPresent(lbSdlRenderer);
     if (moved) lb_sdl_mouse_refresh();
+    if (lbScreenAfterPresent) lbScreenAfterPresent();
 }
 
 /* Window coordinates -> physical screen pixel, through the last frame's

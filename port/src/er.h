@@ -13,6 +13,7 @@
 /* bfscreen.h */
 void LbScreenPresent(void);
 extern void (*lbScreenBeforePresent)(void);
+extern void (*lbScreenAfterPresent)(void);
 int LbScreenSetupAnyMode(int mode, long width, long height, unsigned char *palette);
 int LbScreenFindVideoModes(void);
 int LbScreenSwap(void);

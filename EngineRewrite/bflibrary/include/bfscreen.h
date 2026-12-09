@@ -205,6 +205,10 @@ void LbScreenPresent(void);
 /** Called by LbScreenPresent() before it reads the physical screen; lets the
  * host write back pending video memory (the port's VGA window). */
 extern void (*lbScreenBeforePresent)(void);
+/** Called at the end of LbScreenPresent(), once the frame is shown: a frame
+ * boundary for changes that must not split a frame (the port's map zoom
+ * changes the screen size there). */
+extern void (*lbScreenAfterPresent)(void);
 
 /** How LbScreenPresent() shows the physical screen. The whole physical
  * screen is fitted to the window (letterboxed to its aspect); with a crop,
