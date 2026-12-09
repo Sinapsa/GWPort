@@ -154,7 +154,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 | Offset | Obj | Name | Signature | Status | Notes |
 |---|---|---|---|---|---|
-| 0x916f0 | code | `LbMousePlace()` | wc | verified | Draws the cursor into WScreen. |
+| 0x916f0 | code | `LbMousePlace()` | wc | patched | Draws the cursor into WScreen (the swap code, before a frame is copied out) and locks the pointer (0x9ee5c = 1) until LbMouseRemove. Modern mode, in a level: port `zoom.c` zoom_mouse_place only locks. |
 | 0x91824 | code | `LbMouseRemove()` | wc | verified | |
 | 0x91908 | code | `LbMouseChangeSprite(spr)` | wc | verified (by call site) | |
 | 0x91a68 | code | `LbMouseChangeMoveRatio(x, y)` | wc | verified (by call site) | |

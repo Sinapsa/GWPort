@@ -77,6 +77,7 @@ static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
 #define CURSOR_OFF_X  0x9de54   /* added to the pointer: minus the hotspot */
 #define CURSOR_OFF_Y  0x9de58
 #define CURSOR_SAVED  0x9ce2c   /* 1 = the background under the cursor is saved */
+#define MOUSE_XY      0x9caa0   /* lbDisplay.MouseX / MouseY */
 static void *orig_cursor_draw;
 static float cursor_scale = 1.0f;
 
@@ -93,6 +94,22 @@ uint32_t zoom_cursor_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         return 1;
     }
     return wc_call(orig_cursor_draw, a, d, b, c);
+}
+
+/* 0x916f0 LbMousePlace: the swap code draws the cursor into WScreen before
+ * a frame is copied out (and LbMouseRemove 0x91824 takes it off again). It
+ * also locks the pointer (0x9ee5c = 1: moves are kept pending until
+ * LbMouseRemove applies them), which stays. */
+static void *orig_mouse_place;
+uint32_t zoom_mouse_place(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_mouse_place(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (cursor_layer_on()) {
+        D32(0x9ee5c) = 1;
+        D32(CURSOR_SAVED) = 0;
+        return 1;
+    }
+    return wc_call(orig_mouse_place, a, d, b, c);
 }
 
 /* vga.c */
@@ -246,7 +263,21 @@ static void zoom_after_present(void)
     iso[10] = (uint8_t)((uint8_t)win[1] - 0x30) & 0x7f;
     gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d) = (%d, %d), shift (%d, %d), crop %.1f,%.1f %.1fx%.1f",
            canvas_w, canvas_h, w1, h1, wx, wy, win[0], win[1], px, py, cx, cy, cw, ch);
+    /* the game's pointer, unless it is on the GUI layer (the panel does not
+     * move), goes with the content: until the next present maps the real
+     * pointer through the new layout, it would point at another spot of the
+     * map for a frame (on an edge: a one-tile edge scroll) */
+    int mx = (int)D32(LBD_MMOUSE_X), my = (int)D32(LBD_MMOUSE_Y);
+    int on_gui = lbScreenView.gui_w > 0 && mx >= 0 && my >= 0 && mx < GUI_W && my < GUI_H && mask[my * GUI_W + mx];
     vid_set_level_canvas(w1, h1);
+    if (!on_gui) {
+        mx -= px;
+        my -= py;
+        mx = mx < 0 ? 0 : mx >= w1 ? w1 - 1 : mx;
+        my = my < 0 ? 0 : my >= h1 ? h1 - 1 : my;
+        D32(LBD_MMOUSE_X) = D32(MOUSE_XY) = (uint32_t)mx;
+        D32(LBD_MMOUSE_Y) = D32(MOUSE_XY + 4) = (uint32_t)my;
+    }
     /* the crop now in the new canvas: old q is at q - p */
     cx -= px;
     cy -= py;
@@ -351,5 +382,8 @@ void zoom_install(void)
         extern char wct_zoom_cursor_draw[];
         static const uint8_t draw[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x18};
         orig_cursor_draw = hook_wrap(0x92340, wct_zoom_cursor_draw, sizeof draw, draw, sizeof draw);
+        extern char wct_zoom_mouse_place[];
+        static const uint8_t place[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x08};
+        orig_mouse_place = hook_wrap(0x916f0, wct_zoom_mouse_place, sizeof place, place, sizeof place);
     }
 }
