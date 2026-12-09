@@ -104,6 +104,8 @@ _wct_vid_setup_vecs:
         WC_THUNK er_DrawSingleColumn, 3
         WC_THUNK er_DrawRefreshColumns, 1
         WC_THUNK er_MapDraw, 1
+        WC_THUNK er_FragCopy, 1
+        WC_THUNK er_RefreshFromBScreen, 1
 
         /* movie options (movie.c) */
         WC_THUNK movie_play, 4

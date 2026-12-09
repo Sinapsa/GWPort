@@ -32,8 +32,6 @@ extern "C" {
 void MapDisplay_draw_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1);
 void MapDisplay_draw_delta_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1,
     SLONG *ymin, SLONG *ymax);
-void MapDisplay_FragCopyBScreenToWScreen(MapDisplay *md);
-void MapDisplay_RefreshFromBScreen(MapDisplay *md);
 void MapDisplay_SelectAmbientSound(MapDisplay *md);
 void MapDisplay_StaticSetZones(MapDisplay *md);
 void MapDisplay_DrawMapSprites(MapDisplay *md);
@@ -42,6 +40,8 @@ void gw_find_mapxy(SWORD *x, SWORD *y, SLONG sx, SLONG sy);
 /* bio.grid: 128 x 128 GridTiles of 14 bytes (the BioGame layout in
  * EngineRewrite does not match v1.1 yet, so it is addressed directly) */
 extern UBYTE gw_grid[];
+/* IFCBase::fullCopyToVRAM: the whole screen is copied to VRAM this frame */
+extern UBYTE IFCBase_fullCopyToVRAM;
 /* pointer position on the screen, as sampled by the game's input code */
 extern XY gw_pointer_xy;
 }
@@ -59,8 +59,29 @@ void MapDisplay::draw_delta_column(SLONG col, SLONG y0, SLONG y1, SLONG &ymin, S
     MapDisplay_draw_delta_column(this, col, y0, y1, &ymin, &ymax);
 }
 
-/** Row width of the background buffer (b_screen); the map wraps around in it. */
-#define BSCREEN_WRAP_WIDTH 640
+/* Screen geometry. v1.1 hard-codes 640 x 480: the row pitch of WScreen and
+ * of the background buffer b_screen (in which the map wraps around: a torus
+ * from x = leftEdge to the pitch and from y = 0 to the height), 20 x 15
+ * blocks of 32 pixels in refresh_HR, and 20 map columns. The rewritten code
+ * takes the pitch and height from the screen mode instead; at 640 x 480 it
+ * behaves exactly as the original. */
+static inline SLONG screen_pitch() { return lbDisplay.GraphicsScreenWidth; }
+static inline SLONG screen_height() { return lbDisplay.GraphicsScreenHeight; }
+/** True for the 640 x 480 layout that refresh_HR (20 x 15 blocks) covers */
+static inline bool screen_is_classic() { return screen_pitch() == 640 && screen_height() == 480; }
+
+#define BLOCK_SIZE 32
+#define REFRESH_COLS 20
+#define REFRESH_ROWS 15
+/** Map columns covered by the side panel when it is shown (leftEdge != 0) */
+#define PANEL_COLS 4
+
+/** Copies `rows` rows of `width` bytes between two buffers of the same pitch */
+static void copy_rows(UBYTE *dst, const UBYTE *src, SLONG width, SLONG rows, SLONG pitch)
+{
+    for (SLONG r = 0; r < rows; r++)
+        memcpy(dst + r * pitch, src + r * pitch, width);
+}
 
 /** Marks rows first_row..last_row of a refresh_HR column as needing a copy. */
 static void mark_column_refresh(UBYTE col, SLONG first_row, SLONG last_row)
@@ -243,10 +264,10 @@ void MapDisplay::DrawSingleColumn(UBYTE col, MapRefreshColumn kind)
         unsigned char *screen;
         SLONG width;
         if (x >= gw) {
-            screen = b_screen + row * BSCREEN_WRAP_WIDTH + (scroll.x - BSCREEN_WRAP_WIDTH);
-            width = BSCREEN_WRAP_WIDTH;
+            screen = b_screen + row * screen_pitch() + (scroll.x - screen_pitch());
+            width = screen_pitch();
         } else {
-            screen = b_screen + row * BSCREEN_WRAP_WIDTH + (scroll.x - (SLONG)leftEdge);
+            screen = b_screen + row * screen_pitch() + (scroll.x - (SLONG)leftEdge);
             width = other.x + (SLONG)leftEdge;
         }
         if (part == 0) {
@@ -389,14 +410,149 @@ void MapDisplay::ToggleGlassBuildings()
 // code at 0001:00025f18
 }
 
+/* v1.1 0xc600: copies the whole map view from the b_screen torus to WScreen.
+ * scroll is where the view starts in the torus, other the size of the part
+ * before the wrap (other.x columns, other.y rows). */
 void MapDisplay::FragCopyBScreenToWScreen()
 {
-    MapDisplay_FragCopyBScreenToWScreen(this);
+    SLONG pitch = screen_pitch(), height = screen_height();
+    SLONG left = leftEdge, sx = scroll.x, sy = scroll.y, ox = other.x, oy = other.y;
+    UBYTE *w = lbDisplay.WScreen + left;
+    UBYTE *b = b_screen;
+
+    if (sx > left) {
+        /* wrapped horizontally: each row is ox bytes from sx, then the
+         * remaining sx - left bytes from the start of the torus */
+        SLONG right = sx - left;
+        SLONG parts = (sy != 0) ? 2 : 1;
+        for (SLONG part = 0; part < parts; part++) {
+            SLONG first = (sy == 0) ? 0 : (part == 0) ? sy : 0;
+            SLONG rows = (sy == 0) ? height : (part == 0) ? oy : sy;
+            for (SLONG i = 0; i < rows; i++, w += pitch) {
+                const UBYTE *src = b + (first + i) * pitch;
+                memcpy(w, src + sx, ox);
+                memcpy(w + ox, src + left, right);
+            }
+        }
+    } else if (sy != 0) {
+        /* wrapped vertically only */
+        if (left > 0) {
+            copy_rows(w, b + sy * pitch + left, ox, oy, pitch);
+            copy_rows(w + oy * pitch, b + left, ox, sy, pitch);
+        } else {
+            memcpy(lbDisplay.WScreen, b + sy * pitch, oy * pitch);
+            memcpy(lbDisplay.WScreen + oy * pitch, b, sy * pitch);
+        }
+    } else {
+        if (left > 0)
+            copy_rows(w, b + left, ox, height, pitch);
+        else
+            memcpy(lbDisplay.WScreen, b, pitch * height);
+    }
 }
 
+/** Counts a refresh_HR cell down, or clears it when the whole screen goes to
+ * VRAM anyway (IFCBase::fullCopyToVRAM). */
+static inline void refresh_cell_done(UBYTE *cell)
+{
+    if (IFCBase_fullCopyToVRAM)
+        *cell = 0;
+    else
+        (*cell)--;
+}
+
+/** Copies the rows y0..y0+31 of a block run (view x xm, width w, at screen
+ * x x0) from the b_screen torus to WScreen, split at the vertical wrap.
+ * src_x is the torus x of the run's first byte, dst_dx its offset in the run. */
+static void refresh_copy_run(SLONG y0, SLONG x0, SLONG src_x, SLONG dst_dx, SLONG width,
+    SLONG scroll_y, SLONG wrap_y)
+{
+    SLONG pitch = screen_pitch();
+    UBYTE *w = lbDisplay.WScreen;
+    /* rows before the vertical wrap */
+    if ((ULONG)wrap_y > (ULONG)y0) {
+        ULONG n = (ULONG)(wrap_y - y0);
+        if (n > BLOCK_SIZE)
+            n = BLOCK_SIZE;
+        copy_rows(w + y0 * pitch + x0 + dst_dx, b_screen + (scroll_y + y0) * pitch + src_x,
+            width, (SLONG)n, pitch);
+    }
+    /* rows after it, from the top of the torus */
+    if (wrap_y < y0 + BLOCK_SIZE) {
+        SLONG r = y0 - wrap_y;
+        SLONG n = r + BLOCK_SIZE;
+        if (n > BLOCK_SIZE)
+            n = BLOCK_SIZE;
+        SLONG skip = BLOCK_SIZE - n;
+        if (r < 0)
+            r = 0;
+        copy_rows(w + (y0 + skip) * pitch + x0 + dst_dx, b_screen + r * pitch + src_x,
+            width, n, pitch);
+    }
+}
+
+/* v1.1 0xcae0: copies the dirty blocks (refresh_HR) from b_screen to
+ * WScreen, joining neighbouring blocks of a row into runs. The panel
+ * columns are copied straight across; the map part comes from the torus. */
 void MapDisplay::RefreshFromBScreen()
 {
-    MapDisplay_RefreshFromBScreen(this);
+    if (!screen_is_classic()) {
+        /* refresh_HR only covers 640 x 480: do its bookkeeping, copy all */
+        for (SLONG row = 0; row < REFRESH_ROWS; row++)
+            for (SLONG col = 0; col < REFRESH_COLS; col++)
+                if (refresh_HR[row][col] != 0)
+                    refresh_cell_done(&refresh_HR[row][col]);
+        FragCopyBScreenToWScreen();
+        return;
+    }
+    SLONG pitch = screen_pitch();
+    SWORD wrap_x = (SWORD)(pitch - scroll.x);
+    SWORD wrap_y = (SWORD)(screen_height() - scroll.y);
+
+    for (SLONG row = 0; row < REFRESH_ROWS; row++) {
+        SLONG y0 = row * BLOCK_SIZE;
+        for (SLONG col = 0; col < REFRESH_COLS; col++) {
+            UBYTE *cell = &refresh_HR[row][col];
+            if (*cell == 0)
+                continue;
+            SLONG limit = (col < PANEL_COLS && leftEdge != 0) ? PANEL_COLS : REFRESH_COLS;
+            SLONG end = col;
+            for (;;) {
+                refresh_cell_done(cell);
+                cell++;
+                end++;
+                if (end >= limit || *cell == 0)
+                    break;
+            }
+            SLONG x0 = col * BLOCK_SIZE;
+            SLONG w = (end - col) * BLOCK_SIZE;
+            col = end - 1;
+
+            if (limit == PANEL_COLS) {
+                copy_rows(lbDisplay.WScreen + y0 * pitch + x0, b_screen + y0 * pitch + x0,
+                    w, BLOCK_SIZE, pitch);
+                continue;
+            }
+            SLONG xm = x0 - (SLONG)leftEdge;   /* x within the map view */
+            if (wrap_x > xm) {
+                /* part before the horizontal wrap */
+                SLONG wa = wrap_x - xm;
+                if (wa > w)
+                    wa = w;
+                refresh_copy_run(y0, x0, scroll.x + xm, 0, wa, scroll.y, wrap_y);
+            }
+            if (xm + w > wrap_x) {
+                /* part after it, from the left of the torus */
+                SLONG bx = xm - wrap_x;
+                SLONG wb = bx + w;
+                if (wb > w)
+                    wb = w;
+                if (bx < 0)
+                    bx = 0;
+                refresh_copy_run(y0, x0, (SLONG)leftEdge + bx, w - wb, wb, scroll.y, wrap_y);
+            }
+        }
+    }
 }
 
 BBOOL MapDisplay::IsOnScreen(SWORD arg1, SWORD arg2)
@@ -465,4 +621,14 @@ extern "C" void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md)
 extern "C" void MapDisplay_Draw_hook(MapDisplay *md)
 {
     md->Draw();
+}
+
+extern "C" void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md)
+{
+    md->FragCopyBScreenToWScreen();
+}
+
+extern "C" void MapDisplay_RefreshFromBScreen_hook(MapDisplay *md)
+{
+    md->RefreshFromBScreen();
 }

@@ -34,6 +34,7 @@ class GridTile;
 class MapDisplay;
 extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
 extern "C" void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
+extern "C" void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md);
 
 #pragma pack(push, 1)
 
@@ -117,6 +118,7 @@ private:
     void DrawSingleColumn(UBYTE col, MapRefreshColumn kind); // verified v1.1 0x6c230
     friend void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYTE kind);
     friend void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
+    friend void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md);
     void DrawRefreshColumns();
     BBOOL RegisterPoint(XY cor1, SBYTE arg2);
     void SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain
