@@ -13,7 +13,7 @@
  *
  * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp,
  * <prefix>_display.bmp and <prefix>_changes.bmp and quits; GWPORT_LAUNCHER_AUTO=1 presses START GAME
- * on the first frame (when the folder is ready). */
+ * on the first frame (when the folder is ready), GWPORT_LAUNCHER_AUTO=continue presses Continue. */
 #define COBJMACROS
 #include <windows.h>
 #include <shobjidl.h>
@@ -155,6 +155,11 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOINTRO", s->videos >= VIDEOS_NOINTRO ? "1" : "");
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
+    if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
+        snprintf(n, sizeof n, "%d", s->load_slot);
+        put_env("GWPORT_LOAD", n);
+        put_env("GWPORT_NOINTRO", "1");
+    }
 }
 
 /* ---- the game folder ------------------------------------------------------ */
@@ -164,6 +169,9 @@ typedef struct {
     int data, levels, sound;
     int music;          /* number of MUSIC\*.mp3 */
     int ready;
+    int save_slot;      /* 1..8: the newest SAVE\saveN.sav (N = slot - 1), 0 none */
+    wchar_t save_name[20];
+    SYSTEMTIME save_time;   /* local time */
 } FolderStatus;
 
 static int is_dir(const char *dir, const char *sub)
@@ -192,6 +200,29 @@ static void scan_folder(const char *dir, FolderStatus *st)
         FindClose(h);
     }
     st->ready = st->exe == 1 && st->data && st->levels && st->sound;
+
+    /* the newest save, for Continue: the name is the 0-terminated text at
+     * offset 4 of the file (what the options screen's slot list shows) */
+    FILETIME best = {0};
+    for (int i = 0; i < 8; i++) {
+        snprintf(p, sizeof p, "%s\\SAVE\\save%d.sav", dir, i);
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        if (!GetFileAttributesExA(p, GetFileExInfoStandard, &a) || CompareFileTime(&a.ftLastWriteTime, &best) <= 0)
+            continue;
+        FILE *f = fopen(p, "rb");
+        unsigned char h[4 + 16];
+        size_t got = f ? fread(h, 1, sizeof h, f) : 0;
+        if (f) fclose(f);
+        if (got < sizeof h) continue;
+        best = a.ftLastWriteTime;
+        st->save_slot = i + 1;
+        int k = 0;
+        for (; k < 16 && h[4 + k] >= 0x20 && h[4 + k] < 0x7f; k++) st->save_name[k] = h[4 + k];
+        st->save_name[k] = 0;
+        FILETIME loc;
+        FileTimeToLocalFileTime(&best, &loc);
+        FileTimeToSystemTime(&loc, &st->save_time);
+    }
 }
 
 int launcher_folder_ok(const char *dir)
@@ -578,6 +609,24 @@ static void chip(float *x, float y, const wchar_t *s)
     *x += w + 8;
 }
 
+/* Continue: loads the newest save, skipping the intro films */
+static int draw_continue(float x, float y, float w, float h)
+{
+    int hot = over(x, y, w, h);
+    rr_fill(x, y, w, h, 24, hot ? C_CARDHI : C_CARD, hot ? C_CARDHI : C_CARD, 1);
+    rr_line(x, y, w, h, 24, 1.2f, hot ? C_BTNHI0 : C_LINE, 1);
+    text(cv.f_button, x + w / 2, y + 18, hot ? C_HOVER : C_TEXT, L"Continue", 1);
+    const wchar_t *name = ui.st.save_name[0] ? ui.st.save_name : L"(no name)";
+    text(cv.f_small, x + w / 2, y + 44, C_TEAL, name, 1);
+    static const wchar_t *const mon[12] = {L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun",
+                                           L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"};
+    const SYSTEMTIME *t = &ui.st.save_time;
+    wchar_t when[40];
+    swprintf(when, 40, L"%d %ls  %02d:%02d", t->wDay, mon[(t->wMonth + 11) % 12], t->wHour, t->wMinute);
+    text(cv.f_small, x + w / 2, y + 64, C_DIM, when, 1);
+    return hot && ui.click;
+}
+
 static void draw_play(void)
 {
     GwSettings *s = ui.s;
@@ -586,8 +635,13 @@ static void draw_play(void)
 
     float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 600.0f);
     if (ui.st.ready) {
-        rr_fill(254, 94, 412, 108, 54, C_BTN0, C_BTN0, 0.06f + 0.06f * pulse);
-        if (button(260, 100, 400, 96, L"START GAME", B_PRIMARY, cv.f_start)) ui.result = 1;
+        float sw = ui.st.save_slot ? 262 : 400;   /* room for Continue beside it */
+        rr_fill(254, 94, sw + 12, 108, 54, C_BTN0, C_BTN0, 0.06f + 0.06f * pulse);
+        if (button(260, 100, sw, 96, L"START GAME", B_PRIMARY, cv.f_start)) ui.result = 1;
+        if (ui.st.save_slot && draw_continue(534, 100, 126, 96)) {
+            s->load_slot = ui.st.save_slot;
+            ui.result = 1;
+        }
     } else {
         rr_fill(260, 100, 400, 96, 48, C_CARD, C_CARD, 1);
         rr_line(260, 100, 400, 96, 48, 1.2f, C_LINE, 1);
@@ -963,7 +1017,10 @@ int launcher_run(GwSettings *s)
             if (ui.page == 2) ui.result = -1; else ui.page++;
             continue;
         }
-        if (autostart && ui.st.ready) ui.result = 1;
+        if (autostart && ui.st.ready) {   /* GWPORT_LAUNCHER_AUTO=continue presses Continue */
+            if (!strcmp(getenv("GWPORT_LAUNCHER_AUTO"), "continue")) s->load_slot = ui.st.save_slot;
+            ui.result = 1;
+        }
         if (ui.result == 2) {   /* the dialog is modal, outside the frame */
             ui.result = 0;
             browse(win);

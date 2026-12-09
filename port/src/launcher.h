@@ -17,6 +17,7 @@ typedef struct {
     int smooth;       /* 120 fps with in-between pictures (not implemented yet) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
+    int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;
 
 /* gwport.ini next to the executable; defaults for missing keys */
@@ -25,7 +26,8 @@ void launcher_load(GwSettings *s);
 int launcher_folder_ok(const char *dir);
 /* runs the window; 1 = start the game with *s, 0 = quit */
 int launcher_run(GwSettings *s);
-/* passes the settings to the port (the GWPORT_* variables it reads) */
+/* passes the settings to the port (the GWPORT_* variables it reads);
+ * load_slot also skips the intro films */
 void launcher_apply(const GwSettings *s);
 
 #endif
