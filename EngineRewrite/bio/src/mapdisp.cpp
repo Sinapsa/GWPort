@@ -566,6 +566,16 @@ void MapDisplay::Draw()
     gw_find_mapxy(&c.x, &c.y, (SLONG)leftEdge + ((gw - (SLONG)leftEdge) >> 1), gh >> 1);
     center = c;
 
+    /* Outside 640x480 RefreshFromBScreen restores the whole view every frame
+     * (refresh_HR covers 640x480 only), which also wipes the static sprites
+     * (plants, buildings) that a still 640x480 view keeps on WScreen and
+     * redraws only in dirty blocks. So every still frame is drawn like the
+     * last frame of a scroll (scrollCount 1): DrawMapSprites then draws every
+     * thing. The count is restored afterwards for ScrollHandler. */
+    UBYTE saved_scroll_count = scrollCount;
+    if (!screen_is_classic() && scrollCount == 0)
+        scrollCount = 1;
+
     if (scrollCount >= 2) {
         /* full refresh: copy the whole view, nothing left to patch up */
         FragCopyBScreenToWScreen();
@@ -589,6 +599,7 @@ void MapDisplay::Draw()
         + ((cursor.x >> 8) & 0x7f)) * GRID_TILE_SIZE);
 
     DrawMapSprites();
+    scrollCount = saved_scroll_count;
     /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
      * counts a register down), so it is left out. */
 }

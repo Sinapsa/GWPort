@@ -61,21 +61,29 @@ void LbScreenLimitFrameRate(void)
     next += period;
 }
 
-/* GWPORT_SHOTS=ms: save the screen as shotNN_<ms since start>.bmp every ms
- * milliseconds (3000 if the value is below 100), for checking output
- * without looking at the window. At most 100 shots. */
+/* GWPORT_SHOTS=ms[,from]: save the screen as shotNN_<ms since start>.bmp
+ * every ms milliseconds (3000 if the value is below 100), for checking
+ * output without looking at the window. With a start time `from` (ms) the
+ * shots begin there and any interval is allowed (0 = every frame).
+ * At most 100 shots (400 with a start time). */
 static void debug_shot(int w, int h)
 {
-    static int interval = -1, n;
-    static uint64_t last;
+    static int interval = -1, n, enabled;
+    static uint64_t last, from;
     if (interval < 0) {
         const char *e = getenv("GWPORT_SHOTS");
         interval = e ? atoi(e) : 0;
-        if (e && interval < 100) interval = 3000;
+        enabled = e != NULL && *e;
+        const char *comma = e ? strchr(e, ',') : NULL;
+        if (comma)
+            from = (uint64_t)atoi(comma + 1);
+        else if (e && interval < 100)
+            interval = 3000;
     }
-    if (!interval || n >= 100) return;
+    if (!enabled || n >= (from ? 400 : 100)) return;
     uint64_t now = SDL_GetTicks();
-    if (now - last < (uint64_t)interval) return;
+    if (now < from) return;
+    if (n && now - last < (uint64_t)interval) return;
     last = now;
     SDL_Surface *s = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_XRGB8888);
     if (!s) return;
@@ -84,7 +92,7 @@ static void debug_shot(int w, int h)
         for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[physical_buffer[y * w + x]];
     }
     char name[48];
-    snprintf(name, sizeof(name), "shot%02d_%06llu.bmp", n++, (unsigned long long)now);
+    snprintf(name, sizeof(name), "shot%03d_%06llu.bmp", n++, (unsigned long long)now);
     SDL_SaveBMP(s, name);
     SDL_DestroySurface(s);
 }
