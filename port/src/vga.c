@@ -319,7 +319,7 @@ void video_hooks_install(void)
      * 640x480) that size. The game sizes W_SCREEN/B_SCREEN from this entry
      * (0xc440). */
     const char *wide = getenv("GWPORT_WIDE");
-    int ww, wh;
+    int ww = 640, wh = 480;
     if (wide && sscanf(wide, "%dx%d", &ww, &wh) == 2) {
         D16(LB_SCREEN_MODE_INFO + 13 * 38) = (uint16_t)ww;
         D16(LB_SCREEN_MODE_INFO + 13 * 38 + 2) = (uint16_t)wh;
@@ -335,6 +335,10 @@ void video_hooks_install(void)
             *imm = (uint32_t)(ww * wh);
         }
     }
+
+    /* map sprite buckets and clip resets sized to the screen */
+    void map_sprites_install(int width, int height);
+    map_sprites_install(wide_screen ? ww : 640, wide_screen ? wh : 480);
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];

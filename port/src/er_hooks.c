@@ -37,10 +37,12 @@ void er_DrawRefreshColumns(struct MapDisplay *md)
 }
 
 static void er_selftest(struct MapDisplay *md);
+void map_sprites_check(const void *md);   /* mapsprites.c */
 
 void er_MapDraw(struct MapDisplay *md)
 {
     er_calls[ER_MAP_DRAW]++;
+    map_sprites_check(md);
     er_selftest(md);
     MapDisplay_Draw_hook(md);
 }
