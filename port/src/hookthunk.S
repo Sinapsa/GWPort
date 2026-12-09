@@ -111,6 +111,8 @@ _wct_vid_setup_vecs:
         WC_THUNK er_DrawBottomRow, 2
         WC_THUNK er_DrawLeftColumn, 2
         WC_THUNK er_DrawRightColumn, 2
+        WC_THUNK er_RegisterPoint, 3
+        WC_THUNK er_FillRefreshColumns, 3
 
         /* movie options (movie.c) */
         WC_THUNK movie_play, 4

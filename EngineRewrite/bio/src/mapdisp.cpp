@@ -36,6 +36,11 @@ void MapDisplay_draw_delta_column(MapDisplay *md, SLONG col, SLONG y0, SLONG y1,
 void MapDisplay_SelectAmbientSound(MapDisplay *md);
 void MapDisplay_StaticSetZones(MapDisplay *md);
 void MapDisplay_DrawMapSprites(MapDisplay *md);
+/* mapxy_to_screenxy() of bioeng, under a C name */
+void gw_mapxy_to_screenxy(SLONG *sx, SLONG *sy, SWORD x, SWORD y);
+/* FlatMap::UpdateGridTile(GridTile *) and IsoMapBuffer::UpdateXY(XY) */
+void gw_FlatMap_UpdateGridTile(FlatMap *fm, UBYTE *tile);
+void gw_IsoMapBuffer_UpdateXY(IsoMapBuffer *im, ULONG xy);
 /* find_mapxy() of bioeng, under a C name */
 void gw_find_mapxy(SWORD *x, SWORD *y, SLONG sx, SLONG sy);
 /* bio.grid: 128 x 128 GridTiles of 14 bytes (the BioGame layout in
@@ -112,6 +117,8 @@ static void copy_rows(UBYTE *dst, const UBYTE *src, SLONG width, SLONG rows, SLO
 /** Marks rows first_row..last_row of a refresh_HR column as needing a copy. */
 static void mark_column_refresh(UBYTE col, SLONG first_row, SLONG last_row)
 {
+    if (col >= REFRESH_COLS)   /* refresh_HR covers 640 x 480 only */
+        return;
     for (SLONG row = first_row; row <= last_row; row++)
         if (refresh_HR[row][col] <= 2)
             refresh_HR[row][col] = 2;
@@ -132,9 +139,12 @@ void MapDisplay::ClearModified()
 // code at 0001:00056c8c
 }
 
-void MapDisplay::SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2)
+/* v1.1 0x6cf90 (no callers there; the game inlines it): raises a column's
+ * redraw flag to at least `kind`. */
+void MapDisplay::SetRefreshColumn(UBYTE col, MapRefreshColumn kind)
 {
-// code at 0001:00056c30
+    MapRefreshColumn cur = get_refresh_column(this, col);
+    set_refresh_column(this, col, (cur > kind) ? cur : kind);
 }
 
 void MapDisplay::Init()
@@ -391,9 +401,44 @@ BBOOL MapDisplay::ScrollHandler()
     return true;
 }
 
-BBOOL MapDisplay::RegisterPoint(XY arg1, SBYTE arg2)
+/* v1.1 0x6a1c0: a map point changed. When it is in view, the columns it
+ * touches get RC_FLAGS at least (side <= 0: the column left of it, side >= 0:
+ * its own), then the overview maps are updated. Returns true when a column
+ * was flagged. */
+BBOOL MapDisplay::RegisterPoint(XY p, SBYTE side)
 {
-// code at 0001:00054c28
+    BBOOL flagged = false;
+    SLONG sx, sy;
+    gw_mapxy_to_screenxy(&sx, &sy, p.x, p.y);
+    if ((SWORD)sx >= 0 && (SWORD)sx < screen_pitch() - (SLONG)leftEdge
+        && (SWORD)sy >= 0 && (SWORD)sy < screen_height()) {
+        sx += leftEdge;
+        if (side <= 0) {
+            SBYTE col = (SBYTE)(sx / BLOCK_SIZE - 1);
+            if (col < 0)
+                col = 0;
+            SetRefreshColumn((UBYTE)col, RC_FLAGS);
+            flagged = true;
+        }
+        if (side >= 0) {
+            SBYTE col = (SBYTE)(sx / BLOCK_SIZE);
+            if (col >= screen_cols())
+                col = (SBYTE)(screen_cols() - 1);
+            SetRefreshColumn((UBYTE)col, RC_FLAGS);
+            flagged = true;
+        }
+    }
+    flags |= 0x20;
+    void *flat_data;   /* FlatMap::Valid(): its first field is non-null */
+    memcpy(&flat_data, &flatMap, sizeof(flat_data));
+    if (flat_data != NULL) {
+        gw_FlatMap_UpdateGridTile(&flatMap, gw_grid + ((((p.y >> 8) & 0x7f) * GRID_SIZE)
+            + ((p.x >> 8) & 0x7f)) * GRID_TILE_SIZE);
+        ULONG xy;
+        memcpy(&xy, &p, sizeof(xy));
+        gw_IsoMapBuffer_UpdateXY(&isoMap, xy);
+    }
+    return flagged;
 }
 
 void MapDisplay::RegisterTopoPointChange(XY cor1)
@@ -495,11 +540,12 @@ void MapDisplay::DrawSingleColumn(UBYTE col, MapRefreshColumn kind)
  * the polygon renderer back at the whole WScreen. */
 void MapDisplay::DrawRefreshColumns()
 {
-    for (UBYTE col = (leftEdge == 0) ? 0 : 4; col < 20; col++) {
-        if (refreshColumns[col] == RC_NODRAW)
+    for (int col = (leftEdge == 0) ? 0 : PANEL_COLS; col < screen_cols(); col++) {
+        MapRefreshColumn kind = get_refresh_column(this, col);
+        if (kind == RC_NODRAW)
             continue;
-        DrawSingleColumn(col, refreshColumns[col]);
-        refreshColumns[col] = RC_NODRAW;
+        DrawSingleColumn((UBYTE)col, kind);
+        set_refresh_column(this, col, RC_NODRAW);
     }
     setup_vecs(lbDisplay.WScreen, 0, 0, lbDisplay.GraphicsScreenWidth, lbDisplay.GraphicsScreenHeight);
 }
@@ -836,4 +882,19 @@ extern "C" void MapDisplay_DrawEdge_hook(MapDisplay *md, int which, int n)
     case 2: md->DrawLeftColumn((UBYTE)n); break;
     case 3: md->DrawRightColumn((UBYTE)n); break;
     }
+}
+
+/* The game fills all 20 refreshColumns with memset in three places
+ * (0x68523, 0x68721, 0x688d3); the port routes those calls here so the
+ * columns past 20 get the same value. */
+extern "C" void MapDisplay_FillRefreshColumns(UBYTE value)
+{
+    memset(extra_refresh_columns, value, sizeof(extra_refresh_columns));
+}
+
+extern "C" BBOOL MapDisplay_RegisterPoint_hook(MapDisplay *md, ULONG xy, SBYTE side)
+{
+    XY p;
+    memcpy(&p, &xy, sizeof(p));
+    return md->RegisterPoint(p, side);
 }

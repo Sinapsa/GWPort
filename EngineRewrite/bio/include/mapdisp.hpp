@@ -36,6 +36,7 @@ extern "C" void MapDisplay_DrawSingleColumn_hook(MapDisplay *md, UBYTE col, SBYT
 extern "C" void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
 extern "C" void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md);
 extern "C" void MapDisplay_DrawEdge_hook(MapDisplay *md, int which, int n);
+extern "C" BBOOL MapDisplay_RegisterPoint_hook(MapDisplay *md, ULONG xy, SBYTE side);
 
 #pragma pack(push, 1)
 
@@ -121,6 +122,7 @@ private:
     friend void MapDisplay_DrawRefreshColumns_hook(MapDisplay *md);
     friend void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md);
     friend void MapDisplay_DrawEdge_hook(MapDisplay *md, int which, int n);
+    friend BBOOL MapDisplay_RegisterPoint_hook(MapDisplay *md, ULONG xy, SBYTE side);
     void DrawRefreshColumns();
     BBOOL RegisterPoint(XY cor1, SBYTE arg2);
     void SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain
