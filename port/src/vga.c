@@ -92,16 +92,18 @@ static void count_frame(void)
 {
     static int enabled = -1, presents;
     static DWORD start;
-    static unsigned long frames0;
+    static unsigned long frames0, turns0;
+    unsigned long turn = *(unsigned long *)(g_data_base + 0x17472);   /* game turn counter */
     if (enabled < 0) enabled = getenv("GWPORT_FPS") != NULL;
     if (!enabled) return;
     DWORD now = GetTickCount();
-    if (!start) { start = now; frames0 = lbFrameCount; }
+    if (!start) { start = now; frames0 = lbFrameCount; turns0 = turn; }
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
-               (lbFrameCount - frames0) / secs, presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
+        gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
+               (lbFrameCount - frames0) / secs, presents / secs, (turn - turns0) / secs,
+               *(unsigned char *)(g_data_base + 0x174a3), turn, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
                er_calls[ER_DRAW_SINGLE_COLUMN], er_calls[ER_DRAW_REFRESH_COLUMNS], er_calls[ER_MAP_DRAW],
                er_calls[ER_FRAG_COPY], er_calls[ER_REFRESH_FROM_BSCREEN],
                er_calls[ER_SCROLL_HANDLER], er_calls[ER_DRAW_EDGE], er_calls[ER_REGISTER_POINT], er_calls[ER_RADAR_DOT]);
@@ -110,6 +112,7 @@ static void count_frame(void)
         presents = 0;
         start = now;
         frames0 = lbFrameCount;
+        turns0 = turn;
     }
 }
 

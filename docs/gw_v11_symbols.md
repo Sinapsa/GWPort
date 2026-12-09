@@ -264,6 +264,8 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 
 | Offset | Obj | Name | Notes |
 |---|---|---|---|
+| 0x17472 | data | game turn counter (u32) | Advances once per game frame (from GWRecomp: guest 0x2F1472). The `GWPORT_FPS` log reports turns per second from it. |
+| 0x174a3 | data | target ticks per second (byte) | GWRecomp paces its simulation from this byte (guest 0x2F14A3). In v1.1 it reads 63 in the level, so it may not hold the same meaning here; unverified. |
 | 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 
 ## Screen buffers and map display
