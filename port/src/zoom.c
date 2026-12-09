@@ -258,6 +258,20 @@ void zoom_before_present(void)
         }
     }
     TbScreenView *v = &lbScreenView;
+    /* debug: the zoom shown now (rows of the 540-row base scale on screen)
+     * and the step it is heading to; GWPORT_ZOOMINFO=0 hides it */
+    static int show_info = -1;
+    static char info[64];
+    if (show_info < 0) {
+        const char *e = getenv("GWPORT_ZOOMINFO");
+        show_info = !(e && *e == '0');
+    }
+    if (show_info) {
+        snprintf(info, sizeof info, "zoom %.2fx -> %.2fx  canvas %dx%d", BASE_ROWS / ch, steps[target],
+                 canvas_w, canvas_h);
+        v->overlay = info;
+    } else
+        v->overlay = NULL;
     v->crop_x = (float)cx;
     v->crop_y = (float)cy;
     v->crop_w = (float)cw;

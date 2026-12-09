@@ -238,6 +238,20 @@ void LbScreenPresent(void)
             last_gui_mask = v->gui_mask;
         }
     }
+    /* debug text: top right of the output at a fixed size (the 8x8 debug font x2) */
+    if (v->overlay && v->overlay[0]) {
+        const float k = 2.0f;
+        float tw = (float)SDL_strlen(v->overlay) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE * k;
+        float th = SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE * k;
+        SDL_FRect bg = { ow - tw - 12, 4, tw + 8, th + 8 };
+        SDL_SetRenderDrawBlendMode(lbSdlRenderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 160);
+        SDL_RenderFillRect(lbSdlRenderer, &bg);
+        SDL_SetRenderScale(lbSdlRenderer, k, k);
+        SDL_SetRenderDrawColor(lbSdlRenderer, 255, 255, 160, 255);
+        SDL_RenderDebugText(lbSdlRenderer, (bg.x + 4) / k, (bg.y + 4) / k, v->overlay);
+        SDL_SetRenderScale(lbSdlRenderer, 1, 1);
+    }
     if (shot_window) debug_shot(w, h, true);
     bool moved = memcmp(&last_area, &area, sizeof area) || memcmp(&last_crop, &crop, sizeof crop)
         || last_tex_w != w || last_tex_h != h;

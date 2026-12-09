@@ -222,6 +222,7 @@ typedef struct TbScreenView {
     int gui_w, gui_h;
     float gui_rows;
     const unsigned char *gui_mask;          /* gui_w * gui_h */
+    const char *overlay;                    /* debug text, top right at a fixed size; NULL = none */
 } TbScreenView;
 extern TbScreenView lbScreenView;
 
