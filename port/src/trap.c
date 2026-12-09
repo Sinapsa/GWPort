@@ -327,13 +327,14 @@ static int watch_fault(CONTEXT *c, uintptr_t addr)
  * byte addresses into DR0..DR3 through a private exception; each write to
  * one records the writing code (game offsets) and its call chain. */
 #define HWBP_EXCEPTION 0xE0475701u
-static uint32_t hwbp_addr[4];
+static uint32_t hwbp_addr[4], hwbp_rw;
 static int hwbp_n;
 static struct { uint32_t eip, slot, count, chain[4]; } hwbp_hits[64];
 static int hwbp_nhits;
 
-void trap_hwbp_arm(const uint32_t *addrs, int n)
+void trap_hwbp_arm(const uint32_t *addrs, int n, uint32_t rw_mask)
 {
+    hwbp_rw = rw_mask;
     hwbp_n = n > 4 ? 4 : n;
     for (int i = 0; i < hwbp_n; i++) hwbp_addr[i] = addrs[i];
     RaiseException(HWBP_EXCEPTION, 0, 0, NULL);
@@ -367,7 +368,8 @@ static void hwbp_hit(CONTEXT *c)
             hwbp_hits[i].chain[found++] = off;
         }
         hwbp_nhits++;
-        gw_log("hwbp: slot %lu new writer %06lx, chain %06lx %06lx %06lx %06lx", (unsigned long)slot,
+        gw_log("hwbp: t=%lu slot %lu new %s %06lx, chain %06lx %06lx %06lx %06lx", (unsigned long)GetTickCount(), (unsigned long)slot,
+               (hwbp_rw >> slot) & 1 ? "access" : "writer",
                (unsigned long)eip, (unsigned long)hwbp_hits[i].chain[0], (unsigned long)hwbp_hits[i].chain[1],
                (unsigned long)hwbp_hits[i].chain[2], (unsigned long)hwbp_hits[i].chain[3]);
     }
@@ -383,7 +385,7 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
         uint32_t dr7 = 0;
         for (int i = 0; i < hwbp_n; i++) {
             *dr[i] = hwbp_addr[i];
-            dr7 |= (1u << (2 * i)) | (1u << (16 + 4 * i));   /* local enable, write, 1 byte */
+            dr7 |= (1u << (2 * i)) | ((hwbp_rw >> i & 1 ? 3u : 1u) << (16 + 4 * i));   /* local enable, write (or read/write), 1 byte */
         }
         c->Dr7 = dr7;
         c->ContextFlags |= CONTEXT_DEBUG_REGISTERS;

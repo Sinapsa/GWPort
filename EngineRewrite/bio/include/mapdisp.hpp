@@ -125,6 +125,9 @@ private:
     friend BBOOL MapDisplay_RegisterPoint_hook(MapDisplay *md, ULONG xy, SBYTE side);
     void DrawRefreshColumns();
     void DrawUnderPanel(); // port: wide mode, map under the side panel (y >= 480)
+    bool StripSpritesBegin(); // port: sprites in the strip under the panel
+    void PanelSave(); // port
+    void PanelRestore(); // port
     BBOOL RegisterPoint(XY cor1, SBYTE arg2);
     void SetRefreshColumn(UBYTE arg1, MapRefreshColumn arg2); // last arg uncertain
     void SelectAmbientSound();

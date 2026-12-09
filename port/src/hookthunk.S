@@ -72,6 +72,43 @@ _wcs_\name:
         WC_THUNK vid_vesa_set_page, 1
         WC_THUNK vid_interface_switch, 0
         WC_THUNK vid_options_hit, 1
+        WC_THUNK vid_level_hit, 2
+        WC_THUNK map_strip_window, 4
+
+/* Map sprites in the strip under the side panel (mapsprites.c). Called in
+ * place of short instruction sequences; each ends like the code it replaces.
+ * The draw stubs jump to the thing's Draw (vtable +0x24), which returns to
+ * the NOPs after the patched call. */
+        .globl  _map_stub_cull
+_map_stub_cull:                         /* was: cmp $-40, ebx; jl cull */
+        cmpl    _map_cull_left, %ebx
+        jl      1f
+        ret
+1:      push    %eax
+        mov     _map_cull_target, %eax
+        mov     %eax, 4(%esp)
+        pop     %eax
+        ret
+
+        .globl  _map_stub_draw_ebp
+_map_stub_draw_ebp:                     /* DrawMapSprites */
+        movswl  2(%ecx), %edx
+        add     _map_strip_dx, %edx
+        jmp     *0x24(%ebp)
+
+        .globl  _map_stub_draw_edi
+_map_stub_draw_edi:                     /* StaticSetZones, static things */
+        movswl  2(%esi), %edx
+        add     _map_strip_dx, %edx
+        movswl  %ax, %ebx
+        mov     %ecx, %eax
+        jmp     *0x24(%edi)
+
+        .globl  _map_stub_draw_sel
+_map_stub_draw_sel:                     /* StaticSetZones, md+0x37 thing */
+        movswl  0x11d1(%ebp), %edx
+        add     _map_strip_dx, %edx
+        jmp     *0x24(%ecx)
         WC_THUNK vid_blit0, 4
         WC_THUNK vid_blit1, 4
         WC_THUNK vid_blit2, 4

@@ -18,8 +18,10 @@
  * these patches out too (original code for A/B runs). */
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "game.h"
+#include "hook.h"
 #include "trap.h"
 
 #define MAP_DISPLAY       0x6cd70   /* data offset of the mapDisplay object */
@@ -36,6 +38,71 @@ static void patch32(uint32_t off, uint32_t expect, uint32_t value)
         gw_fatal("map sprites: patch at %06x: expected %08x, found %08x - wrong GW.EXE version?",
                  off, expect, *p);
     *p = value;
+}
+
+/* Sprites in the strip under the side panel (wide mode, screen taller than
+ * 480). The panel covers x < leftEdge, y < 480; below it the map is drawn
+ * (ER MapDisplay::DrawUnderPanel), so things there must be drawn too:
+ *
+ *  - PutThingInBucket culls things left of the view at x < -40 (view
+ *    relative); map_cull_left lowers that to -(leftEdge + 40);
+ *  - StaticSetZones and DrawMapSprites set the graphics window to
+ *    x = leftEdge and pass view-relative x to each thing's Draw; the window
+ *    now starts at x = 0 and map_strip_dx (= leftEdge) is added to the x.
+ *    The sprite clip window (0x5ee60, used by text) stays as it was;
+ *  - ER MapDisplay::Draw saves the panel (x < leftEdge, y < 480) before the
+ *    sprite passes and restores it afterwards, so sprites only show in the
+ *    strip. It also sets map_strip_dx / map_cull_left every frame. */
+int32_t map_strip_dx;
+int32_t map_cull_left = -40;
+uint32_t map_cull_target;
+
+extern char map_stub_cull[], map_stub_draw_ebp[], map_stub_draw_edi[], map_stub_draw_sel[],
+    wct_map_strip_window[];
+
+uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    return GAME_CALL(0x86338, x - (uint32_t)map_strip_dx, y, w + (uint32_t)map_strip_dx, h);
+}
+
+/* replace len bytes at off (which must match expect) with a call + NOPs */
+static void patch_call(uint32_t off, const void *target, const uint8_t *expect, int len)
+{
+    uint8_t *p = CODE(off);
+    for (int i = 0; i < len; i++)
+        if (p[i] != expect[i])
+            gw_fatal("map sprites: code at %06x differs - wrong GW.EXE version?", off);
+    int32_t rel = (int32_t)((uintptr_t)target - (uintptr_t)(p + 5));
+    p[0] = 0xe8;
+    memcpy(p + 1, &rel, 4);
+    memset(p + 5, 0x90, (size_t)(len - 5));
+}
+
+static void strip_install(void)
+{
+    /* PutThingInBucket: cmp $-40, ebx; jl <cull> */
+    static const uint8_t cull[] = {0x83, 0xfb, 0xd8, 0x0f, 0x8c};
+    int32_t rel;
+    memcpy(&rel, CODE(0x68b7b), 4);
+    map_cull_target = (uint32_t)(uintptr_t)CODE(0x68b7f) + (uint32_t)rel;
+    uint8_t c9[9];
+    memcpy(c9, cull, 5);
+    memcpy(c9 + 5, &rel, 4);
+    patch_call(0x68b76, map_stub_cull, c9, 9);
+    /* DrawMapSprites: movswl 2(ecx), edx; call *0x24(ebp)  (two copies) */
+    static const uint8_t d1[] = {0x0f, 0xbf, 0x51, 0x02, 0xff, 0x55, 0x24};
+    patch_call(0x693b9, map_stub_draw_ebp, d1, sizeof d1);
+    patch_call(0x693e8, map_stub_draw_ebp, d1, sizeof d1);
+    /* StaticSetZones: movswl 2(esi), edx; movswl ax, ebx; mov ecx, eax; call *0x24(edi) */
+    static const uint8_t d2[] = {0x0f, 0xbf, 0x56, 0x02, 0x0f, 0xbf, 0xd8, 0x89, 0xc8, 0xff, 0x57, 0x24};
+    patch_call(0x69252, map_stub_draw_edi, d2, sizeof d2);
+    /* StaticSetZones: movswl 0x11d1(ebp), edx; call *0x24(ecx) */
+    static const uint8_t d3[] = {0x0f, 0xbf, 0x95, 0xd1, 0x11, 0x00, 0x00, 0xff, 0x51, 0x24};
+    patch_call(0x69171, map_stub_draw_sel, d3, sizeof d3);
+    /* their graphics window (leftEdge, 0, W - leftEdge, H) */
+    hook_call(0x69121, wct_map_strip_window, 0x86338);
+    hook_call(0x69341, wct_map_strip_window, 0x86338);
 }
 
 static void patch16_data(uint32_t off, uint16_t expect, uint16_t value)
@@ -100,6 +167,9 @@ void map_sprites_install(int width, int height)
     patch32(0x54770, 480, (uint32_t)height);
     patch32(0x54813, 640, (uint32_t)width);
     patch32(0x5480e, 480, (uint32_t)height);
+
+    if (height > 480)
+        strip_install();
 }
 
 /* The patches assume the map display is the global object. */

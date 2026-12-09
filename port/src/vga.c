@@ -378,7 +378,17 @@ uint32_t vid_interface_switch(void)
             e += used;
             if (*e == ';') e++;
         }
-        if (n) { trap_hwbp_arm(a, n); gw_log("hwbp armed on %d WScreen pixels", n); }
+        /* GWPORT_HWBP_DATA=off[;off...]: data-object bytes, read or written */
+        uint32_t rw = 0;
+        const char *dv = getenv("GWPORT_HWBP_DATA");
+        unsigned long doff;
+        while (dv && n < 4 && sscanf(dv, "%lx%n", &doff, &used) == 1) {
+            rw |= 1u << n;
+            a[n++] = g_data_base + (uint32_t)doff;
+            dv += used;
+            if (*dv == ';') dv++;
+        }
+        if (n) { trap_hwbp_arm(a, n, rw); gw_log("hwbp armed on %d addresses", n); }
     }
     if (wide_screen) {
         gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
@@ -406,6 +416,25 @@ uint32_t vid_options_hit(uint32_t ifc)
         D8(LB_KEY_ON_ESC) = 0;
         options_esc_armed = 0;
         id = 9;
+    }
+    return id;
+}
+
+/* The level's gadget hit test (call at 0x1140a in the planetside update).
+ * The map gadget (id 5) spans x = leftEdge .. screen width (set by 0x685c0
+ * through the pointer at 0x858f8), so the strip under the side panel
+ * (x < leftEdge, y >= 480), where wide mode draws the map, hit nothing and
+ * map clicks there were ignored. There it now counts as the map. */
+#define LEVEL_MOUSE_PTR 0x17668     /* -> mouse x, y (SWORD) the gadgets use */
+#define MAP_LEFT_EDGE   0x6cd8d     /* mapDisplay.leftEdge */
+uint32_t vid_level_hit(uint32_t a, uint32_t d);
+uint32_t vid_level_hit(uint32_t a, uint32_t d)
+{
+    uint32_t id = GAME_CALL(0x98ed0, a, d, 0, 0);
+    if ((int16_t)id == -1 && D32(LEVEL_MOUSE_PTR)) {
+        const int16_t *m = (const int16_t *)(uintptr_t)D32(LEVEL_MOUSE_PTR);
+        if (m[0] >= 0 && m[0] < (int16_t)D16(MAP_LEFT_EDGE) && m[1] >= 480)
+            id = (id & 0xffff0000u) | 5;
     }
     return id;
 }
@@ -520,6 +549,11 @@ void video_hooks_install(void)
     p[0] = 0xe8;
     memcpy(p + 1, &rel, 4);
     hook_call(0x5ab41, wct_vid_options_hit, 0x98ed0);   /* ESC closes options */
+
+    if (wide_screen) {   /* map clicks in the strip under the side panel */
+        extern char wct_vid_level_hit[];
+        hook_call(0x1140a, wct_vid_level_hit, 0x98ed0);
+    }
 
     /* map sprite buckets and clip resets sized to the screen */
     void map_sprites_install(int width, int height);

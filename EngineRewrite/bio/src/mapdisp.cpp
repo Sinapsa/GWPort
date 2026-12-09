@@ -576,6 +576,7 @@ void MapDisplay::Draw()
     UBYTE saved_scroll_count = scrollCount;
     if (!screen_is_classic() && scrollCount == 0)
         scrollCount = 1;
+    bool strip = StripSpritesBegin();
 
     if (scrollCount >= 2) {
         /* full refresh: copy the whole view, nothing left to patch up */
@@ -589,8 +590,10 @@ void MapDisplay::Draw()
             memset(refresh_HR, 0, 15 * 20);
         }
         RefreshFromBScreen();
+        if (strip) PanelSave();
     } else {
         RefreshFromBScreen();
+        if (strip) PanelSave();
         StaticSetZones();
     }
 
@@ -601,6 +604,7 @@ void MapDisplay::Draw()
 
     DrawUnderPanel();
     DrawMapSprites();
+    if (strip) PanelRestore();
     scrollCount = saved_scroll_count;
     /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
      * counts a register down), so it is left out. */
@@ -633,6 +637,48 @@ void MapDisplay::DrawUnderPanel()
         draw_column(col, top, gh);
     setup_vecs(lbDisplay.WScreen, 0, 0, pitch, gh);
     copy_rows(lbDisplay.WScreen + top * pitch, band, width, rows, pitch);
+}
+
+/* Port addition: map sprites in the strip under the side panel (wide mode).
+ * The port's patches (port/src/mapsprites.c) let StaticSetZones and
+ * DrawMapSprites draw from screen x = 0 when map_strip_dx = leftEdge, and
+ * keep things down to x = -(leftEdge + 40) in the buckets. The panel itself
+ * (x < leftEdge, y < 480) is saved before the sprite passes and restored
+ * after them, so sprites show only in the strip below it. */
+extern "C" SLONG map_strip_dx, map_cull_left;
+static UBYTE *panel_save;
+static SLONG panel_save_size;
+
+bool MapDisplay::StripSpritesBegin()
+{
+    bool on = !screen_is_classic() && leftEdge != 0
+        && screen_height() > REFRESH_ROWS * BLOCK_SIZE;
+    if (on && panel_save_size < leftEdge * REFRESH_ROWS * BLOCK_SIZE) {
+        free(panel_save);
+        panel_save_size = leftEdge * REFRESH_ROWS * BLOCK_SIZE;
+        panel_save = (UBYTE *)malloc(panel_save_size);
+        if (!panel_save) {
+            panel_save_size = 0;
+            on = false;
+        }
+    }
+    map_strip_dx = on ? leftEdge : 0;
+    map_cull_left = on ? -(leftEdge + 40) : -40;
+    return on;
+}
+
+void MapDisplay::PanelSave()
+{
+    SLONG pitch = screen_pitch();
+    for (SLONG y = 0; y < REFRESH_ROWS * BLOCK_SIZE; y++)
+        memcpy(panel_save + y * leftEdge, lbDisplay.WScreen + y * pitch, leftEdge);
+}
+
+void MapDisplay::PanelRestore()
+{
+    SLONG pitch = screen_pitch();
+    for (SLONG y = 0; y < REFRESH_ROWS * BLOCK_SIZE; y++)
+        memcpy(lbDisplay.WScreen + y * pitch, panel_save + y * leftEdge, leftEdge);
 }
 
 void MapDisplay::ResetForPullOut()
