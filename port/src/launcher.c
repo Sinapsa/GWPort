@@ -11,8 +11,8 @@
  * in 960 x 600 units scaled to the window. The window closes (and SDL's
  * video subsystem with it) before the game opens its own.
  *
- * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp and
- * <prefix>_display.bmp and quits; GWPORT_LAUNCHER_AUTO=1 presses START GAME
+ * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp,
+ * <prefix>_display.bmp and <prefix>_changes.bmp and quits; GWPORT_LAUNCHER_AUTO=1 presses START GAME
  * on the first frame (when the folder is ready). */
 #define COBJMACROS
 #include <windows.h>
@@ -28,6 +28,7 @@
 #include "launcher.h"
 #include "gwlogo.h"
 #include "version.h"
+#include "changelog.h"
 
 int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 
@@ -416,7 +417,9 @@ static void text_in(HFONT f, float x, float y, float w, float h, uint32_t c, con
 static struct {
     float mx, my;       /* pointer in layout units */
     int click;          /* left button pressed this frame */
-    int page;           /* 0 play, 1 display */
+    int page;           /* 0 play, 1 display, 2 changes */
+    float wheel;        /* wheel steps this frame (up > 0) */
+    float scroll, scroll_max;   /* changes page, layout units */
     GwSettings *s;
     FolderStatus st;
     wchar_t toast[160];
@@ -518,7 +521,7 @@ static void draw_backdrop(void)
 /* a turning double helix down the sidebar */
 static void draw_helix(float t)
 {
-    const float cx = 116, y0 = 262, y1 = 520, amp = 44;
+    const float cx = 116, y0 = 306, y1 = 524, amp = 44;
     const int n = 22;
     float step = (y1 - y0) / (n - 1);
     for (int pass = 0; pass < 3; pass++)
@@ -545,10 +548,10 @@ static void draw_sidebar(void)
 {
     text(cv.f_sub, 26, 70, C_TEAL, L"N A T I V E   P O R T", 0);
     text(cv.f_small, 214, 72, C_DIM, L"" GWPORT_VERSION, 2);
-    static const wchar_t *const items[3] = {L"Play", L"Display", L"Effects"};
-    for (int i = 0; i < 3; i++) {
+    static const wchar_t *const items[4] = {L"Play", L"Display", L"Changes", L"Effects"};
+    for (int i = 0; i < 4; i++) {
         float y = 112 + i * 44;
-        int disabled = i == 2, active = ui.page == i, hot = !disabled && over(14, y, 204, 38);
+        int disabled = i == 3, active = ui.page == i, hot = !disabled && over(14, y, 204, 38);
         if (active) {
             rr_fill(14, y, 204, 38, 8, C_CARDHI, C_CARD, 1);
             rr_fill(14, y + 8, 4, 22, 2, C_BTNHI0, C_BTNHI0, 1);
@@ -706,6 +709,75 @@ static void draw_folder(void)
     }
 }
 
+/* word-wrapped text w units wide, lines lh apart; returns the height used.
+ * Only lines inside [clip0, clip1) are drawn. */
+static float wrap(HFONT f, float x, float y, float w, float lh, uint32_t c, const wchar_t *s,
+                  float clip0, float clip1)
+{
+    wchar_t line[512] = L"", cand[512];
+    float h = 0;
+    const wchar_t *p = s;
+    while (*p) {
+        while (*p == L' ') p++;
+        const wchar_t *q = p;
+        while (*q && *q != L' ') q++;
+        if (q == p) break;
+        swprintf(cand, 512, line[0] ? L"%ls %.*ls" : L"%ls%.*ls", line, (int)(q - p), p);
+        if (line[0] && extent(f, cand).cx / cv.s > w) {
+            if (y + h + lh > clip0 && y + h < clip1) text(f, x, y + h, c, line, 0);
+            h += lh;
+            swprintf(line, 512, L"%.*ls", (int)(q - p), p);
+        } else wcscpy(line, cand);
+        p = q;
+    }
+    if (line[0]) {
+        if (y + h + lh > clip0 && y + h < clip1) text(f, x, y + h, c, line, 0);
+        h += lh;
+    }
+    return h;
+}
+
+/* the changelog (CHANGELOG.md, built in), scrolled with the mouse wheel */
+static void draw_changes(void)
+{
+    text(cv.f_head, 260, 24, C_TEXT, L"What's new", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Changes by version, newest first. The mouse wheel scrolls.", 0);
+    const float X = 260, Y = 90, W = 660, H = 372, top = Y + 10, bot = Y + H - 10;
+    rr_fill(X, Y, W, H, 12, C_CARD, C_CARD2, 0.92f);
+    rr_line(X, Y, W, H, 12, 1, C_LINE, 1);
+
+    if (over(X, Y, W, H) && ui.wheel) ui.scroll -= ui.wheel * 48;
+    if (ui.scroll > ui.scroll_max) ui.scroll = ui.scroll_max;
+    if (ui.scroll < 0) ui.scroll = 0;
+
+    IntersectClipRect(cv.dc, U(X + 1), U(top), U(X + W - 1), U(bot));
+    float y = top + 6 - ui.scroll, y0 = y;
+    for (size_t i = 0; i < sizeof changelog / sizeof changelog[0]; i++) {
+        const wchar_t *t = changelog[i].text;
+        switch (changelog[i].kind) {
+        case 'H':
+            if (i) y += 14;
+            if (y + 26 > top && y < bot) text(cv.f_button, X + 24, y, C_HOVER, t, 0);
+            y += 28;
+            break;
+        case 'B':
+            if (y + 12 > top && y + 8 < bot) disc(X + 30, y + 10, 2.4f, C_PINK, 1);
+            y += wrap(cv.f_small, X + 42, y, W - 84, 20, C_TEXT, t, top, bot) + 3;
+            break;
+        default:
+            y += wrap(cv.f_small, X + 24, y, W - 64, 20, C_DIM, t, top, bot) + 6;
+        }
+    }
+    SelectClipRgn(cv.dc, NULL);
+    float total = y - y0 + 12, view = bot - top;
+    ui.scroll_max = total > view ? total - view : 0;
+    if (ui.scroll_max > 0) {   /* scroll bar */
+        float th = view * view / total, ty = top + (view - th) * ui.scroll / ui.scroll_max;
+        rr_fill(X + W - 12, top, 4, view, 2, C_CARD2, C_CARD2, 1);
+        rr_fill(X + W - 12, ty, 4, th, 2, C_EDGE, C_EDGE, 1);
+    }
+}
+
 static void draw_toast(void)
 {
     if (!ui.toast[0] || SDL_GetTicks() > ui.toast_until) return;
@@ -719,7 +791,9 @@ static void draw(void)
     memcpy(cv.px, cv.bg, (size_t)cv.w * cv.h * 4);
     draw_helix(SDL_GetTicks() / 1000.0f);
     draw_sidebar();
-    if (ui.page == 1) draw_display(); else draw_play();
+    if (ui.page == 1) draw_display();
+    else if (ui.page == 2) draw_changes();
+    else draw_play();
     draw_folder();
     draw_toast();
     GdiFlush();
@@ -850,6 +924,7 @@ int launcher_run(GwSettings *s)
     while (!ui.result) {
         SDL_Event ev;
         ui.click = 0;
+        ui.wheel = 0;
         SDL_WaitEventTimeout(NULL, 15);
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
@@ -867,21 +942,25 @@ int launcher_run(GwSettings *s)
                     ui.click = 1;
                 }
                 break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                ui.wheel += ev.wheel.y;
+                break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                 ui.mx = ui.my = -1;
                 break;
             case SDL_EVENT_KEY_DOWN:
                 if (ev.key.key == SDLK_ESCAPE) ui.result = -1;
                 else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && ui.st.ready) ui.result = 1;
-                else if (ev.key.key == SDLK_TAB) ui.page ^= 1;
+                else if (ev.key.key == SDLK_TAB) ui.page = (ui.page + 1) % 3;
                 break;
             }
         }
         if (ui.result) break;
         draw();
         if (shot && shot[0]) {
-            save_shot(shot, ui.page ? "display" : "play");
-            if (ui.page) ui.result = -1; else ui.page = 1;
+            static const char *const names[3] = {"play", "display", "changes"};
+            save_shot(shot, names[ui.page]);
+            if (ui.page == 2) ui.result = -1; else ui.page++;
             continue;
         }
         if (autostart && ui.st.ready) ui.result = 1;

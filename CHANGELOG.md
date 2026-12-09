@@ -1,0 +1,54 @@
+# Changelog
+
+Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
+
+## v0.8 - The launcher (v0.8.0 - v0.8.10, 2026-12-09/10)
+- A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
+- "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
+- Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
+- The Gene Wars logo and the colours of the game's own menus.
+- The version and this changelog are shown in the launcher.
+- Release build without a console window.
+- Fixed: START did nothing when the launcher was opened with --launcher.
+
+## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)
+- Three views: Classic (640x480), Classic wide (480 rows in the screen's shape) and Modern (540 rows; the mouse wheel zooms the map from 0.5x to 2x while the side panel stays sharp).
+- Sharp bilinear scaling to any window or screen size.
+- In Modern view the mouse cursor, level messages, the help bubble and the drag-select box keep a fixed size.
+- The help bubble sits next to the side panel instead of covering the map.
+- 60 pictures and 60 game turns per second; short hitches are caught up.
+- Fixed: a black band or frame after zooming while scrolling, sprites jumping at a zoom step, the pointer jumping to the far edge when zoomed out, drag-select over the side panel.
+- The game folder holds the music; the original CD is kept apart for reference.
+
+## v0.6 - Sound (v0.6.0 - v0.6.6, 2026-12-09)
+- Sound effects through a new SDL3 mixer in place of the Miles sound system.
+- Speech plays.
+- The CD music plays from MP3 files in the MUSIC folder.
+- Smooth sound in the films.
+- Wide screens up to UHD; the full PRESS RETURN text; no sprite shift under rising buildings.
+
+## v0.5 - Rewriting the engine (v0.5.0 - v0.5.24, 2026-12-09)
+- The map drawing is rewritten in new code, checked byte for byte against the original.
+- Scrolling and the map grid follow the screen size, so the map fills wide screens.
+- Wide levels: terrain, creatures, orders, the minimap and overlays across the whole screen; the menus stay a centred 640x480.
+- ESC closes the options screen.
+- The intro films can be skipped.
+
+## v0.4 - Widescreen begins (v0.4.0 - v0.4.2, 2026-12-09)
+- First widescreen experiments: wider screen buffers and the search for the terrain drawing.
+
+## v0.3 - The main menu (v0.3.0 - v0.3.8, 2026-12-08/09)
+- The main menu renders: VGA emulation and the game's own drawing routines.
+- Screen, palette and window code in new code.
+- A frame rate limit for animation and scrolling; the menu no longer runs at 15 fps.
+- Saving works (the SAVE folder is created); no more mouse jumps.
+- The mouse stays in the window; Scroll Lock frees it.
+
+## v0.2 - Picture and input (v0.2.0, 2026-12-08)
+- An SDL3 window with keyboard and mouse; the intro films play.
+
+## v0.1 - Native loader (v0.1.0 - v0.1.1, 2026-12-08)
+- GW.EXE v1.1 is loaded and run natively, with DOS and DPMI emulation.
+
+## v0.0 - Start (2026-12-08)
+- The project begins: the engine rewrite skeleton and analysis tools.

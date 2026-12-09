@@ -66,6 +66,10 @@ $(GEN)/version.h: FORCE | $(GEN)
 
 FORCE:
 
+$(GEN)/changelog.h: ../CHANGELOG.md res/changelog2h.py | $(GEN)
+	$(PYTHON) -I res/changelog2h.py $< $@
+
+$(BUILD)/obj/launcher.o: $(GEN)/changelog.h
 $(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: $(GEN)/version.h
 $(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: CFLAGS += -I$(GEN)
 
@@ -104,6 +108,7 @@ dist:
 	mkdir -p $(DISTDIR)
 	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
 	cp dist-README.txt $(DISTDIR)/README.txt
+	cp ../CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
 
 clean:
 	rm -rf $(BUILD)/obj $(GEN) $(OUT)

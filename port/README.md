@@ -52,7 +52,10 @@ Output: `build\gwport.exe` and `build\SDL3.dll`.
 
 Versions are git tags `v0.X.Y` (X: major milestones, Y: commits since the
 last one); the build takes `git describe --tags` into `build\gen\version.h`,
-shown in the launcher and on the first line of `gwport.log`.
+shown in the launcher and on the first line of `gwport.log`. `CHANGELOG.md`
+(written by hand, one section per milestone) is built into the launcher's
+Changes page (`res/changelog2h.py` → `build\gen\changelog.h`) and goes into
+the release as `CHANGELOG.txt`.
 
 `make -C port dist` makes the build for players: no console window (Windows
 subsystem) and no debug info, compiled in `build-dist\`, packaged in
