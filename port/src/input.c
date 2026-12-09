@@ -159,6 +159,7 @@ static void debug_keys(void)
     static int init, held = -1;   /* scancode, or 0x100 = left button */
     static int held_mod = -1;     /* first key of a chord (e.g. Shift) */
     static uint64_t release_at;
+    static uint64_t time_base;    /* "iADDR": the script's clock starts there */
     if (!init) {
         init = 1;
         p = getenv("GWPORT_KEYS");
@@ -193,9 +194,18 @@ static void debug_keys(void)
         int x, y, n;
         char op;
         if (sscanf(p, "%u:%n", &ms, &n) != 1) { p = NULL; break; }
-        if (SDL_GetTicks() < ms) break;
+        if (SDL_GetTicks() < ms + time_base) break;
         const char *q = p + n;
-        if (*q == 'w' && sscanf(q + 1, "%d%n", &x, &n) == 1) {
+        unsigned long ifc;
+        if (*q == 'i' && sscanf(q + 1, "%lx%n", &ifc, &n) == 1) {
+            /* "iADDR": wait until interface ADDR (data offset, e.g. 84ad8 =
+             * the main menu, 85e9a = the level) is in use; the later times
+             * count from that moment (+ this entry's own time) */
+            if (D32(0x157e8) != g_data_base + (uint32_t)ifc) break;
+            q += 1 + n;
+            time_base = SDL_GetTicks() - ms;
+            gw_log("debug interface %05lx active at %u ms: times count from here", ifc, (unsigned)SDL_GetTicks());
+        } else if (*q == 'w' && sscanf(q + 1, "%d%n", &x, &n) == 1) {
             q += 1 + n;
             gw_log("debug wheel %d at %u ms", x, ms);
             if (lbMouseWheel) lbMouseWheel((float)x);

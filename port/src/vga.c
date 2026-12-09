@@ -348,6 +348,12 @@ static void relayout(uint8_t *buf, int w0, int h0, int w1, int h1)
         memset(buf + (size_t)rows * w1, 0, (size_t)(h1 - rows) * w1);
 }
 
+/* After a mid-level canvas switch the physical screen is cleared; until a
+ * frame is copied into it (blit 0 / 2), a present of it alone (blit 3, the
+ * cursor-only update the level does on some frames, e.g. while scrolling)
+ * would show a black frame. Such presents are skipped meanwhile: the window
+ * keeps the last frame. */
+static int phys_stale;
 static int keep_layout;   /* set_screen_size: relayout WScreen instead of clearing it */
 
 static void set_screen_size(int w, int h)
@@ -397,6 +403,7 @@ void vid_set_level_canvas(int w, int h);
 void vid_set_level_canvas(int w, int h)
 {
     keep_layout = 1;
+    phys_stale = 1;
     set_screen_size(w, h);
     keep_layout = 0;
     map_os_w = w;
@@ -537,8 +544,9 @@ static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t
     /* 0xd290 draws the cursor over the frame 0xc4a0 just copied (menu loop
      * at 0x739ce), so it is not a frame of its own: pacing it too halved
      * the menu to 15 fps. */
+    if (i == 0 || i == 2) phys_stale = 0;
     if (i != 3) LbScreenLimitFrameRate();
-    LbScreenPresent();
+    if (!phys_stale) LbScreenPresent();
     LbWindowsControl();
     return r;
 }
