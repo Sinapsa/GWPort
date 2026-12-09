@@ -744,11 +744,19 @@ static void refresh_copy_run(SLONG y0, SLONG x0, SLONG src_x, SLONG dst_dx, SLON
 void MapDisplay::RefreshFromBScreen()
 {
     if (!screen_is_classic()) {
-        /* refresh_HR only covers 640 x 480: do its bookkeeping, copy all */
+        /* refresh_HR only covers 640 x 480: do its bookkeeping and copy
+         * the whole map view; dirty panel cells are copied as in the
+         * classic path (else tooltips drawn over the panel stay) */
+        SLONG pitch = screen_pitch();
         for (SLONG row = 0; row < REFRESH_ROWS; row++)
             for (SLONG col = 0; col < REFRESH_COLS; col++)
-                if (refresh_HR[row][col] != 0)
+                if (refresh_HR[row][col] != 0) {
                     refresh_cell_done(&refresh_HR[row][col]);
+                    if (leftEdge != 0 && col < PANEL_COLS) {
+                        SLONG off = row * BLOCK_SIZE * pitch + col * BLOCK_SIZE;
+                        copy_rows(lbDisplay.WScreen + off, b_screen + off, BLOCK_SIZE, BLOCK_SIZE, pitch);
+                    }
+                }
         FragCopyBScreenToWScreen();
         return;
     }
