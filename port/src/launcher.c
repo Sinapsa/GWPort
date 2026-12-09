@@ -26,6 +26,7 @@
 #include <SDL3/SDL.h>
 
 #include "launcher.h"
+#include "gwlogo.h"
 
 int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 
@@ -210,7 +211,7 @@ static struct {
     HDC dc;
     HBITMAP bmp;
     HGDIOBJ old;
-    HFONT f_title, f_sub, f_head, f_body, f_small, f_label, f_button, f_start, f_key;
+    HFONT f_sub, f_head, f_body, f_small, f_label, f_button, f_start, f_key;
 } cv;
 
 /* colours from the game's own palette (main menu and side panel; the map is
@@ -312,6 +313,60 @@ static void rr_line(float x, float y, float w, float h, float r, float t, uint32
 static void disc(float cx, float cy, float r, uint32_t c, float alpha)
 {
     rr_fill(cx - r, cy - r, 2 * r, 2 * r, r, c, c, alpha);
+}
+
+/* The Gene Wars wordmark (src/gwlogo.h, from res/gwlogo.svg), drawn w units
+ * wide at (x, y) like the intro's title card: a deep blue fill, a light cyan
+ * rim with a white line inside it and a faint glow around. Each pixel takes
+ * its signed distance to the outline (even-odd inside test, nearest edge). */
+static void draw_logo(float x, float y, float w)
+{
+    GdiFlush();
+    const float k = w / GWLOGO_W * cv.s;              /* logo units -> pixels */
+    const float X0 = x * cv.s, Y0 = y * cv.s, glow = 3.0f * cv.s;
+    const float rim = 1.1f * cv.s, line = 0.7f * cv.s;
+    int px0 = (int)floorf(X0 - glow), px1 = (int)ceilf(X0 + GWLOGO_W * k + glow);
+    int py0 = (int)floorf(Y0 - glow), py1 = (int)ceilf(Y0 + GWLOGO_H * k + glow);
+    for (int py = py0; py < py1; py++) {
+        float ly = (py + 0.5f - Y0) / k;
+        float shade = (py + 0.5f - Y0) / (GWLOGO_H * k);
+        uint32_t fill = mix(0x1041CF, 0x181471, shade < 0 ? 0 : shade > 1 ? 1 : shade);
+        for (int px = px0; px < px1; px++) {
+            float lx = (px + 0.5f - X0) / k, best = 1e9f;
+            int inside = 0, start = 0;
+            for (int l = 0; l < GWLOGO_LOOPS; l++) {
+                int end = gwlogo_end[l];
+                for (int i = start, j = end - 1; i < end; j = i++) {
+                    float ax = gwlogo_pt[j][0], ay = gwlogo_pt[j][1];
+                    float bx = gwlogo_pt[i][0], by = gwlogo_pt[i][1];
+                    if ((ay > ly) != (by > ly) && lx < ax + (ly - ay) * (bx - ax) / (by - ay))
+                        inside ^= 1;
+                    float ex = bx - ax, ey = by - ay, qx = lx - ax, qy = ly - ay;
+                    float t = (qx * ex + qy * ey) / (ex * ex + ey * ey + 1e-9f);
+                    t = t < 0 ? 0 : t > 1 ? 1 : t;
+                    float dx = qx - t * ex, dy = qy - t * ey, d = dx * dx + dy * dy;
+                    if (d < best) best = d;
+                }
+                start = end;
+            }
+            float sd = sqrtf(best) * k * (inside ? 1 : -1);   /* pixels, + inside */
+            if (sd < -glow) continue;
+            if (sd < 0.5f) {
+                float g = 1 + sd / glow;
+                blend(px, py, 0x4D8ACF, 0.35f * g * g);
+            }
+            float cov = sd + 0.5f;
+            if (cov <= 0) continue;
+            cov = cov > 1 ? 1 : cov;
+            float a_rim = cov - (sd - rim + 0.5f < 0 ? 0 : sd - rim + 0.5f > 1 ? 1 : sd - rim + 0.5f);
+            float c = sd - rim - 0.4f * cv.s;                 /* white line centre distance */
+            float a_line = line * 0.5f + 0.5f - fabsf(c - line * 0.5f);
+            a_line = a_line < 0 ? 0 : a_line > 1 ? 1 : a_line;
+            uint32_t col = mix(fill, 0x9EE3FF, a_rim / cov);
+            col = mix(col, 0xF7F7F7, a_line * 0.9f);
+            blend(px, py, col, cov);
+        }
+    }
 }
 
 /* ---- text ----------------------------------------------------------------- */
@@ -449,6 +504,7 @@ static void draw_backdrop(void)
     rr_fill(0, 0, 2, UH, 0, C_EDGE, C_EDGE, 0.6f);
     rr_fill(229, 0, 3, UH, 0, C_CARD2, C_CARD2, 1);
     rr_fill(228, 0, 1, UH, 0, C_LINE, C_LINE, 1);
+    draw_logo(18, 24, 196);
     memcpy(cv.bg, cv.px, (size_t)cv.w * cv.h * 4);
 }
 
@@ -480,7 +536,6 @@ static void draw_helix(float t)
 
 static void draw_sidebar(void)
 {
-    text(cv.f_title, 24, 22, C_LIME, L"GENE WARS", 0);
     text(cv.f_sub, 26, 70, C_TEAL, L"N A T I V E   P O R T", 0);
     static const wchar_t *const items[3] = {L"Play", L"Display", L"Effects"};
     for (int i = 0; i < 3; i++) {
@@ -770,7 +825,6 @@ int launcher_run(GwSettings *s)
     cv.h = ph;
     cv.s = (float)pw / UW;
     cv.old = SelectObject(cv.dc, cv.bmp);
-    cv.f_title = font(34, FW_BOLD, L"Bahnschrift");
     cv.f_sub = font(11, FW_NORMAL, L"Segoe UI");
     cv.f_head = font(26, FW_SEMIBOLD, L"Bahnschrift");
     cv.f_body = font(15, FW_NORMAL, L"Segoe UI");
@@ -833,7 +887,7 @@ int launcher_run(GwSettings *s)
         SDL_RenderPresent(ren);
     }
 
-    HFONT fonts[] = {cv.f_title, cv.f_sub, cv.f_head, cv.f_body, cv.f_small, cv.f_label, cv.f_button, cv.f_start,
+    HFONT fonts[] = {cv.f_sub, cv.f_head, cv.f_body, cv.f_small, cv.f_label, cv.f_button, cv.f_start,
                      cv.f_key};
     SelectObject(cv.dc, cv.old);
     for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) DeleteObject(fonts[i]);
