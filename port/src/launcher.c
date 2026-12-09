@@ -233,14 +233,20 @@ static struct {
 #define C_SCREEN  0x003038   /* display background, dark teal */
 #define C_SCREEN2 0x004D51
 #define C_TEAL    0x45D3BE
-#define C_PINK    0xC3694D   /* energy bar salmon (second strand) */
+#define C_BTN0    0x1F8577   /* buttons and switches: subdued display teal */
+#define C_BTN1    0x175F57
+#define C_BTNHI0  0x26A091   /* hovered */
+#define C_BTNHI1  0x1D7268
+#define C_BTNTXT  0xD8F4EF   /* label on them */
+#define C_HOVER   0x8FD9CE   /* hovered or active labels */
+#define C_PINK    0xC9C3E8   /* lilac, as unselected items (second strand, bullets) */
 #define C_TEXT    0xC9C3E8   /* light lavender */
 #define C_DIM     0x7D7992
 #define C_OFF     0x4D4979
 #define C_DARK    0x002428
 #define C_OK      0x30F3DB
 #define C_BAD     0xAA4D45   /* the red button */
-#define C_AMBER   0xC3694D   /* section labels */
+#define C_AMBER   0xC9C3E8   /* section labels: lilac */
 #define C_WARN    0xA6A265
 
 static int U(float v) { return (int)lroundf(v * cv.s); }
@@ -428,13 +434,13 @@ static int button(float x, float y, float w, float h, const wchar_t *label, int 
 {
     int hot = style != B_DISABLED && over(x, y, w, h);
     if (style == B_PRIMARY) {
-        if (hot) rr_fill(x - 3, y - 3, w + 6, h + 6, h / 2 + 3, C_LIME, C_LIME, 0.18f);
-        rr_fill(x, y, w, h, h / 2, hot ? C_LIMEHI : C_LIME, hot ? C_TEAL : C_LIMEDK, 1);
-        text_in(f, x, y, w, h, C_DARK, label);
+        if (hot) rr_fill(x - 3, y - 3, w + 6, h + 6, h / 2 + 3, C_BTN0, C_BTN0, 0.25f);
+        rr_fill(x, y, w, h, h / 2, hot ? C_BTNHI0 : C_BTN0, hot ? C_BTNHI1 : C_BTN1, 1);
+        text_in(f, x, y, w, h, C_BTNTXT, label);
     } else {
         rr_fill(x, y, w, h, 8, hot ? C_CARDHI : C_CARD, hot ? C_CARDHI : C_CARD, 1);
-        rr_line(x, y, w, h, 8, 1.2f, style == B_DISABLED ? C_SIDE1 : hot ? C_LIME : C_LINE, 1);
-        text_in(f, x, y, w, h, style == B_DISABLED ? C_DIM : hot ? C_LIME : C_TEXT, label);
+        rr_line(x, y, w, h, 8, 1.2f, style == B_DISABLED ? C_SIDE1 : hot ? C_BTNHI0 : C_LINE, 1);
+        text_in(f, x, y, w, h, style == B_DISABLED ? C_DIM : hot ? C_HOVER : C_TEXT, label);
     }
     return hot && ui.click;
 }
@@ -449,9 +455,9 @@ static int segments(float x, float y, float w, float h, const wchar_t *const *la
     for (int i = 0; i < n; i++) {
         float sx = x + 4 + i * sw, sy = y + 4, sh = h - 8;
         int off = (dis >> i) & 1, hot = !off && over(sx, sy, sw, sh);
-        if (i == cur) rr_fill(sx, sy, sw, sh, sh / 2, C_LIME, C_LIMEDK, 1);
+        if (i == cur) rr_fill(sx, sy, sw, sh, sh / 2, C_BTN0, C_BTN1, 1);
         else if (hot) rr_fill(sx, sy, sw, sh, sh / 2, C_CARDHI, C_CARDHI, 1);
-        text_in(cv.f_label, sx, sy, sw, sh, i == cur ? C_DARK : off ? C_OFF : hot ? C_LIME : C_TEXT, labels[i]);
+        text_in(cv.f_label, sx, sy, sw, sh, i == cur ? C_BTNTXT : off ? C_OFF : hot ? C_HOVER : C_TEXT, labels[i]);
         if (hot && ui.click && i != cur) hit = i;
     }
     return hit;
@@ -543,9 +549,9 @@ static void draw_sidebar(void)
         int disabled = i == 2, active = ui.page == i, hot = !disabled && over(14, y, 204, 38);
         if (active) {
             rr_fill(14, y, 204, 38, 8, C_CARDHI, C_CARD, 1);
-            rr_fill(14, y + 8, 4, 22, 2, C_LIME, C_LIME, 1);
+            rr_fill(14, y + 8, 4, 22, 2, C_BTNHI0, C_BTNHI0, 1);
         } else if (hot) rr_fill(14, y, 204, 38, 8, C_CARD, C_CARD, 1);
-        text(cv.f_button, 32, y + 9, disabled ? C_OFF : active || hot ? C_LIME : C_TEXT, items[i], 0);
+        text(cv.f_button, 32, y + 9, disabled ? C_OFF : active || hot ? C_HOVER : C_TEXT, items[i], 0);
         if (disabled) {
             rr_line(150, y + 11, 54, 17, 8.5f, 1, C_OFF, 1);
             text_in(cv.f_small, 150, y + 11, 54, 17, C_DIM, L"later");
@@ -575,7 +581,7 @@ static void draw_play(void)
 
     float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 600.0f);
     if (ui.st.ready) {
-        rr_fill(254, 94, 412, 108, 54, C_LIME, C_LIME, 0.06f + 0.06f * pulse);
+        rr_fill(254, 94, 412, 108, 54, C_BTN0, C_BTN0, 0.06f + 0.06f * pulse);
         if (button(260, 100, 400, 96, L"START GAME", B_PRIMARY, cv.f_start)) ui.result = 1;
     } else {
         rr_fill(260, 100, 400, 96, 48, C_CARD, C_CARD, 1);
