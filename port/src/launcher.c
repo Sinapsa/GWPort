@@ -32,7 +32,7 @@ int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 /* ---- settings (gwport.ini) ---------------------------------------------- */
 
 static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
-static const int speed_fps[2] = {30, 60};
+static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
 
 static void exe_dir(char *out, size_t n)
@@ -101,7 +101,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "fullscreen")) s->fullscreen = atoi(v) != 0;
         else if (!_stricmp(k, "speed")) {
             int fps = atoi(v);
-            s->speed = fps <= 30 ? SPEED_SLOW : SPEED_NORMAL;
+            s->speed = fps <= 30 ? SPEED_SLOW : fps <= 45 ? SPEED_NORMAL : SPEED_FAST;
         }
         else if (!_stricmp(k, "fps")) s->smooth = atoi(v) >= 120;
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
@@ -123,7 +123,7 @@ static int save_settings(const GwSettings *s)
                "view = %s\n"
                "; 1 = borderless fullscreen (Alt+Enter switches while playing)\n"
                "fullscreen = %d\n"
-               "; game speed in turns per second: 30 slow, 60 normal\n"
+               "; game speed in turns per second: 30 slow, 45 normal, 60 fast\n"
                "speed = %d\n"
                "; pictures per second: 60, or 120 with in-between pictures (not yet in use)\n"
                "fps = %d\n"
@@ -479,7 +479,7 @@ static void draw_sidebar(void)
 }
 
 static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern"};
-static const wchar_t *const speed_names[2] = {L"Slow 30", L"Normal 60"};
+static const wchar_t *const speed_names[3] = {L"Slow 30", L"Normal 45", L"Fast 60"};
 
 static void chip(float *x, float y, const wchar_t *s)
 {
@@ -570,11 +570,12 @@ static void draw_display(void)
                                                       L"A window sized to fit your desktop.", 0);
 
     row(304, L"Game speed", L"Turns per second");
-    c = segments(470, 300, 466, 40, speed_names, 2, s->speed, 0);
+    c = segments(470, 300, 466, 40, speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
-    static const wchar_t *const speed_help[2] = {
-        L"30 turns a second: half speed, for a calmer game.",
-        L"60 turns a second: the port's normal pace."};
+    static const wchar_t *const speed_help[3] = {
+        L"30 turns a second, for a calmer game.",
+        L"45 turns a second: the normal pace.",
+        L"60 turns a second, for a quicker game."};
     text(cv.f_small, 474, 348, C_TEAL, speed_help[s->speed], 0);
 
     row(394, L"Frame rate", L"Pictures per second");
@@ -704,12 +705,14 @@ int launcher_run(GwSettings *s)
     scan_folder(s->game_dir, &ui.st);
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 1;   /* no window: start with the saved settings */
 
-    /* 960 x 600 units at the largest quarter-step scale that fits 85% of the desktop */
+    /* 960 x 600 units at half the largest scale that fits 85% of the desktop
+     * (a quarter of that area), in quarter steps, at least 1 */
     float k = 1;
     const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
     if (dm) {
         k = SDL_min(dm->w * 0.85f / UW, dm->h * 0.85f / UH);
-        k = k >= 1 ? floorf(k * 4) / 4 : k;
+        k = floorf(k / 2 * 4) / 4;
+        if (k < 1) k = 1;
     }
     SDL_Window *win = SDL_CreateWindow("Gene Wars", (int)(UW * k), (int)(UH * k), 0);
     SDL_Renderer *ren = win ? SDL_CreateRenderer(win, NULL) : NULL;

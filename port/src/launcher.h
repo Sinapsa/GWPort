@@ -6,14 +6,14 @@
 #include <windows.h>
 
 enum { VIEW_CLASSIC, VIEW_CLASSICWIDE, VIEW_MODERN };
-enum { SPEED_SLOW, SPEED_NORMAL };
+enum { SPEED_SLOW, SPEED_NORMAL, SPEED_FAST };
 enum { VIDEOS_ALL, VIDEOS_NOINTRO, VIDEOS_NONE };
 
 typedef struct {
     char game_dir[MAX_PATH];
     int view;         /* VIEW_* */
     int fullscreen;   /* start in borderless fullscreen */
-    int speed;        /* SPEED_*: 30 / 60 turns (and frames) per second */
+    int speed;        /* SPEED_*: 30 / 45 / 60 turns (and frames) per second */
     int smooth;       /* 120 fps with in-between pictures (not implemented yet) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
