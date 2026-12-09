@@ -63,6 +63,9 @@ static double tx, ty, tw, th;     /* crop target */
 static uint64_t last_ns;
 
 static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
+static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
+static int msg_w, msg_used;     /* msg_used: drawn since the last present */
+static int msg_age = 99;          /* presents since the last draw */
 
 /* The mouse cursor. The game draws it straight into the physical screen
  * (0x92340, from the mouse handler on every move, saving what was under it at
@@ -248,6 +251,8 @@ static void wheel(float dy)
  * map draw a full redraw. */
 static void zoom_after_present(void)
 {
+    msg_age = msg_used ? 0 : msg_age + 1;
+    msg_used = 0;
     if (!pending_rows || !level_active || mode != MODE_MODERN) return;
     int h1 = pending_rows, w1 = width_for(h1), wx, wy, px, py;
     pending_rows = 0;
@@ -346,6 +351,9 @@ void zoom_before_present(void)
         v->cursor_scale = cursor_scale;
     } else
         v->cursor = NULL;
+    v->msg = msg_buf && (msg_used || msg_age < 3) ? msg_buf : NULL;
+    v->msg_w = msg_w;
+    v->msg_h = BASE_ROWS;
     v->gui_rows = BASE_ROWS;
     v->crop_x = (float)cx;
     v->crop_y = (float)cy;
@@ -372,6 +380,47 @@ void zoom_before_present(void)
     v->gui_mask = mask;
 }
 
+/* The message layer. The messages at the top of the level ("LEVEL COMPLETE.
+ * PRESS RETURN", the engineer's reports, ...) are text boxes whose drawer
+ * renders them with the font renderer 0x5f120 (eax = font state, edx = x,
+ * ebx = y, ecx = text) straight into WScreen, so they scaled with the map
+ * zoom. In a level in modern mode that one call (0xd6e0) draws into a buffer
+ * of the 1x canvas size instead, which the presenter shows at the GUI scale
+ * (lbScreenView.msg). The game centres the text over the map area of its
+ * canvas; it is moved to the same place over the 1x canvas. The game redraws
+ * the box about 30 times a second, so at 60 fps not on every frame: the last
+ * picture stays up until the next draw, and the layer goes away when no draw
+ * came for 3 presents. */
+#define MSG_DRAW_CALL 0xd6e0      /* call 0x5f120 in the message box drawer */
+#define LBD_STRUCT    0x9ca58     /* lbDisplay, 118 bytes */
+#define SPRITE_CLIP   0x148e4     /* 0x5ee60's clip window (x, y, w, h as words) */
+uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_msg_text(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (!cursor_layer_on()) return GAME_CALL(0x5f120, a, d, b, c);
+    if (!msg_buf) {
+        msg_w = width_for(BASE_ROWS);
+        msg_buf = malloc((size_t)msg_w * BASE_ROWS);
+        if (!msg_buf) return GAME_CALL(0x5f120, a, d, b, c);
+    }
+    if (!msg_used)   /* the first draw since the last present starts a new picture */
+        memset(msg_buf, 0xfe, (size_t)msg_w * BASE_ROWS);
+    uint8_t lbd[118], clip[28];
+    memcpy(lbd, (void *)(uintptr_t)(g_data_base + LBD_STRUCT), sizeof lbd);
+    memcpy(clip, (void *)(uintptr_t)(g_data_base + SPRITE_CLIP), sizeof clip);
+    D32(LBD_WSCREEN) = (uint32_t)(uintptr_t)msg_buf;
+    D32(LBD_GFX_W) = (uint32_t)msg_w;
+    D32(LBD_GFX_H) = BASE_ROWS;
+    GAME_CALL(0x86338, 0, 0, (uint32_t)msg_w, BASE_ROWS);   /* graphics window */
+    GAME_CALL(0x5ee60, 0, 0, (uint32_t)msg_w, BASE_ROWS);   /* sprite clip */
+    int x = (int32_t)d + (msg_w - canvas_w) / 2;
+    uint32_t r = GAME_CALL(0x5f120, a, (uint32_t)x, b, c);
+    memcpy((void *)(uintptr_t)(g_data_base + LBD_STRUCT), lbd, sizeof lbd);
+    memcpy((void *)(uintptr_t)(g_data_base + SPRITE_CLIP), clip, sizeof clip);
+    msg_used = 1;
+    return r;
+}
+
 void zoom_install(void)
 {
     if (mode == MODE_MODERN) {
@@ -385,5 +434,7 @@ void zoom_install(void)
         extern char wct_zoom_mouse_place[];
         static const uint8_t place[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x08};
         orig_mouse_place = hook_wrap(0x916f0, wct_zoom_mouse_place, sizeof place, place, sizeof place);
+        extern char wct_zoom_msg_text[];
+        hook_call(MSG_DRAW_CALL, wct_zoom_msg_text, 0x5f120);
     }
 }

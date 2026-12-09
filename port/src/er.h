@@ -31,6 +31,12 @@ typedef struct TbScreenView {
     const unsigned char *cursor;
     int cursor_w, cursor_h, cursor_off_x, cursor_off_y;
     float cursor_scale;
+    /* the message layer: msg_w x msg_h palette indices (0xfe = transparent)
+     * covering the area from its top left at the GUI scale (output height /
+     * gui_rows, or / 540), for text that keeps its size at any map zoom.
+     * msg == NULL: none. */
+    const unsigned char *msg;
+    int msg_w, msg_h;
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbMouseWheel)(float dy);
