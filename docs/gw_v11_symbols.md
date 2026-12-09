@@ -167,6 +167,14 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0x91e74 | code | mouse event handler | int 33h callback, ends in IRETD | verified | AX = event mask, BX = buttons, SI/DI = mickeys (delta against 0x9ee64/66). Motion: pending = (delta + remainder 0x9ce20/24) / ratio. It **replaces** pending (no accumulation). If 0x9ee5c == 0 and lbScreenDirectAccessActive == 0, it applies the motion at once (MMouse += pending, clip 0x921d4, redraw cursor 0x9258c/0x92340, LbVesaSetPage back), otherwise it leaves it pending. |
 | 0x921d4 | code | clip to mouse window | wc | verified | |
 | 0x9ce28 | data | `lbMouseInstalled` | u32 | verified | |
+| 0x92340 | code | mouse cursor draw into the physical screen | wc | patched | Saves the background at screen offset 0x9ce38 (computed with PhysicalScreenWidth) into 0x9ce3c, sets 0x9ce2c = 1, draws the bitmap 0x9de5c (0xfe transparent). Called by the mouse handler on every move. Modern mode, in a level: port `zoom.c` zoom_cursor_draw skips it (the presenter draws the cursor as a layer). |
+| 0x9258c | code | mouse cursor remove from the physical screen | wc | verified | Puts the 0x9ce3c background back at 0x9ce38 when 0x9ce2c is set. |
+| 0x9222c | code | mouse cursor clip / size | wc | verified | Width/height from the sprite (+4/+5) into 0x9ce30/0x9ce34; returns 0 when off screen. |
+| 0x91824 | code | mouse cursor restore in WScreen + pending motion apply | wc | verified | Copies 0x9ce3c to WScreen + 0x9ce38 when 0x9ce2c is set, then applies 0x9ee68/0x9ee6c. Called by the swap functions. |
+| 0x9ca6c | data | mouse cursor sprite | TbSprite \* | verified | +4 width, +5 height. |
+| 0x9de5c | data | mouse cursor bitmap | u8[w×h] | verified | Unpacked cursor, 0xfe = transparent. |
+| 0x9de54 / 0x9de58 | data | mouse cursor offset X / Y | i32 | verified | Added to the pointer to place the bitmap (minus the hotspot). |
+| 0x9ce2c | data | mouse cursor background saved | u32 | verified | 1 while 0x9ce3c holds the background under the cursor. |
 | 0x9de4c / 0x9de50 | data | mickey ratio X/Y | i32 | verified | |
 | 0x9ee5c | data | mouse suspended / cursor locked | u32 | verified | While set, motion stays pending (see 0x91e74). |
 | 0x9ee60 | data | int 33h handler installed | u32 | verified | |

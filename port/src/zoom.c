@@ -34,6 +34,7 @@
 
 #include "er.h"
 #include "game.h"
+#include "hook.h"
 #include "trap.h"
 
 #define MAP_DISPLAY   0x6cd70     /* the global MapDisplay */
@@ -62,6 +63,37 @@ static double tx, ty, tw, th;     /* crop target */
 static uint64_t last_ns;
 
 static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
+
+/* The mouse cursor. The game draws it straight into the physical screen
+ * (0x92340, from the mouse handler on every move, saving what was under it at
+ * the screen offset 0x9ce38; 0x9258c puts that back), so it scaled with the
+ * map zoom and, at a canvas switch, its saved background went back at an
+ * offset of the old width (a flash). In a level in modern mode the presenter
+ * draws it as its own layer instead (lbScreenView.cursor) and 0x92340 does
+ * nothing: with "nothing saved" (0x9ce2c = 0) 0x9258c has nothing to put
+ * back either. */
+#define CURSOR_SPRITE 0x9ca6c   /* TbSprite *: +4 width, +5 height */
+#define CURSOR_PIXELS 0x9de5c   /* the cursor bitmap, width x height, 0xfe = transparent */
+#define CURSOR_OFF_X  0x9de54   /* added to the pointer: minus the hotspot */
+#define CURSOR_OFF_Y  0x9de58
+#define CURSOR_SAVED  0x9ce2c   /* 1 = the background under the cursor is saved */
+static void *orig_cursor_draw;
+static float cursor_scale = 1.0f;
+
+static int cursor_layer_on(void)
+{
+    return mode == MODE_MODERN && level_active;
+}
+
+uint32_t zoom_cursor_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_cursor_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (cursor_layer_on()) {
+        D32(CURSOR_SAVED) = 0;
+        return 1;
+    }
+    return wc_call(orig_cursor_draw, a, d, b, c);
+}
 
 /* vga.c */
 void vid_set_level_canvas(int w, int h);
@@ -212,8 +244,8 @@ static void zoom_after_present(void)
     uint8_t *iso = (uint8_t *)md + 39;   /* isoMap.topX / topY, as ScrollHandler */
     iso[9] = (uint8_t)((uint8_t)win[0] - 0x26) & 0x7f;
     iso[10] = (uint8_t)((uint8_t)win[1] - 0x30) & 0x7f;
-    gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d), shift (%d, %d)",
-           canvas_w, canvas_h, w1, h1, wx, wy, px, py);
+    gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d) = (%d, %d), shift (%d, %d), crop %.1f,%.1f %.1fx%.1f",
+           canvas_w, canvas_h, w1, h1, wx, wy, win[0], win[1], px, py, cx, cy, cw, ch);
     vid_set_level_canvas(w1, h1);
     /* the crop now in the new canvas: old q is at q - p */
     cx -= px;
@@ -272,6 +304,18 @@ void zoom_before_present(void)
         v->overlay = info;
     } else
         v->overlay = NULL;
+    /* the cursor layer: the game's cursor bitmap, at the window's pointer */
+    const uint8_t *spr = (const uint8_t *)(uintptr_t)D32(CURSOR_SPRITE);
+    if (cursor_layer_on() && spr) {
+        v->cursor = (const unsigned char *)(uintptr_t)(g_data_base + CURSOR_PIXELS);
+        v->cursor_w = spr[4];
+        v->cursor_h = spr[5];
+        v->cursor_off_x = (int32_t)D32(CURSOR_OFF_X);
+        v->cursor_off_y = (int32_t)D32(CURSOR_OFF_Y);
+        v->cursor_scale = cursor_scale;
+    } else
+        v->cursor = NULL;
+    v->gui_rows = BASE_ROWS;
     v->crop_x = (float)cx;
     v->crop_y = (float)cy;
     v->crop_w = (float)cw;
@@ -302,5 +346,10 @@ void zoom_install(void)
     if (mode == MODE_MODERN) {
         lbMouseWheel = wheel;
         lbScreenAfterPresent = zoom_after_present;
+        const char *e = getenv("GWPORT_CURSOR_SCALE");   /* cursor size: 1, 2, ... x the GUI scale */
+        if (e && atof(e) > 0) cursor_scale = (float)atof(e);
+        extern char wct_zoom_cursor_draw[];
+        static const uint8_t draw[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x18};
+        orig_cursor_draw = hook_wrap(0x92340, wct_zoom_cursor_draw, sizeof draw, draw, sizeof draw);
     }
 }

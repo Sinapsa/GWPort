@@ -28,6 +28,9 @@ typedef struct TbScreenView {
     float gui_rows;
     const unsigned char *gui_mask;
     const char *overlay;
+    const unsigned char *cursor;
+    int cursor_w, cursor_h, cursor_off_x, cursor_off_y;
+    float cursor_scale;
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbMouseWheel)(float dy);

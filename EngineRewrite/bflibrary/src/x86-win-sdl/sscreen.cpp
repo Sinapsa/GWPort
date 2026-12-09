@@ -113,8 +113,8 @@ TbScreenView lbScreenView;
  * render target, then that is fitted to the destination with linear
  * filtering, so pixel interiors stay solid and only the seams blend. Plain
  * nearest when the scale is a whole number, plain linear when shrinking. */
-static SDL_Texture *sharp_tex[2];
-static int sharp_w[2], sharp_h[2];
+static SDL_Texture *sharp_tex[3];
+static int sharp_w[3], sharp_h[3];
 
 static bool whole(float v) { float r = SDL_roundf(v); return r >= 1.0f && SDL_fabsf(v - r) < 0.001f; }
 
@@ -162,8 +162,8 @@ static SDL_FRect last_area, last_crop, last_gui;
 static float last_gui_scale;
 static int last_tex_w, last_tex_h, last_gui_w, last_gui_h;
 static const unsigned char *last_gui_mask;
-static SDL_Texture *gui_tex;
-static int gui_tex_w, gui_tex_h;
+static SDL_Texture *gui_tex, *cursor_tex;
+static int gui_tex_w, gui_tex_h, cursor_tex_w, cursor_tex_h;
 
 void LbScreenPresent(void)
 {
@@ -236,6 +236,33 @@ void LbScreenPresent(void)
             last_gui_w = gw;
             last_gui_h = gh;
             last_gui_mask = v->gui_mask;
+        }
+    }
+    /* the cursor layer, at the pointer in the window */
+    if (v->cursor && v->cursor_w > 0 && v->cursor_h > 0 && SDL_GetMouseFocus() == lbSdlWindow) {
+        int cw = v->cursor_w, ch = v->cursor_h;
+        if (!cursor_tex || cursor_tex_w != cw || cursor_tex_h != ch) {
+            if (cursor_tex) SDL_DestroyTexture(cursor_tex);
+            cursor_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, cw, ch);
+            cursor_tex_w = cw;
+            cursor_tex_h = ch;
+        }
+        if (cursor_tex && SDL_LockTexture(cursor_tex, NULL, &pixels, &pitch)) {
+            for (int y = 0; y < ch; y++) {
+                uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+                const unsigned char *src = v->cursor + y * cw;
+                for (int x = 0; x < cw; x++)
+                    dst[x] = src[x] == 0xfe ? 0 : (lbSdlPalette32[src[x]] | 0xff000000u);
+            }
+            SDL_UnlockTexture(cursor_tex);
+            float mx, my, px, py;
+            SDL_GetMouseState(&mx, &my);
+            SDL_RenderCoordinatesFromWindow(lbSdlRenderer, mx, my, &px, &py);
+            float cs = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f) * (v->cursor_scale > 0 ? v->cursor_scale : 1.0f);
+            SDL_FRect src_r = { 0, 0, (float)cw, (float)ch };
+            SDL_FRect dst_r = { SDL_roundf(px + v->cursor_off_x * cs), SDL_roundf(py + v->cursor_off_y * cs),
+                                SDL_roundf(cw * cs), SDL_roundf(ch * cs) };
+            draw_sharp(2, cursor_tex, &src_r, &dst_r, true);
         }
     }
     /* debug text: top right of the output at a fixed size (the 8x8 debug font x2) */

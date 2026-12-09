@@ -223,6 +223,14 @@ typedef struct TbScreenView {
     float gui_rows;
     const unsigned char *gui_mask;          /* gui_w * gui_h */
     const char *overlay;                    /* debug text, top right at a fixed size; NULL = none */
+    /* the mouse cursor as its own layer, drawn at the window's pointer: a
+     * cursor_w x cursor_h bitmap of palette indices (0xfe = transparent),
+     * offset (cursor_off_x/y, screen pixels, usually <= 0) from the pointer,
+     * at the GUI scale (output height / gui_rows, or / 540 without a GUI
+     * layer) times cursor_scale. cursor == NULL: no cursor layer. */
+    const unsigned char *cursor;
+    int cursor_w, cursor_h, cursor_off_x, cursor_off_y;
+    float cursor_scale;
 } TbScreenView;
 extern TbScreenView lbScreenView;
 
