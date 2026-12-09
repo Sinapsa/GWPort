@@ -57,6 +57,18 @@ $(OUT): $(OBJS) $(GEN)/gwv11_syms.ld
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(GEN)/gwv11_syms.ld $(LIBS)
 	cp -u $(SDL3)/bin/SDL3.dll $(BUILD)/
 
+# version.h: the git tag of this commit (v0.X.Y: X = major milestones, Y = commits
+# since), or <tag>-<n>-g<hash> past it; rewritten only when it changes
+VERSION := $(shell git describe --tags --always 2>/dev/null || echo unknown)
+$(GEN)/version.h: FORCE | $(GEN)
+	@echo '#define GWPORT_VERSION "$(VERSION)"' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+FORCE:
+
+$(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: $(GEN)/version.h
+$(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: CFLAGS += -I$(GEN)
+
 $(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S: $(SYMS) ../tools/gen_gwlink.py | $(GEN)
 	$(PYTHON) -I ../tools/gen_gwlink.py $(SYMS) $(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S
 
@@ -96,4 +108,4 @@ dist:
 clean:
 	rm -rf $(BUILD)/obj $(GEN) $(OUT)
 
-.PHONY: all clean dist
+.PHONY: all clean dist FORCE

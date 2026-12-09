@@ -50,6 +50,10 @@ make -C port
 
 Output: `build\gwport.exe` and `build\SDL3.dll`.
 
+Versions are git tags `v0.X.Y` (X: major milestones, Y: commits since the
+last one); the build takes `git describe --tags` into `build\gen\version.h`,
+shown in the launcher and on the first line of `gwport.log`.
+
 `make -C port dist` makes the build for players: no console window (Windows
 subsystem) and no debug info, compiled in `build-dist\`, packaged in
 `dist\GWPort\` as `gwport.exe`, `SDL3.dll` and `README.txt` (from

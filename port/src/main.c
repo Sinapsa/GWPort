@@ -10,6 +10,7 @@
 #include "gwv11.h"
 #include "hook.h"
 #include "launcher.h"
+#include "version.h"
 #include "le.h"
 #include "trap.h"
 
@@ -166,6 +167,7 @@ int main(int argc, char **argv)
         gw_log("cannot create the SAVE folder (error %lu)", GetLastError());
 
     logf = fopen("gwport.log", "w");
+    gw_log("gwport %s", GWPORT_VERSION);
     if (GetFileAttributesA("GW.EXE") == INVALID_FILE_ATTRIBUTES)
         gw_fatal("GW.EXE not found.\n\nInstall this port into your Gene Wars folder, or start it with --game-dir <folder>.");
     if (check_version("GW.EXE"))

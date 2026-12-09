@@ -27,6 +27,7 @@
 
 #include "launcher.h"
 #include "gwlogo.h"
+#include "version.h"
 
 int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 
@@ -543,6 +544,7 @@ static void draw_helix(float t)
 static void draw_sidebar(void)
 {
     text(cv.f_sub, 26, 70, C_TEAL, L"N A T I V E   P O R T", 0);
+    text(cv.f_small, 214, 72, C_DIM, L"" GWPORT_VERSION, 2);
     static const wchar_t *const items[3] = {L"Play", L"Display", L"Effects"};
     for (int i = 0; i < 3; i++) {
         float y = 112 + i * 44;
