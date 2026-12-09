@@ -236,6 +236,19 @@ _map_os_y:
 1:      cmp     _map_os_h, %eax
         ret
 
+/* Replaces `mov leftEdge, %ax` (after `xor eax, eax`) in Ethereal::DrawDeathRay
+ * and DrawZoneBeam, which add leftEdge to the x they get to address WScreen
+ * (setup_vecs) and the refresh blocks. In a strip pass that x already
+ * includes map_strip_dx (= leftEdge), so ax = leftEdge - map_strip_dx. */
+        .globl  _map_view_left_ax
+_map_view_left_ax:
+        push    %edx
+        mov     _map_left_edge_ptr, %edx
+        mov     (%edx), %ax
+        sub     _map_strip_dx, %ax
+        pop     %edx
+        ret
+
         .globl  _map_stub_draw_sel
 _map_stub_draw_sel:                     /* StaticSetZones, md+0x37 thing */
         movswl  0x11d1(%ebp), %edx

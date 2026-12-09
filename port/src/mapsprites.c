@@ -70,6 +70,7 @@ int32_t map_os_w, map_os_h;        /* screen size for the on-screen tests */
 uint8_t map_os_xneg;
 int32_t map_cull_left = -40;
 uint32_t map_cull_target;
+uint32_t map_left_edge_ptr;        /* &mapDisplay.leftEdge (data 0x6cd8d) */
 
 extern char map_os_x_ebx[], map_os_x_edx[], map_os_y[];
 extern char map_stub_cull[], map_stub_draw_ebp[], map_stub_draw_edi[], map_stub_draw_sel[],
@@ -192,6 +193,21 @@ static void strip_install(void)
         uint8_t ym[5] = {0x3d};
         memcpy(ym + 1, &map_os_h, 4);
         patch_call(cmp, map_os_y, ym, 5);
+    }
+
+    /* Ethereal::DrawDeathRay (0x79f, 0x841) and DrawZoneBeam (0xda6, 0xe79):
+     * `mov leftEdge, %ax` before setup_vecs(WScreen + leftEdge, ...) and the
+     * refresh marking (0x64e40). Their only caller, Ethereal::DrawOnMap, is a
+     * thing Draw (vtable), so in a strip pass x is already screen-absolute
+     * and the ship beam's ground ring was drawn leftEdge too far right. */
+    {
+        extern char map_view_left_ax[];
+        map_left_edge_ptr = g_data_base + 0x6cd8d;
+        uint8_t le[6] = {0x66, 0xa1};
+        memcpy(le + 2, &map_left_edge_ptr, 4);
+        static const uint32_t sites[] = {0x79f, 0x841, 0xda6, 0xe79};
+        for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; i++)
+            patch_call(sites[i], map_view_left_ax, le, 6);
     }
 
     /* overlays in the map view window: also drawn in the strip */

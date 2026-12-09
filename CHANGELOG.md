@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.10, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.11, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -10,6 +10,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - The version and this changelog are shown in the launcher.
 - Release build without a console window.
 - Fixed: START did nothing when the launcher was opened with --launcher.
+- Fixed: in the wide views the light ring under the ship's beam (and the death ray's) was drawn away from the beam, to the right.
 
 ## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)
 - Three views: Classic (640x480), Classic wide (480 rows in the screen's shape) and Modern (540 rows; the mouse wheel zooms the map from 0.5x to 2x while the side panel stays sharp).
