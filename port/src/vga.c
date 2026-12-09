@@ -388,6 +388,11 @@ uint32_t vid_interface_switch(void)
             dv += used;
             if (*dv == ';') dv++;
         }
+        /* GWPORT_HWBP_MOUSE=1: the gadgets' mouse x (data 0x17668 points to it) */
+        if (getenv("GWPORT_HWBP_MOUSE") && D32(0x17668) && n < 4) {
+            rw |= 1u << n;
+            a[n++] = D32(0x17668);
+        }
         if (n) { trap_hwbp_arm(a, n, rw); gw_log("hwbp armed on %d addresses", n); }
     }
     if (wide_screen) {
@@ -421,22 +426,29 @@ uint32_t vid_options_hit(uint32_t ifc)
 }
 
 /* The level's gadget hit test (call at 0x1140a in the planetside update).
- * The map gadget (id 5) spans x = leftEdge .. screen width (set by 0x685c0
- * through the pointer at 0x858f8), so the strip under the side panel
- * (x < leftEdge, y >= 480), where wide mode draws the map, hit nothing and
- * map clicks there were ignored. There it now counts as the map. */
+ * The map gadget (id 5) spans x = leftEdge .. screen width (0x685c0 sets it
+ * through the pointer at data 0x858f8: x at +0x2c, w at +0x30), so the strip
+ * under the side panel (x < leftEdge, y >= 480), where wide mode draws the
+ * map, was outside it: no orders, no building ghost there. A rectangle
+ * cannot cover both the view and the strip, so before each hit test the
+ * gadget is widened to x = 0 while the pointer is in the strip, and set
+ * back to x = leftEdge otherwise (so the panel above keeps its clicks). */
 #define LEVEL_MOUSE_PTR 0x17668     /* -> mouse x, y (SWORD) the gadgets use */
 #define MAP_LEFT_EDGE   0x6cd8d     /* mapDisplay.leftEdge */
+#define MAP_GADGET_PTR  0x858f8     /* -> the map gadget, minus 0x2c */
 uint32_t vid_level_hit(uint32_t a, uint32_t d);
 uint32_t vid_level_hit(uint32_t a, uint32_t d)
 {
-    uint32_t id = GAME_CALL(0x98ed0, a, d, 0, 0);
-    if ((int16_t)id == -1 && D32(LEVEL_MOUSE_PTR)) {
-        const int16_t *m = (const int16_t *)(uintptr_t)D32(LEVEL_MOUSE_PTR);
-        if (m[0] >= 0 && m[0] < (int16_t)D16(MAP_LEFT_EDGE) && m[1] >= 480)
-            id = (id & 0xffff0000u) | 5;
+    uint32_t g = D32(MAP_GADGET_PTR), mp = D32(LEVEL_MOUSE_PTR);
+    int left = (int16_t)D16(MAP_LEFT_EDGE);
+    if (g && mp && left > 0) {
+        const int16_t *m = (const int16_t *)(uintptr_t)mp;
+        int16_t *gx = (int16_t *)(uintptr_t)(g + 0x2c), *gw = (int16_t *)(uintptr_t)(g + 0x30);
+        int in_strip = m[0] >= 0 && m[0] < left && m[1] >= 480;
+        *gx = (int16_t)(in_strip ? 0 : left);
+        *gw = (int16_t)(in_strip ? screen_w : screen_w - left);
     }
-    return id;
+    return GAME_CALL(0x98ed0, a, d, 0, 0);
 }
 
 /* LbScreenSetupAnyMode, keeping the size of the current interface. */

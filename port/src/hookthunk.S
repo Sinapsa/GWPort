@@ -104,6 +104,48 @@ _map_stub_draw_edi:                     /* StaticSetZones, static things */
         mov     %ecx, %eax
         jmp     *0x24(%edi)
 
+/* Inlined MapDisplay::IsOnScreen (mapsprites.c): x is view relative, so the
+ * strip under the panel has x < 0. The `test eax, eax` before is made to
+ * always pass; these replace `mov $W, reg` (x = eax) and `cmp $H, eax`
+ * (y = eax). A negative x passes when x >= map_os_xmin (-leftEdge while the
+ * strip is on, else 0) and then needs y >= 480. */
+        .globl  _map_os_x_ebx
+_map_os_x_ebx:
+        mov     _map_os_w, %ebx
+        movb    $0, _map_os_xneg
+        test    %eax, %eax
+        jge     1f
+        cmp     _map_os_xmin, %eax
+        jl      2f
+        movb    $1, _map_os_xneg
+1:      ret
+2:      mov     $0xc0000000, %ebx        /* x - reg >= 0: the jge fails it */
+        ret
+
+        .globl  _map_os_x_edx
+_map_os_x_edx:
+        mov     _map_os_w, %edx
+        movb    $0, _map_os_xneg
+        test    %eax, %eax
+        jge     1f
+        cmp     _map_os_xmin, %eax
+        jl      2f
+        movb    $1, _map_os_xneg
+1:      ret
+2:      mov     $0xc0000000, %edx        /* x - reg >= 0: the jge fails it */
+        ret
+
+        .globl  _map_os_y
+_map_os_y:
+        cmpb    $0, _map_os_xneg
+        je      1f
+        cmp     $480, %eax
+        jge     1f
+        cmp     $0x80000000, %eax       /* always "greater or equal": off screen */
+        ret
+1:      cmp     _map_os_h, %eax
+        ret
+
         .globl  _map_stub_draw_sel
 _map_stub_draw_sel:                     /* StaticSetZones, md+0x37 thing */
         movswl  0x11d1(%ebp), %edx

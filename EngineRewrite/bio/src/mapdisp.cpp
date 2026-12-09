@@ -645,7 +645,7 @@ void MapDisplay::DrawUnderPanel()
  * keep things down to x = -(leftEdge + 40) in the buckets. The panel itself
  * (x < leftEdge, y < 480) is saved before the sprite passes and restored
  * after them, so sprites show only in the strip below it. */
-extern "C" SLONG map_strip_dx, map_cull_left;
+extern "C" SLONG map_strip_dx, map_cull_left, map_os_xmin;
 static UBYTE *panel_save;
 static SLONG panel_save_size;
 
@@ -664,6 +664,7 @@ bool MapDisplay::StripSpritesBegin()
     }
     map_strip_dx = on ? leftEdge : 0;
     map_cull_left = on ? -(leftEdge + 40) : -40;
+    map_os_xmin = -map_strip_dx;   /* inlined IsOnScreen tests: x >= this in the strip */
     return on;
 }
 

@@ -53,10 +53,25 @@ static void patch32(uint32_t off, uint32_t expect, uint32_t value)
  *  - ER MapDisplay::Draw saves the panel (x < leftEdge, y < 480) before the
  *    sprite passes and restores it afterwards, so sprites only show in the
  *    strip. It also sets map_strip_dx / map_cull_left every frame. */
+/* Inlined MapDisplay::IsOnScreen(x, y) (out of line at 0x154e0, never
+ * called): 0 <= x < 640 - leftEdge && 0 <= y < 480. Map overlays use it
+ * to skip things off screen: the selection arrow over people, the range
+ * markers of ProjectLine (0x6bf1e) / ProjectCircle (0x6c157), ...
+ * Pairs: imm32 of `mov $640, reg`, imm32 of `cmp $480, eax`. */
+static const uint32_t on_screen[][2] = {
+    {0xe802, 0xe825}, {0xe880, 0xe89b}, {0x12e6d, 0x12e88}, {0x154ef, 0x15507},
+    {0x46ee5, 0x46f00}, {0x54739, 0x54754}, {0x5ba3a, 0x5ba55}, {0x5c644, 0x5c65e},
+    {0x6bf1e, 0x6bf32}, {0x6c157, 0x6c16b},
+};
+
 int32_t map_strip_dx;
+int32_t map_os_xmin;               /* -map_strip_dx */
+int32_t map_os_w, map_os_h;        /* screen size for the on-screen tests */
+uint8_t map_os_xneg;
 int32_t map_cull_left = -40;
 uint32_t map_cull_target;
 
+extern char map_os_x_ebx[], map_os_x_edx[], map_os_y[];
 extern char map_stub_cull[], map_stub_draw_ebp[], map_stub_draw_edi[], map_stub_draw_sel[],
     wct_map_strip_window[];
 
@@ -100,6 +115,26 @@ static void strip_install(void)
     /* StaticSetZones: movswl 0x11d1(ebp), edx; call *0x24(ecx) */
     static const uint8_t d3[] = {0x0f, 0xbf, 0x95, 0xd1, 0x11, 0x00, 0x00, 0xff, 0x51, 0x24};
     patch_call(0x69171, map_stub_draw_sel, d3, sizeof d3);
+    /* the inlined IsOnScreen tests: let x < 0 through in the strip */
+    for (unsigned i = 0; i < sizeof on_screen / sizeof on_screen[0]; i++) {
+        uint32_t mov = on_screen[i][0] - 1, cmp = on_screen[i][1] - 1;
+        uint8_t *m = (uint8_t *)CODE(mov);
+        /* the x >= 0 test: the last `test eax, eax` (85 c0) before the mov */
+        uint32_t t = mov;
+        while (t > mov - 24 && !(((uint8_t *)CODE(t))[0] == 0x85 && ((uint8_t *)CODE(t))[1] == 0xc0)) t--;
+        if (t == mov - 24)
+            gw_fatal("map sprites: no x test before %06x", mov);
+        ((uint8_t *)CODE(t))[0] = 0x39;                      /* cmp eax, eax: jl never taken */
+        uint8_t xm[5] = {m[0]};
+        memcpy(xm + 1, &map_os_w, 4);
+        if (m[0] != 0xbb && m[0] != 0xba)
+            gw_fatal("map sprites: unexpected code at %06x", mov);
+        patch_call(mov, m[0] == 0xbb ? (void *)map_os_x_ebx : (void *)map_os_x_edx, xm, 5);
+        uint8_t ym[5] = {0x3d};
+        memcpy(ym + 1, &map_os_h, 4);
+        patch_call(cmp, map_os_y, ym, 5);
+    }
+
     /* their graphics window (leftEdge, 0, W - leftEdge, H) */
     hook_call(0x69121, wct_map_strip_window, 0x86338);
     hook_call(0x69341, wct_map_strip_window, 0x86338);
@@ -140,16 +175,6 @@ void map_sprites_install(int width, int height)
     patch32(0x694e7, 480, (uint32_t)height);
     patch32(0x694ec, 640, (uint32_t)width);
 
-    /* Inlined MapDisplay::IsOnScreen(x, y) (out of line at 0x154e0, never
-     * called): 0 <= x < 640 - leftEdge && 0 <= y < 480. Map overlays use it
-     * to skip things off screen: the selection arrow over people, the range
-     * markers of ProjectLine (0x6bf1e) / ProjectCircle (0x6c157), ...
-     * Pairs: imm32 of `mov $640, reg`, imm32 of `cmp $480, eax`. */
-    static const uint32_t on_screen[][2] = {
-        {0xe802, 0xe825}, {0xe880, 0xe89b}, {0x12e6d, 0x12e88}, {0x154ef, 0x15507},
-        {0x46ee5, 0x46f00}, {0x54739, 0x54754}, {0x5ba3a, 0x5ba55}, {0x5c644, 0x5c65e},
-        {0x6bf1e, 0x6bf32}, {0x6c157, 0x6c16b},
-    };
     for (unsigned i = 0; i < sizeof on_screen / sizeof on_screen[0]; i++) {
         patch32(on_screen[i][0], 640, (uint32_t)width);
         patch32(on_screen[i][1], 480, (uint32_t)height);
@@ -168,6 +193,8 @@ void map_sprites_install(int width, int height)
     patch32(0x54813, 640, (uint32_t)width);
     patch32(0x5480e, 480, (uint32_t)height);
 
+    map_os_w = width;
+    map_os_h = height;
     if (height > 480)
         strip_install();
 }
