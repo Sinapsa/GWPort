@@ -311,8 +311,8 @@ static int watch_fault(CONTEXT *c, uintptr_t addr)
             if (limit > 512) limit = 512;
         }
         for (int k = 0; k < limit && found < 8; k++) {
-            uint32_t off = sp[k] - (uint32_t)(uintptr_t)gw_image;
-            if (off < 5 || off >= 0xe0000 || gw_image[off - 5] != 0xE8) continue;
+            uint32_t off = sp[k] - g_code_base;
+            if (off < 5 || off >= g_code_size || *(uint8_t *)(uintptr_t)(sp[k] - 5) != 0xE8) continue;
             watch_hits[i].chain[found++] = off;
         }
     }
@@ -323,9 +323,77 @@ static int watch_fault(CONTEXT *c, uintptr_t addr)
     return 1;
 }
 
+/* Hardware write breakpoints (debugging): trap_hwbp_arm() loads up to four
+ * byte addresses into DR0..DR3 through a private exception; each write to
+ * one records the writing code (game offsets) and its call chain. */
+#define HWBP_EXCEPTION 0xE0475701u
+static uint32_t hwbp_addr[4];
+static int hwbp_n;
+static struct { uint32_t eip, slot, count, chain[4]; } hwbp_hits[64];
+static int hwbp_nhits;
+
+void trap_hwbp_arm(const uint32_t *addrs, int n)
+{
+    hwbp_n = n > 4 ? 4 : n;
+    for (int i = 0; i < hwbp_n; i++) hwbp_addr[i] = addrs[i];
+    RaiseException(HWBP_EXCEPTION, 0, 0, NULL);
+}
+
+void trap_hwbp_report(void)
+{
+    for (int i = 0; i < hwbp_nhits; i++)
+        gw_log("hwbp: slot %lu writer %06lx x%lu, chain %06lx %06lx %06lx %06lx",
+               (unsigned long)hwbp_hits[i].slot, (unsigned long)hwbp_hits[i].eip,
+               (unsigned long)hwbp_hits[i].count, (unsigned long)hwbp_hits[i].chain[0],
+               (unsigned long)hwbp_hits[i].chain[1], (unsigned long)hwbp_hits[i].chain[2],
+               (unsigned long)hwbp_hits[i].chain[3]);
+}
+
+static void hwbp_hit(CONTEXT *c)
+{
+    uint32_t slot = 0;
+    while (slot < 4 && !(c->Dr6 & (1u << slot))) slot++;
+    uint32_t eip = c->Eip - g_code_base;
+    int i;
+    for (i = 0; i < hwbp_nhits && !(hwbp_hits[i].eip == eip && hwbp_hits[i].slot == slot); i++) {}
+    if (i == hwbp_nhits && hwbp_nhits < 64) {
+        hwbp_hits[i].eip = eip;
+        hwbp_hits[i].slot = slot;
+        int found = 0;
+        const uint32_t *sp = (const uint32_t *)(uintptr_t)c->Esp;
+        for (int k = 0; k < 256 && found < 4; k++) {
+            uint32_t off = sp[k] - g_code_base;
+            if (off < 5 || off >= g_code_size || *(uint8_t *)(uintptr_t)(sp[k] - 5) != 0xE8) continue;
+            hwbp_hits[i].chain[found++] = off;
+        }
+        hwbp_nhits++;
+        gw_log("hwbp: slot %lu new writer %06lx, chain %06lx %06lx %06lx %06lx", (unsigned long)slot,
+               (unsigned long)eip, (unsigned long)hwbp_hits[i].chain[0], (unsigned long)hwbp_hits[i].chain[1],
+               (unsigned long)hwbp_hits[i].chain[2], (unsigned long)hwbp_hits[i].chain[3]);
+    }
+    if (i < hwbp_nhits) hwbp_hits[i].count++;
+}
+
 static LONG CALLBACK veh(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code == HWBP_EXCEPTION) {
+        CONTEXT *c = ep->ContextRecord;
+        DWORD *dr[4] = { &c->Dr0, &c->Dr1, &c->Dr2, &c->Dr3 };
+        uint32_t dr7 = 0;
+        for (int i = 0; i < hwbp_n; i++) {
+            *dr[i] = hwbp_addr[i];
+            dr7 |= (1u << (2 * i)) | (1u << (16 + 4 * i));   /* local enable, write, 1 byte */
+        }
+        c->Dr7 = dr7;
+        c->ContextFlags |= CONTEXT_DEBUG_REGISTERS;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (code == EXCEPTION_SINGLE_STEP && (ep->ContextRecord->Dr6 & 0xf)) {
+        hwbp_hit(ep->ContextRecord);
+        ep->ContextRecord->Dr6 = 0;
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_PRIV_INSTRUCTION)
         return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT *c = ep->ContextRecord;

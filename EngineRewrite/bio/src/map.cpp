@@ -17,6 +17,7 @@
  */
 /******************************************************************************/
 #include "map.hpp"
+#include "bfscreen.h"
 
 #include "pixbuf.h"
 
@@ -100,9 +101,31 @@ void IsoMapBuffer::UpdateXY(XY cor1)
 // code at 0001:00056883
 }
 
-void IsoMapBuffer::ProjectPixelOnWScreen( XY, char unsigned )
+/** Plots one radar dot (map point cor1, colour arg2) on WScreen.
+ * v1.1: 0x6cd80 (rewritten). The original multiplies the screen row by a
+ * constant 640; this uses the real graphics screen width, so the dots land
+ * on the minimap at any screen width (the port's wide mode). */
+void IsoMapBuffer::ProjectPixelOnWScreen(XY cor1, UBYTE arg2)
 {
-// code at 0001:0005695d
+    int mx = ((cor1.x >> 8) - topX) & 0x7f;
+    int my = ((cor1.y >> 8) - topY) & 0x7f;
+    if (mx >= 100 || my >= 100)
+        return;
+    int d = mx - my;
+    int px = d + 43;
+    int py = my + (d >> 1) - 6;
+    if (px < 0 || px >= 88 || py < 0 || py >= 89)
+        return;
+    lbDisplay.WScreen[(pixBuffer->y + py) * (long)lbDisplay.GraphicsScreenWidth
+        + pixBuffer->x + px] = arg2;
+}
+
+extern "C" void IsoMapBuffer_ProjectPixelOnWScreen_hook(IsoMapBuffer *iso, ULONG xy, UBYTE colour)
+{
+    XY cor;
+    cor.x = (SWORD)(xy & 0xffff);
+    cor.y = (SWORD)(xy >> 16);
+    iso->ProjectPixelOnWScreen(cor, colour);
 }
 
 BBOOL IsoMapBuffer::GetXYFromMap(XY cor1, XY &cor2)

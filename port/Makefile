@@ -28,7 +28,7 @@ LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm
 ER_SRCS := \
     bflibrary/src/x86-win-sdl/sscreen.cpp \
     bflibrary/src/x86-win-sdl/spalette.cpp \
-    bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp
+    bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp bio/src/map.cpp
 ER_CSRCS :=     bflibrary/src/general/poly_setup.c
 
 SRCS  := $(wildcard src/*.c)

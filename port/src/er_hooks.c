@@ -23,7 +23,11 @@ uint8_t MapDisplay_ScrollHandler_hook(struct MapDisplay *md);
 void MapDisplay_DrawEdge_hook(struct MapDisplay *md, int which, int n);
 uint8_t MapDisplay_RegisterPoint_hook(struct MapDisplay *md, uint32_t xy, int8_t side);
 void MapDisplay_FillRefreshColumns(uint8_t value);
+/* bio/src/map.cpp */
+struct IsoMapBuffer;
+void IsoMapBuffer_ProjectPixelOnWScreen_hook(struct IsoMapBuffer *iso, uint32_t xy, uint8_t colour);
 extern int vid_map_redraw_pending;
+void vid_watch_after_map(void);
 
 void er_DrawSingleColumn(struct MapDisplay *md, uint32_t col, uint32_t kind)
 {
@@ -52,6 +56,7 @@ void er_MapDraw(struct MapDisplay *md)
         GAME_CALL(0x69d00, (uint32_t)(uintptr_t)md, 0, 0, 0);   /* MapDisplay::ForceRedraw */
     }
     MapDisplay_Draw_hook(md);
+    vid_watch_after_map();
 }
 
 void er_FragCopy(struct MapDisplay *md)
@@ -82,6 +87,13 @@ uint32_t er_RegisterPoint(struct MapDisplay *md, uint32_t xy, uint32_t side)
 {
     er_calls[ER_REGISTER_POINT]++;
     return MapDisplay_RegisterPoint_hook(md, xy, (int8_t)side);
+}
+
+/* IsoMapBuffer::ProjectPixelOnWScreen: radar dots, at the real screen pitch */
+void er_RadarDot(struct IsoMapBuffer *iso, uint32_t xy, uint32_t colour)
+{
+    er_calls[ER_RADAR_DOT]++;
+    IsoMapBuffer_ProjectPixelOnWScreen_hook(iso, xy, (uint8_t)colour);
 }
 
 /* The game's memset(md->refreshColumns, 2, 20) calls: same, plus the columns
@@ -160,7 +172,7 @@ static void er_selftest(struct MapDisplay *md)
 extern char wct_er_DrawSingleColumn[], wct_er_DrawRefreshColumns[], wct_er_MapDraw[],
     wct_er_FragCopy[], wct_er_RefreshFromBScreen[], wct_er_ScrollHandler[],
     wct_er_DrawTopRow[], wct_er_DrawBottomRow[], wct_er_DrawLeftColumn[], wct_er_DrawRightColumn[],
-    wct_er_RegisterPoint[], wct_er_FillRefreshColumns[];
+    wct_er_RegisterPoint[], wct_er_FillRefreshColumns[], wct_er_RadarDot[];
 
 /* GWPORT_ER_SKIP=name,name,... leaves single functions original
  * (names as in the hook_er() calls below), for A/B comparisons. */
@@ -220,6 +232,9 @@ void er_hooks_install(void)
         orig_RegisterPoint = hook_wrap(0x6a1c0, wct_er_RegisterPoint, sizeof rp, rp, sizeof rp);
     else
         hook_er("RegisterPoint", 0x6a1c0, wct_er_RegisterPoint, rp, sizeof rp);
+    /* IsoMapBuffer::ProjectPixelOnWScreen (radar dots; the original uses a 640 pitch) */
+    static const uint8_t dot[] = {0x51, 0x56, 0x83, 0xec, 0x04};
+    hook_er("RadarDot", 0x6cd80, wct_er_RadarDot, dot, sizeof dot);
     /* memset(md->refreshColumns, 2, 20): SetPanelRefreshZones, CenterOn, ForceRedraw ... */
     if (!er_skipped("RefreshFill")) {
         static const uint32_t fills[] = {0x68523, 0x68721, 0x688d3, 0x69d17};

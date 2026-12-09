@@ -32,6 +32,8 @@ void trap_install(void);
 /* Debug: sample the code that writes a buffer (see trap.c). */
 void trap_watch_arm(void *base, uint32_t len);
 void trap_watch_stop(void);
+void trap_hwbp_arm(const uint32_t *addrs, int n);
+void trap_hwbp_report(void);
 
 /* Emulators. Return 1 if handled. */
 int dos_int21(CONTEXT *c);

@@ -100,11 +100,11 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu)",
+        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
                (lbFrameCount - frames0) / secs, presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
                er_calls[ER_DRAW_SINGLE_COLUMN], er_calls[ER_DRAW_REFRESH_COLUMNS], er_calls[ER_MAP_DRAW],
                er_calls[ER_FRAG_COPY], er_calls[ER_REFRESH_FROM_BSCREEN],
-               er_calls[ER_SCROLL_HANDLER], er_calls[ER_DRAW_EDGE], er_calls[ER_REGISTER_POINT]);
+               er_calls[ER_SCROLL_HANDLER], er_calls[ER_DRAW_EDGE], er_calls[ER_REGISTER_POINT], er_calls[ER_RADAR_DOT]);
         memset(blit_calls, 0, sizeof(blit_calls));
         memset(er_calls, 0, sizeof(er_calls));
         presents = 0;
@@ -155,11 +155,22 @@ static void window_patch(void)
     }
 }
 
+/* GWPORT_HWBP_REPORT=ms: log the hardware-breakpoint writers again (with
+ * their hit counts) ms after start; see GWPORT_HWBP below. */
+static void hwbp_report_at(void)
+{
+    static int at = -1;
+    static DWORD start;
+    if (at < 0) { const char *e = getenv("GWPORT_HWBP_REPORT"); at = e ? atoi(e) : 0; start = GetTickCount(); }
+    if (at && GetTickCount() - start >= (DWORD)at) { at = 0; trap_hwbp_report(); }
+}
+
 /* GWPORT_DUMP=ms: once, ms after start, write b_screen, WScreen and the
  * palette as raw files (dump_bscreen.raw, dump_wscreen.raw, dump_pal.raw;
  * GraphicsScreenWidth x Height bytes each) for offline inspection. */
 static void debug_dump(void)
 {
+    hwbp_report_at();
     static int at = -1;
     if (at < 0) {
         const char *e = getenv("GWPORT_DUMP");
@@ -188,6 +199,21 @@ static void debug_dump(void)
            (int)D32(0x110), (int)D32(0x114), (int)D32(0x118), D32(0x100));
 }
 
+static int watch_after_map_on;
+/* GWPORT_WATCH_AFTER_MAP=1 (with GWPORT_WATCH=from,to and GWPORT_WATCH_WS=y0,y1):
+ * arm the row watch right after the map Draw, so the writers that come after
+ * it in the frame are recorded (the map copy writes every row first). */
+void vid_watch_after_map(void);
+void vid_watch_after_map(void)
+{
+    int y0, y1;
+    const char *ws = getenv("GWPORT_WATCH_WS");
+    if (!watch_after_map_on || !ws || sscanf(ws, "%d,%d", &y0, &y1) != 2) return;
+    uint32_t pitch = D32(LBD_GFX_W);
+    uint32_t buf = getenv("GWPORT_WATCH_BS") ? D32(0x14ca0) : D32(LBD_WSCREEN);
+    trap_watch_arm((void *)(uintptr_t)(buf + (uint32_t)y0 * pitch), (uint32_t)(y1 - y0) * pitch);
+}
+
 /* GWPORT_WATCH=from,to (ms): between those times, sample which code writes
  * b_screen (re-armed at every present), then log the writers. */
 static void debug_watch(void)
@@ -204,11 +230,27 @@ static void debug_watch(void)
     if (t < (DWORD)from) return;
     uint32_t n = D32(LBD_GFX_W) * D32(LBD_GFX_H);
     if (t >= (DWORD)to) {
+        watch_after_map_on = 0;
         trap_watch_stop();
         to = 0;
         return;
     }
     static int logged;
+    /* GWPORT_WATCH_WS=y0,y1: watch WScreen rows y0..y1 instead of b_screen */
+    int y0, y1;
+    const char *ws = getenv("GWPORT_WATCH_WS");
+    if (getenv("GWPORT_WATCH_AFTER_MAP")) {   /* armed by vid_watch_after_map */
+        watch_after_map_on = 1;
+        return;
+    }
+    if (ws && sscanf(ws, "%d,%d", &y0, &y1) == 2) {
+        /* GWPORT_WATCH_BS=1: those rows of b_screen instead of WScreen */
+        uint32_t pitch = D32(LBD_GFX_W);
+        uint32_t buf = getenv("GWPORT_WATCH_BS") ? D32(0x14ca0) : D32(LBD_WSCREEN);
+        if (!logged++) gw_log("watch: arming rows %d..%d of %08lx", y0, y1, (unsigned long)buf);
+        trap_watch_arm((void *)(uintptr_t)(buf + (uint32_t)y0 * pitch), (uint32_t)(y1 - y0) * pitch);
+        return;
+    }
     if (!logged++) gw_log("watch: arming b_screen %08lx, %u bytes", (unsigned long)D32(0x14ca0), n);
     trap_watch_arm((void *)(uintptr_t)D32(0x14ca0), n);
 }
@@ -325,6 +367,19 @@ uint32_t vid_interface_switch(void)
 {
     uint32_t in = D32(IFC_PLUG_IN);
     options_esc_armed = 0;
+    {   /* GWPORT_HWBP=x,y[;x,y...]: hardware write breakpoints on up to four
+         * WScreen pixels (at the wide pitch), armed at every interface
+         * switch; each new writer is logged with its call chain (trap.c) */
+        const char *e = getenv("GWPORT_HWBP");
+        uint32_t a[4];
+        int n = 0, hx, hy, used;
+        while (e && n < 4 && sscanf(e, "%d,%d%n", &hx, &hy, &used) == 2) {
+            a[n++] = D32(LBD_WSCREEN) + (uint32_t)(hy * wide_w + hx);
+            e += used;
+            if (*e == ';') e++;
+        }
+        if (n) { trap_hwbp_arm(a, n); gw_log("hwbp armed on %d WScreen pixels", n); }
+    }
     if (wide_screen) {
         gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
                (unsigned long)(in - g_data_base));
