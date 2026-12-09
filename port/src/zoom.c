@@ -436,6 +436,9 @@ void zoom_before_present(void)
 #define MSG_DISPLAY   0x5278      /* the message display's text object */
 #define HELP_DRAW_CALL 0x134a0    /* call 0x14c60 (eax = the help bubble, data 0x80bfc) */
 #define HELP_ACTIVE   0x48        /* byte: the bubble is up */
+#define HELP_SPRITES  0x85900     /* -> sprite table; +0x5a: the bubble frame (+4 width) */
+#define HELP_PANEL_EDGE 128       /* the panel's right edge beside the bubble (1x canvas) */
+#define HELP_GAP      5
 #define LBD_STRUCT    0x9ca58     /* lbDisplay, 118 bytes */
 #define SPRITE_CLIP   0x148e4     /* 0x5ee60's clip window (x, y, w, h as words) */
 
@@ -484,8 +487,17 @@ uint32_t zoom_help_draw(uint32_t a)
 {
     if (!cursor_layer_on() || !*(uint8_t *)(uintptr_t)(a + HELP_ACTIVE))
         return GAME_CALL(0x14c60, a, 0, 0, 0);
+    /* The game puts the bubble at x = 320 - width / 2 of its 640x480 screen;
+     * the view moves so that its left edge is HELP_GAP px right of the panel,
+     * vertically centred. The offset may be negative: the view then starts
+     * before the row, but the bubble itself stays inside the layer. */
     int w = width_for(BASE_ROWS);
-    if (w < 640 || !msg_redirect((w - 640) / 2, (BASE_ROWS - 480) / 2, 640, 480))
+    uint32_t spr = *(uint32_t *)(uintptr_t)(D32(HELP_SPRITES) + 0x5a);
+    int bw = spr ? *(int16_t *)(uintptr_t)(spr + 4) : 0;
+    int bx = 320 - bw / 2;
+    int ox = HELP_PANEL_EDGE + HELP_GAP - bx;
+    if (ox + bx + bw > w) ox = w - bx - bw;
+    if (bw <= 0 || ox + bx < 0 || !msg_redirect(ox, (BASE_ROWS - 480) / 2, 640, 480))
         return GAME_CALL(0x14c60, a, 0, 0, 0);
     uint32_t r = GAME_CALL(0x14c60, a, 0, 0, 0);
     msg_restore();
