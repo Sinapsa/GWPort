@@ -42,6 +42,7 @@ _wct_\name:
         WC_THUNK cd_hook_get_volume, 0
         WC_THUNK cd_hook_mscdex_version, 0
         WC_THUNK snd_debug_print, 1
+        WC_THUNK AILSDL_ms_clock, 0
 
 /* CDECL_THUNK name, nargs  defines _wcs_<name> for game functions that take
  * their arguments on the stack (Watcom __cdecl): copies the arguments and
@@ -265,4 +266,5 @@ _wct_vid_setup_vecs:
 
         /* movie options (movie.c) */
         WC_THUNK movie_play, 4
+
 

@@ -11,6 +11,7 @@
 #include <mmsystem.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "hook.h"
 #include "ail_sdl.h"
@@ -182,13 +183,19 @@ static DWORD WINAPI service_thread(LPVOID arg)
     return 0;
 }
 
-extern char wct_snd_debug_print[];
+extern char wct_snd_debug_print[], wct_AILSDL_ms_clock[];
 
 void sound_hooks_install(void)
 {
     AILSDL_log = ail_log;
+    const char *tr = getenv("GWPORT_AILTRACE");
+    AILSDL_trace = tr ? atoi(tr) : 0;
     for (unsigned i = 0; i < sizeof ail_hooks / sizeof ail_hooks[0]; i++)
         hook_jump(ail_hooks[i].off, ail_hooks[i].target, ail_hooks[i].expect, 4);
+    /* Smacker's MSS sound clock (via pointer 0xc82c): ms from AIL timer ticks
+     * plus a PIT counter read; jitters and drifts under emulation */
+    static const uint8_t clk[] = {0x56, 0x57, 0x8b, 0x15};
+    hook_jump(0xb4270, wct_AILSDL_ms_clock, clk, 4);
     static const uint8_t dbg[] = {0x80, 0x3d};
     hook_jump(0x83bb0, wct_snd_debug_print, dbg, 2);
     HANDLE t = CreateThread(NULL, 1 << 20, service_thread, NULL, 0, NULL);

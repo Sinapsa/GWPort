@@ -92,12 +92,28 @@ static const char *xlat(const char *path, char *buf)
     return buf;
 }
 
+/* The DOS installer copied one language's speech banks from the CD's
+ * SPEECH\<LANG>\ into the installation's SPEECH\; the game asks for
+ * speech\<name>.spe. Running from the CD layout, the files are found in the
+ * language folder instead (ENG for "English", FRE, GER, ITA, SPA, SWE). */
+static const char speech_lang[] = "ENG";
+
+static const char *speech_path(const char *path, char *buf)
+{
+    if (_strnicmp(path, "speech", 6) || (path[6] != '\\' && path[6] != '/'))
+        return path;
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+        return path;
+    snprintf(buf, MAX_PATH, "speech\\%s\\%s", speech_lang, path + 7);
+    return GetFileAttributesA(buf) != INVALID_FILE_ATTRIBUTES ? buf : path;
+}
+
 static const char *xpath(uint32_t addr)
 {
-    static char buf[2][MAX_PATH];
+    static char buf[2][MAX_PATH], sbuf[2][MAX_PATH];
     static int i;
     i ^= 1;
-    return xlat(str(addr), buf[i]);
+    return speech_path(xlat(str(addr), buf[i]), sbuf[i]);
 }
 
 /* The CD check looks for <cd>:\INSTALL\GW.ICO. Not every copy of the game
@@ -323,7 +339,11 @@ int dos_int21(CONTEXT *c)
         if (AL(c) == 0) {
             if (is_cd_marker(str(c->Edx))) { set_cx(c, 0x21); return 1; }
             DWORD a = GetFileAttributesA(xpath(c->Edx));
-            if (a == INVALID_FILE_ATTRIBUTES) { fail(c, win_to_dos_err()); return 1; }
+            if (a == INVALID_FILE_ATTRIBUTES) {
+                gw_log("attributes of '%s' failed", xpath(c->Edx));
+                fail(c, win_to_dos_err());
+                return 1;
+            }
             set_cx(c, (uint16_t)(a & 0x3F));
         }
         return 1;

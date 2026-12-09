@@ -155,10 +155,15 @@ uint32_t AILSDL_sequence_status(void *S);
  * is cheap and thread-safe; when it returns non-zero the platform runs
  * AILSDL_service() in a context where game code may run. */
 int AILSDL_service_due(void);
+
+/* Monotonic millisecond clock. Replaces the Smacker sound driver's clock,
+ * which counted AIL timer ticks and refined them with a PIT read. */
+uint32_t AILSDL_ms_clock(void);
 void AILSDL_service(void);
 
 /* Log sink, set by the platform (printf-style); may be NULL */
 extern void (*AILSDL_log)(const char *fmt, ...);
+extern int AILSDL_trace;          /* 1: log sample starts and files, 2: also stream buffers */
 
 /* CD music player (cd_mp3.c), mixed into the same output stream */
 int cdmp3_scan(const char *dir);                /* returns number of tracks */

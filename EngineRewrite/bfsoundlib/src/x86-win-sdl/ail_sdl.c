@@ -27,6 +27,7 @@ _Static_assert(sizeof(AilIni) == 280, "AIL_INI layout");
 #define MAX_TIMERS   16
 
 void (*AILSDL_log)(const char *fmt, ...);
+int AILSDL_trace;
 #define LOG(...) do { if (AILSDL_log) AILSDL_log(__VA_ARGS__); } while (0)
 
 /* the one "digital driver": 140 bytes like DIG_DRIVER, never read by us */
@@ -351,6 +352,9 @@ int32_t AILSDL_set_sample_file(HSAMPLE S, const void *file_image, int32_t block)
         }
         off += 8 + clen + (clen & 1);
     }
+    if (AILSDL_trace)
+        LOG("ail: set_sample_file %d: tag %d, %d bit, %d ch, %u Hz, %u bytes", (int)(S - samples),
+            tag, bits, channels, rate, data_len);
     if (!data || tag != 1 || (bits != 8 && bits != 16) || channels < 1 || channels > 2) {
         static int warned;
         if (warned++ < 5) LOG("ail: unsupported WAV (tag %d, %d bit, %d ch)", tag, bits, channels);
@@ -403,6 +407,9 @@ void AILSDL_start_sample(HSAMPLE S)
         S->status = SMP_PLAYING;
     }
     unlock();
+    if (AILSDL_trace)
+        LOG("ail: start %d: format %d, %d Hz, %u bytes, vol %d, pan %d, loops %d", (int)(S - samples),
+            S->format, S->playback_rate, S->len[S->current_buffer], S->volume, S->pan, S->loop_count);
 }
 
 void AILSDL_stop_sample(HSAMPLE S)
@@ -506,6 +513,8 @@ int32_t AILSDL_sample_buffer_ready(HSAMPLE S)
 void AILSDL_load_sample_buffer(HSAMPLE S, uint32_t buff_num, void *buffer, uint32_t len)
 {
     if (!valid(S) || buff_num > 1) return;
+    if (AILSDL_trace > 1)
+        LOG("ail: load_buffer %d[%u] %u bytes, status %u", (int)(S - samples), buff_num, len, S->status);
     lock();
     S->system_data[0] = 1;                  /* streaming mode */
     S->start[buff_num] = buffer;
@@ -658,6 +667,11 @@ void AILSDL_release_all_timers(void) { timers_reset(); }
 /******************************************************************************/
 /* callbacks */
 
+uint32_t AILSDL_ms_clock(void)
+{
+    return (uint32_t)(SDL_GetTicksNS() / 1000000);
+}
+
 int AILSDL_service_due(void)
 {
     uint64_t now = SDL_GetTicksNS();
@@ -687,11 +701,17 @@ void AILSDL_service(void)
     for (int i = 0; i < MAX_TIMERS; i++) {
         AilTimer *t = &timers[i];
         if (t->state != 2 || now < t->next_ns) continue;
-        t->next_ns += t->period_ns;
-        if (t->next_ns < now)                   /* don't catch up after a stall */
+        /* one call per elapsed period, so tick-counting clocks keep time;
+         * after a long stall, only a few are made up */
+        int calls = 0;
+        while (t->state == 2 && now >= t->next_ns && calls < 8) {
+            t->next_ns += t->period_ns;
+            calls++;
+            if (t->callback)
+                ((void (*)(uint32_t))(uintptr_t)t->callback)(t->user);
+        }
+        if (t->state == 2 && t->next_ns <= now)
             t->next_ns = now + t->period_ns;
-        if (t->callback)
-            ((void (*)(uint32_t))(uintptr_t)t->callback)(t->user);
     }
 }
 /******************************************************************************/
