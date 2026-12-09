@@ -41,6 +41,7 @@ _wct_\name:
         WC_THUNK cd_hook_set_volume, 1
         WC_THUNK cd_hook_get_volume, 0
         WC_THUNK cd_hook_mscdex_version, 0
+        WC_THUNK snd_debug_print, 1
 
 /* CDECL_THUNK name, nargs  defines _wcs_<name> for game functions that take
  * their arguments on the stack (Watcom __cdecl): copies the arguments and
@@ -60,6 +61,69 @@ _wcs_\name:
         pop     %ecx
         ret
         .endm
+
+        /* Miles AIL 3.03 replacement (EngineRewrite bfsoundlib/src/x86-win-sdl/ail_sdl.c), cdecl */
+        CDECL_THUNK AILSDL_startup, 0
+        CDECL_THUNK AILSDL_shutdown, 0
+        CDECL_THUNK AILSDL_set_preference, 2
+        CDECL_THUNK AILSDL_read_INI, 2
+        CDECL_THUNK AILSDL_register_timer, 1
+        CDECL_THUNK AILSDL_set_timer_user, 2
+        CDECL_THUNK AILSDL_set_timer_period, 2
+        CDECL_THUNK AILSDL_set_timer_frequency, 2
+        CDECL_THUNK AILSDL_set_timer_divisor, 2
+        CDECL_THUNK AILSDL_interrupt_divisor, 0
+        CDECL_THUNK AILSDL_start_timer, 1
+        CDECL_THUNK AILSDL_start_all_timers, 0
+        CDECL_THUNK AILSDL_stop_timer, 1
+        CDECL_THUNK AILSDL_stop_all_timers, 0
+        CDECL_THUNK AILSDL_release_timer_handle, 1
+        CDECL_THUNK AILSDL_release_all_timers, 0
+        CDECL_THUNK AILSDL_install_DIG_INI, 1
+        CDECL_THUNK AILSDL_install_DIG_driver_file, 2
+        CDECL_THUNK AILSDL_uninstall_DIG_driver, 1
+        CDECL_THUNK AILSDL_allocate_sample_handle, 1
+        CDECL_THUNK AILSDL_release_sample_handle, 1
+        CDECL_THUNK AILSDL_init_sample, 1
+        CDECL_THUNK AILSDL_set_sample_file, 3
+        CDECL_THUNK AILSDL_set_sample_address, 3
+        CDECL_THUNK AILSDL_set_sample_type, 3
+        CDECL_THUNK AILSDL_start_sample, 1
+        CDECL_THUNK AILSDL_stop_sample, 1
+        CDECL_THUNK AILSDL_resume_sample, 1
+        CDECL_THUNK AILSDL_end_sample, 1
+        CDECL_THUNK AILSDL_set_sample_playback_rate, 2
+        CDECL_THUNK AILSDL_set_sample_volume, 2
+        CDECL_THUNK AILSDL_set_sample_pan, 2
+        CDECL_THUNK AILSDL_set_sample_loop_count, 2
+        CDECL_THUNK AILSDL_sample_status, 1
+        CDECL_THUNK AILSDL_sample_playback_rate, 1
+        CDECL_THUNK AILSDL_sample_volume, 1
+        CDECL_THUNK AILSDL_sample_pan, 1
+        CDECL_THUNK AILSDL_sample_loop_count, 1
+        CDECL_THUNK AILSDL_set_digital_master_volume, 2
+        CDECL_THUNK AILSDL_digital_master_volume, 1
+        CDECL_THUNK AILSDL_minimum_sample_buffer_size, 3
+        CDECL_THUNK AILSDL_sample_buffer_ready, 1
+        CDECL_THUNK AILSDL_load_sample_buffer, 4
+        CDECL_THUNK AILSDL_set_sample_position, 2
+        CDECL_THUNK AILSDL_sample_position, 1
+        CDECL_THUNK AILSDL_register_SOB_callback, 2
+        CDECL_THUNK AILSDL_register_EOB_callback, 2
+        CDECL_THUNK AILSDL_register_EOS_callback, 2
+        CDECL_THUNK AILSDL_register_EOF_callback, 2
+        CDECL_THUNK AILSDL_set_sample_user_data, 3
+        CDECL_THUNK AILSDL_sample_user_data, 2
+        CDECL_THUNK AILSDL_active_sample_count, 1
+        CDECL_THUNK AILSDL_install_MDI_INI, 1
+        CDECL_THUNK AILSDL_install_MDI_driver_file, 2
+        CDECL_THUNK AILSDL_uninstall_MDI_driver, 1
+        CDECL_THUNK AILSDL_allocate_sequence_handle, 1
+        CDECL_THUNK AILSDL_sequence_noop, 1
+        CDECL_THUNK AILSDL_init_sequence, 3
+        CDECL_THUNK AILSDL_sequence_noop3, 3
+        CDECL_THUNK AILSDL_sequence_noop2, 2
+        CDECL_THUNK AILSDL_sequence_status, 1
 
         /* EngineRewrite bflibrary x86-win-sdl: screen and palette */
         WC_THUNK LbScreenFindVideoModes, 0
@@ -201,3 +265,4 @@ _wct_vid_setup_vecs:
 
         /* movie options (movie.c) */
         WC_THUNK movie_play, 4
+

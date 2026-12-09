@@ -188,7 +188,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0x9cbf2 / 0x9cbf3 | data | `lbIInkey` / `lbIInkeyFlags` | u8 | verified | |
 | 0xa0a64 | data | last scancode (E0 tracking) | u8 | verified | |
 
-## CD audio (cd_ctrl): rewritten in `cdaudio.c`
+## CD audio (cd_ctrl): rewritten in `cdaudio.c` + ER `bfsoundlib/src/x86-win-sdl/cd_mp3.c`
 
 | Offset | Obj | Name | Status |
 |---|---|---|---|
@@ -196,10 +196,40 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 | 0xa92b0 | code | `cd_play(drive, start, len)` | hooked |
 | 0xa93a0 | code | `cd_stop` | hooked |
 | 0xa9460 | code | `cd_resume` | hooked |
-| 0xa9a40 / 0xa9b90 | code | `cd_set_volume` / `cd_get_volume` | hooked |
+| 0xa9a40 / 0xa9b90 | code | `cd_set_volume` / `cd_get_volume` | hooked | (set takes 0..254, the game's 0..127 doubled by 0x87c00; get must return 0..127: the game reads it as a signed char, -1 = no volume control) |
 | 0xa9090 | code | `mscdex_version` | hooked |
 | 0xa0f08 / 0xa1094 / 0xa1220 | data | track start / length / audio flag tables | verified |
 | 0xa1283 / 0xa1284 / 0xa1292 / 0xa12a6 | data | first track / last track / drive / count | verified |
+| 0x87810 | code | CD countdown timer callback | verified | AIL timer, 5 s period; subtracts 5 from 0x9cad8 (seconds left, set from the track length by 0x878d0); at 0 clears the playing track 0x9cad0 and releases the timer. |
+| 0x878d0 | code | play CD track (eax = track) | verified | Gated by 0xa7fd (CD usable). Caller 0x252b0 (sets this+0x11afd = track), from the level start 0x10d2d: when 0x17464 bit 0x10 (music on) it plays track (level % 3) + 2, or resumes (0x87ad0) when 0x7fa49 > 0. |
+| 0x87a90 / 0x87ad0 / 0x87b10 | code | pause / resume / stop CD | verified | cd_stop/cd_resume plus stop/start of the countdown timer. |
+
+## Sound (Miles AIL 3.03): replaced by ER `bfsoundlib/src/x86-win-sdl/ail_sdl.c`
+
+The game's linked Miles AIL is replaced at its API: every entry below is hooked (`port/src/sound.c`, cdecl thunks) to `AILSDL_*`, which mixes into one SDL3 float stream (44.1 kHz stereo, linear interpolation). There is no MIDI driver (install_MDI_INI returns "no INI"), and the sequence calls are no-ops. AIL callbacks (EOS, timers) are game cdecl functions; a service thread runs them with the game thread stopped in game code (`irq_call_in_game`, irq.c), as the timer interrupt did on DOS. All AIL entries are cdecl and 16-byte aligned; the debug-trace strings at data 0xefd0–0xfebc name them.
+
+| Offset | Obj | Name | Status |
+|---|---|---|---|
+| 0xa0110 / 0xa02b0 / 0xa0350 / 0xa0930 | code | AIL_startup / shutdown / set_preference / read_INI | hooked |
+| 0xa0d00 / 0xa0e10 / 0xa0f30 / 0xa0fc0 / 0xa1050 / 0xa10e0 | code | AIL_register_timer / set_timer_user / _period / _frequency / _divisor / interrupt_divisor | hooked |
+| 0xa11f0 / 0xa1270 / 0xa12e0 / 0xa1360 / 0xa13d0 / 0xa1450 | code | AIL_start_timer / start_all / stop_timer / stop_all / release_timer_handle / release_all | hooked |
+| 0xa1770 / 0xa1880 / 0xa19a0 | code | AIL_install_DIG_INI / install_DIG_driver_file / uninstall_DIG_driver | hooked |
+| 0xa1a20 / 0xa1c50 / 0xa1cd0 | code | AIL_allocate_sample_handle / release_sample_handle / init_sample | hooked |
+| 0xa1d50 / 0xa1e70 / 0xa1f10 | code | AIL_set_sample_file (RIFF WAV PCM) / set_sample_address / set_sample_type | hooked |
+| 0xa1fb0 / 0xa2030 / 0xa20b0 / 0xa2130 | code | AIL_start / stop / resume / end_sample (end calls the EOS callback at once) | hooked |
+| 0xa21b0 / 0xa2240 / 0xa22d0 / 0xa2360 | code | AIL_set_sample_playback_rate / volume / pan / loop_count | hooked |
+| 0xa23f0 / 0xa2500 / 0xa2610 / 0xa2720 / 0xa2830 | code | AIL_sample_status / playback_rate / volume / pan / loop_count | hooked |
+| 0xa2940 / 0xa29d0 | code | AIL_set_digital_master_volume / digital_master_volume | hooked |
+| 0xa2c00 / 0xa2d20 / 0xa2e30 / 0xa2ed0 / 0xa2f60 | code | AIL_minimum_sample_buffer_size / sample_buffer_ready / load_sample_buffer / set_sample_position / sample_position | hooked |
+| 0xa3070 / 0xa3190 / 0xa32b0 / 0xa33d0 | code | AIL_register_SOB / EOB / EOS / EOF_callback (only EOS is used by the game) | hooked |
+| 0xa34f0 / 0xa3590 / 0xa36b0 | code | AIL_set_sample_user_data / sample_user_data / active_sample_count | hooked |
+| 0xa37c0 / 0xa38d0 / 0xa39f0 | code | AIL_install_MDI_INI / install_MDI_driver_file / uninstall_MDI_driver | hooked |
+| 0xa3a70 / 0xa3b80 / 0xa3c00 / 0xa3d20 / 0xa3da0 / 0xa3e20 / 0xa3ea0 | code | AIL_allocate / release / init / start / stop / resume / end_sequence | hooked |
+| 0xa3f20 / 0xa3fc0 / 0xa4060 / 0xa40f0 | code | AIL_set_sequence_tempo / volume / loop_count, sequence_status | hooked |
+| 0x83bb0 | code | sound library debug print (eax = text; empty in release) | hooked | logged as `snd: …` |
+| 0x9e990 | code | InitAudio | verified | Reads DIG.INI via AIL_read_INI(0xa06f4, 0xa080c); AIL_INI at 0xa06f4 (driver name at 0xa0774); installs via AIL_install_DIG_INI(&0xa06dc); allocates the sample handles of the SampleInfo table 0xa03a4 (25-byte entries, end 0xa06c4); 0xa06c8 = initialised. |
+| 0x90fe0 | code | PlaySample | verified | Gated by 0xa06c8, SoundAble 0xb4e8 and 0xb4ea (sounds on). |
+| 0x4a90 / 0x4b50 / 0x4b00 | code | read / apply / write SOUND.INI | verified | 11 bytes: [0] sound volume, [4] CD volume (0..127), [8] sounds on, [9] music on (→ 0x17464 bit 0x10), [10] 0x28. Defaults when the file is missing: 127, 50, 1, 1. |
 
 ## Movie player
 

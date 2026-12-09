@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "hook.h"
+#include "ail_sdl.h"
 
 extern uint32_t g_data_base;
 
@@ -41,34 +42,22 @@ static int num_tracks;
 static int volume = 255;
 
 /* Track 1 is the data track. Audio tracks 2..N+1 are the music files in
- * MUSIC\, in name order (Track01*.mp3 = CD track 2, ...). */
-static int count_music_files(void)
-{
-    WIN32_FIND_DATAA fd;
-    int n = 0;
-    HANDLE h = FindFirstFileA("MUSIC\\*.mp3", &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        h = FindFirstFileA("..\\MUSIC\\*.mp3", &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    do n++; while (FindNextFileA(h, &fd));
-    FindClose(h);
-    return n;
-}
-
+ * MUSIC\, in name order (Track01*.mp3 = CD track 2, ...); the MP3 player in
+ * EngineRewrite (cd_mp3.c) scans them and knows their lengths. */
 uint32_t cd_hook_init(void)
 {
-    int audio = count_music_files();
+    int audio = cdmp3_scan("MUSIC");
+    if (!audio)
+        audio = cdmp3_scan("../MUSIC");
     num_tracks = 1 + audio;
     if (num_tracks > MAX_TRACKS) num_tracks = MAX_TRACKS;
     uint32_t pos = 2 * FRAMES_PER_SEC;          /* 2 s lead-in, like a real disc */
     for (int t = 1; t <= num_tracks; t++) {
-        /* real lengths come from the music player once it exists; 5 minutes until then */
-        uint32_t len = (t == 1 ? 60 : 300) * FRAMES_PER_SEC;
+        uint32_t len = t == 1 ? 60 * FRAMES_PER_SEC : cdmp3_track_frames(t - 2);
         D32(CD_TRACK_START + 4 * t) = pos;
         D32(CD_TRACK_LENGTH + 4 * t) = len;
         D8(CD_TRACK_AUDIO + t) = t > 1;
-        pos += len;
+        pos += len + 2 * FRAMES_PER_SEC;        /* gap between tracks */
     }
     D8(CD_FIRST_TRACK) = 1;
     D8(CD_LAST_TRACK) = (uint8_t)num_tracks;
@@ -91,30 +80,37 @@ uint32_t cd_hook_play(uint32_t drive, uint32_t start, uint32_t length)
 {
     int t = track_at(start);
     gw_log("cd: play track %d (start %u, %u frames)", t, start, length);
+    if (t >= 2)
+        cdmp3_play(t - 2, start - D32(CD_TRACK_START + 4 * t), length);
     return 1;
 }
 
 uint32_t cd_hook_stop(uint32_t drive)
 {
     gw_log("cd: stop");
+    cdmp3_stop();
     return 1;
 }
 
 uint32_t cd_hook_resume(uint32_t drive)
 {
     gw_log("cd: resume");
+    cdmp3_resume();
     return 1;
 }
 
 uint32_t cd_hook_set_volume(uint32_t v)
 {
     volume = v & 0xFF;
+    cdmp3_set_volume(volume);
     return 1;
 }
 
 uint32_t cd_hook_get_volume(void)
 {
-    return (uint32_t)volume;
+    /* the game's scale is 0..127 (it doubles it when setting); it reads the
+     * result as a signed char and takes -1 as "no volume control" */
+    return (uint32_t)(volume >> 1);
 }
 
 uint32_t cd_hook_mscdex_version(void)

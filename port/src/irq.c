@@ -17,6 +17,9 @@ uint32_t dos_get_vector(int n);
 extern uint32_t g_code_base, g_code_size;
 
 static HANDLE game_thread;
+/* held while game code runs on a helper thread (IRQ0 handler, sound callbacks),
+ * so two of them never run at once */
+static CRITICAL_SECTION game_cs;
 static volatile uint32_t pit_divisor = 65536;
 static volatile LONG pending_ticks;
 
@@ -81,6 +84,7 @@ static DWORD WINAPI timer_thread(LPVOID arg)
         }
         InterlockedIncrement(&pending_ticks);
         /* deliver when the game thread is in game code; retry briefly otherwise */
+        EnterCriticalSection(&game_cs);
         for (int attempt = 0; attempt < 50 && pending_ticks > 0; attempt++) {
             if (SuspendThread(game_thread) == (DWORD)-1)
                 break;
@@ -96,9 +100,39 @@ static DWORD WINAPI timer_thread(LPVOID arg)
             if (pending_ticks > 0)
                 Sleep(0);
         }
+        LeaveCriticalSection(&game_cs);
         if (pending_ticks > 8) pending_ticks = 8;
     }
     return 0;
+}
+
+/* Run fn on the calling thread while the game thread is stopped in game code,
+ * like an interrupt handler. Retries for a while; returns 0 if it never got
+ * the chance (the game thread stayed outside game code). */
+int irq_call_in_game(void (*fn)(void))
+{
+    int done = 0;
+    EnterCriticalSection(&game_cs);
+    for (int attempt = 0; attempt < 200 && !done; attempt++) {
+        if (SuspendThread(game_thread) == (DWORD)-1)
+            break;
+        CONTEXT ctx;
+        ctx.ContextFlags = CONTEXT_CONTROL;
+        if (GetThreadContext(game_thread, &ctx) && in_game_code(ctx.Eip)) {
+            fn();
+            done = 1;
+        }
+        ResumeThread(game_thread);
+        if (!done)
+            Sleep(0);
+    }
+    LeaveCriticalSection(&game_cs);
+    return done;
+}
+
+__attribute__((constructor)) static void game_cs_init(void)
+{
+    InitializeCriticalSection(&game_cs);
 }
 
 void irq_init(void)

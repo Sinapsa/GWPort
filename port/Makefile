@@ -16,7 +16,8 @@ ER      := ../EngineRewrite
 SYMS    := ../docs/gw_v11_symbols.md
 GEN     := $(BUILD)/gen
 
-CFLAGS   := -pipe -m32 -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -I$(SDL3)/include
+CFLAGS   := -pipe -m32 -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -I$(SDL3)/include \
+            -I$(ER)/bfsoundlib/include
 CXXFLAGS := -pipe -m32 -std=gnu++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtti \
             -I$(ER)/bflibrary/include -I$(SDL3)/include
 LDFLAGS  := -pipe -m32 -g -Wl,--stack,16777216 -Wl,--large-address-aware \
@@ -29,7 +30,8 @@ ER_SRCS := \
     bflibrary/src/x86-win-sdl/sscreen.cpp \
     bflibrary/src/x86-win-sdl/spalette.cpp \
     bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp bio/src/map.cpp
-ER_CSRCS :=     bflibrary/src/general/poly_setup.c
+ER_CSRCS := bflibrary/src/general/poly_setup.c \
+    bfsoundlib/src/x86-win-sdl/ail_sdl.c bfsoundlib/src/x86-win-sdl/cd_mp3.c
 
 SRCS  := $(wildcard src/*.c)
 ASRCS := $(wildcard src/*.S)

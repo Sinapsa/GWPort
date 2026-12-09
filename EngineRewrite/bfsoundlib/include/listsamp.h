@@ -124,7 +124,7 @@ struct _DIG_DRIVER { // sizeof=140
     LONG n_samples; // offset=96
     LONG n_active_samples; // offset=100
     LONG master_volume; // offset=104
-    LONG system_data[7]; // offset=108
+    LONG system_data[8]; // offset=108
 };
 
 typedef struct _DIG_DRIVER _DIG_DRIVER;
@@ -132,10 +132,10 @@ typedef struct _DIG_DRIVER _DIG_DRIVER;
 struct _SAMPLE { // sizeof=148
     _DIG_DRIVER *driver; // offset=0
     ULONG status; // offset=4
-    void *start[1]; // offset=8
-    ULONG len[1]; // offset=16
-    ULONG pos[1]; // offset=24
-    ULONG done[1]; // offset=32
+    void *start[2]; // offset=8
+    ULONG len[2]; // offset=16
+    ULONG pos[2]; // offset=24
+    ULONG done[2]; // offset=32
     LONG current_buffer; // offset=40
     LONG last_buffer; // offset=44
     LONG loop_count; // offset=48
@@ -145,11 +145,10 @@ struct _SAMPLE { // sizeof=148
     LONG volume; // offset=64
     LONG pan; // offset=68
     CALLBACK SOB; // offset=72
-    LONG vol_scale[1][255]; // offset=73
     CALLBACK EOB; // offset=76
     CALLBACK EOS; // offset=80
-    LONG user_data[7]; // offset=84
-    LONG system_data[7]; // offset=116
+    LONG user_data[8]; // offset=84
+    LONG system_data[8]; // offset=116
 };
 
 typedef SAMPLE *HSAMPLE;
