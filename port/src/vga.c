@@ -274,6 +274,8 @@ void vid_setup_vecs(uint32_t screen, uint32_t map, long screen_width, long windo
 #define LBD_MOUSE_X   0x9caa0   /* MouseX, MouseY */
 int vid_map_redraw_pending;
 static int wide_w = 640, wide_h = 480;
+#define LB_KEY_ON_ESC 0x9caf1   /* lbKeyOn[1] */
+static int options_esc_armed;      /* see vid_options_hit */
 static int screen_w = 640, screen_h = 480;
 
 static void set_screen_size(int w, int h)
@@ -322,6 +324,7 @@ uint32_t vid_interface_switch(void);
 uint32_t vid_interface_switch(void)
 {
     uint32_t in = D32(IFC_PLUG_IN);
+    options_esc_armed = 0;
     if (wide_screen) {
         gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
                (unsigned long)(in - g_data_base));
@@ -331,6 +334,25 @@ uint32_t vid_interface_switch(void)
             set_screen_size(640, 480);
     }
     return in;
+}
+
+/* ESC closes the options screen like its OK button (gadget 9, which goes
+ * back to the interface that opened it). Wraps the gadget hit test in
+ * IFCOptions::Update (call at 0x5ab41). Not while a save name is being
+ * typed (this+0x126 >= 0), and only after ESC was up once on this screen,
+ * so the ESC that opened options does not close it again. */
+uint32_t vid_options_hit(uint32_t ifc);
+uint32_t vid_options_hit(uint32_t ifc)
+{
+    uint32_t id = GAME_CALL(0x98ed0, ifc, ifc, 0, 0) & 0xffff;
+    if (!D8(LB_KEY_ON_ESC)) {
+        options_esc_armed = 1;
+    } else if (options_esc_armed && id > 9 && (int8_t)D8(ifc - g_data_base + 0x126) < 0) {
+        D8(LB_KEY_ON_ESC) = 0;
+        options_esc_armed = 0;
+        id = 9;
+    }
+    return id;
 }
 
 /* LbScreenSetupAnyMode, keeping the size of the current interface. */
@@ -429,17 +451,20 @@ void video_hooks_install(void)
         bs[0] = 0xb8;                       /* mov eax, W*H */
         memcpy(bs + 1, &bsize, 4);
         memset(bs + 5, 0x90, 7);            /* was imul eax, [GraphicsScreenHeight] */
-        /* size the screen per interface (vid_interface_switch) */
-        extern char wct_vid_interface_switch[];
-        uint8_t *p = CODE(0x82824);
-        uint32_t operand;
-        memcpy(&operand, p + 1, 4);
-        if (p[0] != 0xa1 || operand != g_data_base + IFC_PLUG_IN)
-            gw_fatal("interface switch at 082824: unexpected code");
-        int32_t rel = (int32_t)((uintptr_t)wct_vid_interface_switch - (uintptr_t)(p + 5));
-        p[0] = 0xe8;
-        memcpy(p + 1, &rel, 4);
     }
+
+    /* interface switches (vid_interface_switch): screen size per interface
+     * in wide mode, and the options ESC state */
+    extern char wct_vid_interface_switch[], wct_vid_options_hit[];
+    uint8_t *p = CODE(0x82824);
+    uint32_t operand;
+    memcpy(&operand, p + 1, 4);
+    if (p[0] != 0xa1 || operand != g_data_base + IFC_PLUG_IN)
+        gw_fatal("interface switch at 082824: unexpected code");
+    int32_t rel = (int32_t)((uintptr_t)wct_vid_interface_switch - (uintptr_t)(p + 5));
+    p[0] = 0xe8;
+    memcpy(p + 1, &rel, 4);
+    hook_call(0x5ab41, wct_vid_options_hit, 0x98ed0);   /* ESC closes options */
 
     /* map sprite buckets and clip resets sized to the screen */
     void map_sprites_install(int width, int height);

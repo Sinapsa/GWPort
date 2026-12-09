@@ -71,6 +71,7 @@ _wcs_\name:
         /* VGA window emulation (vga.c) */
         WC_THUNK vid_vesa_set_page, 1
         WC_THUNK vid_interface_switch, 0
+        WC_THUNK vid_options_hit, 1
         WC_THUNK vid_blit0, 4
         WC_THUNK vid_blit1, 4
         WC_THUNK vid_blit2, 4

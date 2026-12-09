@@ -46,10 +46,10 @@ void gw_find_mapxy(SWORD *x, SWORD *y, SLONG sx, SLONG sy);
 /* bio.grid: 128 x 128 GridTiles of 14 bytes (the BioGame layout in
  * EngineRewrite does not match v1.1 yet, so it is addressed directly) */
 extern UBYTE gw_grid[];
-/* ScrollHandler ignores input while gw_unk_157e8 points at the object
- * gw_unk_85e9a and bit 0 of gw_unk_85e1d is set (meaning unknown) */
-extern void *gw_unk_157e8;
-extern UBYTE gw_unk_85e9a[];
+/* ScrollHandler ignores input while gw_currentIFC (the interface in use) is
+ * gw_ifcPls (the level) and bit 0 of gw_unk_85e1d is set (meaning unknown) */
+extern void *gw_currentIFC;
+extern UBYTE gw_ifcPls[];
 extern UBYTE gw_unk_85e1d;
 /* IFCBase::fullCopyToVRAM: the whole screen is copied to VRAM this frame */
 extern UBYTE IFCBase_fullCopyToVRAM;
@@ -344,7 +344,7 @@ BBOOL MapDisplay::ScrollHandler()
     SWORD dx = 0, dy = 0;
 
     flags &= ~0x20;
-    if (!(gw_unk_157e8 == gw_unk_85e9a && (gw_unk_85e1d & 1))) {
+    if (!(gw_currentIFC == gw_ifcPls && (gw_unk_85e1d & 1))) {
         if (lbKeyOn[0xC8] || gw_pointer_xy.y == 0) { dx--; dy--; }              /* up */
         if (lbKeyOn[0xD0] || gw_pointer_xy.y == height - 1) { dx++; dy++; }     /* down */
         if (lbKeyOn[0xCD] || gw_pointer_xy.x == pitch - 1) { dx++; dy--; }      /* right */
