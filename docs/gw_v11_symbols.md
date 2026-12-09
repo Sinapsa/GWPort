@@ -265,7 +265,11 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 | Offset | Obj | Name | Notes |
 |---|---|---|---|
 | 0x17472 | data | game turn counter (u32) | Advances once per game frame (from GWRecomp: guest 0x2F1472). The `GWPORT_FPS` log reports turns per second from it. |
-| 0x174a3 | data | target ticks per second (byte) | GWRecomp paces its simulation from this byte (guest 0x2F14A3). In v1.1 it reads 63 in the level, so it may not hold the same meaning here; unverified. |
+| 0x174a3 | data | target game speed, turns per second (byte) | Field +0xB of the object at 0x17498. Default 63; the SALMONAXE cheat keys `[` / `]` step it by 1 through 0x4f80. The game loop throttle (0x827b6) compares turns/s against it. GWRecomp paces its simulation from it (guest 0x2F14A3). |
+| 0x4f80 | code | set game speed (this = 0x17498, dl = turns/s) | wc | verified | Clamps to 10..100 and stores at +0xB (0x174a3). When the value was in range and the level interface (0x85e9a) is active, it plays a click whose pitch is value + 50. Called from the cheat keys at 0x12210 (`[`, −1) and 0x1222a (`]`, +1). |
+| 0x827b6 | code | game loop speed throttle | inline | verified | Each frame: rate = turns × 100 / elapsed clock() centiseconds since a reference point; above the target (0x174a3) the delay grows by 2 ms, otherwise it shrinks by 2 (minimum 0); then `delay(ms)` (0x88c48). Afterwards the loop runs the turn and increments the turn counter at 0x828af. |
+| 0x88c48 | code | `delay(ms)` (Watcom, jumps to 0xaaaf4) | wc | verified | Busy-waits by polling int 21h AH=2Ch, using a calibration count at data 0xa142c. |
+| 0x94dda | code | `clock()` (Watcom, jumps to 0xac1aa) | wc | verified | Centiseconds; used by the speed throttle. |
 | 0x15818 | data | low-resolution (320x200) flag | When set, 0xc4a0/0xc560 return without doing anything. LbScreenSetup is called with mode 1. |
 
 ## Screen buffers and map display
