@@ -25,6 +25,7 @@
 #include "bfscreen.h"
 #include "drawsprr.h"
 #include "poly.h"
+#include "bfkeybd.h"
 
 /* Functions of GW.EXE v1.1 that are not rewritten yet; the port links these
  * names to the original code (docs/gw_v11_symbols.md). */
@@ -40,6 +41,11 @@ void gw_find_mapxy(SWORD *x, SWORD *y, SLONG sx, SLONG sy);
 /* bio.grid: 128 x 128 GridTiles of 14 bytes (the BioGame layout in
  * EngineRewrite does not match v1.1 yet, so it is addressed directly) */
 extern UBYTE gw_grid[];
+/* ScrollHandler ignores input while gw_unk_157e8 points at the object
+ * gw_unk_85e9a and bit 0 of gw_unk_85e1d is set (meaning unknown) */
+extern void *gw_unk_157e8;
+extern UBYTE gw_unk_85e9a[];
+extern UBYTE gw_unk_85e1d;
 /* IFCBase::fullCopyToVRAM: the whole screen is copied to VRAM this frame */
 extern UBYTE IFCBase_fullCopyToVRAM;
 /* pointer position on the screen, as sampled by the game's input code */
@@ -71,10 +77,30 @@ static inline SLONG screen_height() { return lbDisplay.GraphicsScreenHeight; }
 static inline bool screen_is_classic() { return screen_pitch() == 640 && screen_height() == 480; }
 
 #define BLOCK_SIZE 32
+/** Map columns on the screen (20 at 640 wide) */
+static inline SLONG screen_cols() { return screen_pitch() / BLOCK_SIZE; }
 #define REFRESH_COLS 20
 #define REFRESH_ROWS 15
 /** Map columns covered by the side panel when it is shown (leftEdge != 0) */
 #define PANEL_COLS 4
+
+/** Map column redraw flags. v1.1 keeps 20 in MapDisplay::refreshColumns;
+ * columns past those (wider screens) are kept here. */
+#define MAX_SCREEN_COLS 128
+static MapRefreshColumn extra_refresh_columns[MAX_SCREEN_COLS - REFRESH_COLS];
+
+static inline MapRefreshColumn get_refresh_column(const MapDisplay *md, int col)
+{
+    return (col < REFRESH_COLS) ? md->refreshColumns[col] : extra_refresh_columns[col - REFRESH_COLS];
+}
+
+static inline void set_refresh_column(MapDisplay *md, int col, MapRefreshColumn kind)
+{
+    if (col < REFRESH_COLS)
+        md->refreshColumns[col] = kind;
+    else
+        extra_refresh_columns[col - REFRESH_COLS] = kind;
+}
 
 /** Copies `rows` rows of `width` bytes between two buffers of the same pitch */
 static void copy_rows(UBYTE *dst, const UBYTE *src, SLONG width, SLONG rows, SLONG pitch)
@@ -171,24 +197,122 @@ void MapDisplay::RefreshRadar()
 // code at 0001:00053c45
 }
 
-void MapDisplay::DrawTopRow(SWORD arg1)
+/* v1.1 0x69510: after scrolling up, draws the top n rows of every map
+ * column into b_screen (split at both wraps of the torus). */
+void MapDisplay::DrawTopRow(SWORD n)
 {
-// code at 0001:00053d5a
+    SLONG pitch = screen_pitch(), cols = screen_cols();
+    SWORD a = (n < other.y) ? n : other.y;   /* rows before the vertical wrap */
+    int c0 = (leftEdge == 0) ? 0 : PANEL_COLS;
+    int cend = (UBYTE)(other.x / BLOCK_SIZE + c0);   /* columns before the horizontal wrap */
+
+    setup_vecs(b_screen + scroll.y * pitch + (scroll.x - leftEdge), 0, 0, other.x + leftEdge, a);
+    for (int c = c0; c < cend; c++)
+        draw_column(c, 0, a);
+    if (a < n) {
+        setup_vecs(b_screen + (scroll.x - leftEdge), 0, 0, other.x + leftEdge, n - a);
+        for (int c = c0; c < cend; c++)
+            draw_column(c, a, n);
+    }
+    if (scroll.x > leftEdge) {
+        setup_vecs(b_screen + scroll.y * pitch + scroll.x - pitch, 0, 0, pitch, a);
+        for (int c = cend; c < cols; c++)
+            draw_column(c, 0, a);
+        if (a < n) {
+            setup_vecs(b_screen + scroll.x - pitch, 0, 0, pitch, n - a);
+            for (int c = cend; c < cols; c++)
+                draw_column(c, a, n);
+        }
+    }
 }
 
-void MapDisplay::DrawBottomRow(SWORD arg1)
+/* v1.1 0x696f0: after scrolling down, draws the bottom n rows of every
+ * map column into b_screen. */
+void MapDisplay::DrawBottomRow(SWORD n)
 {
-// code at 0001:00053fbf
+    SLONG pitch = screen_pitch(), cols = screen_cols(), gh = screen_height();
+    int c0 = (leftEdge == 0) ? 0 : PANEL_COLS;
+    int cend = (UBYTE)(other.x / BLOCK_SIZE + c0);
+    SWORD a;          /* rows above the vertical wrap point */
+    SWORD rest = 0;   /* rows below it */
+
+    for (int part = 0; part < 2; part++) {
+        /* part 0: columns before the horizontal wrap, part 1: after it */
+        if (part == 1 && scroll.x <= leftEdge)
+            break;
+        int first = (part == 0) ? c0 : cend;
+        int last = (part == 0) ? cend : cols;
+        SLONG x = (part == 0) ? scroll.x - leftEdge : scroll.x - pitch;
+        SLONG width = (part == 0) ? other.x + leftEdge : pitch;
+        if (scroll.y != 0) {
+            a = (scroll.y < n) ? scroll.y : n;
+            rest = n - a;
+            if (rest != 0) {
+                setup_vecs(b_screen + (gh - rest) * pitch + x, 0, 0, width, rest);
+                for (int c = first; c < last; c++)
+                    draw_column(c, other.y - rest, other.y);
+            }
+            setup_vecs(b_screen + (scroll.y - a) * pitch + x, 0, 0, width, a);
+        } else {
+            a = n;
+            setup_vecs(b_screen + (gh - n) * pitch + x, 0, 0, width, n);
+        }
+        for (int c = first; c < last; c++)
+            draw_column(c, gh - a, gh);
+    }
 }
 
-void MapDisplay::DrawLeftColumn(UBYTE arg1)
+/* v1.1 0x699e0: after scrolling left, draws the n leftmost map columns
+ * into b_screen and clears their redraw flags. */
+void MapDisplay::DrawLeftColumn(UBYTE n)
 {
-// code at 0001:00054353
+    SLONG pitch = screen_pitch(), gw = screen_pitch(), gh = screen_height();
+    int c0 = (leftEdge == 0) ? 0 : PANEL_COLS;
+    for (int part = 0; part < 2; part++) {
+        /* part 0: rows before the vertical wrap, part 1: after it */
+        if (part == 1 && scroll.y == 0)
+            break;
+        SLONG row = (part == 0) ? scroll.y : 0;
+        SLONG height = (part == 0) ? other.y : scroll.y;
+        for (int c = c0; c < c0 + n; c++) {
+            if (c * BLOCK_SIZE + scroll.x - leftEdge < gw)
+                setup_vecs(b_screen + row * pitch + scroll.x - leftEdge, 0, 0, other.x + leftEdge, height);
+            else
+                setup_vecs(b_screen + row * pitch + scroll.x - pitch, 0, 0, pitch, height);
+            if (part == 0) {
+                draw_column(c, 0, other.y);
+                set_refresh_column(this, c, RC_NODRAW);
+            } else {
+                draw_column(c, other.y, gh);
+            }
+        }
+    }
 }
 
-void MapDisplay::DrawRightColumn(UBYTE arg1)
+/* v1.1 0x69b80: after scrolling right, draws the n rightmost map columns
+ * into b_screen and clears their redraw flags. */
+void MapDisplay::DrawRightColumn(UBYTE n)
 {
-// code at 0001:0005457c
+    SLONG pitch = screen_pitch(), cols = screen_cols(), gh = screen_height();
+    for (int part = 0; part < 2; part++) {
+        if (part == 1 && scroll.y == 0)
+            break;
+        SLONG row = (part == 0) ? scroll.y : 0;
+        SLONG height = (part == 0) ? other.y : scroll.y;
+        for (int c = 0; c < n; c++) {
+            int col = cols - 1 - c;
+            if (scroll.x - c * BLOCK_SIZE > leftEdge)
+                setup_vecs(b_screen + row * pitch + scroll.x - pitch, 0, 0, pitch, height);
+            else
+                setup_vecs(b_screen + row * pitch + scroll.x - leftEdge, 0, 0, other.x + leftEdge, height);
+            if (part == 0) {
+                draw_column(col, 0, other.y);
+                set_refresh_column(this, col, RC_NODRAW);
+            } else {
+                draw_column(col, other.y, gh);
+            }
+        }
+    }
 }
 
 void MapDisplay::ForceRedraw()
@@ -196,9 +320,75 @@ void MapDisplay::ForceRedraw()
 // code at 0001:00054774
 }
 
+/* v1.1 0x69dd0: scrolls the map one step when an arrow key is down or the
+ * pointer touches a screen edge (isometric: up = -x -y, right = +x -y).
+ * Moves win (wrapping at 128 tiles), moves the view in the b_screen torus
+ * and draws the uncovered edge. Returns true when it scrolled. */
 BBOOL MapDisplay::ScrollHandler()
 {
-// code at 0001:00054825
+    static const XY dir_step[8] = {
+        {0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1} };   /* v1.1 0x62c0 */
+    static const XY pixel_step[8] = {
+        {32, -16}, {64, 0}, {32, 16}, {0, 32}, {-32, 16}, {-64, 0}, {-32, -16}, {0, -32} };   /* 0x62e0 */
+    SLONG pitch = screen_pitch(), height = screen_height();
+    SWORD dx = 0, dy = 0;
+
+    flags &= ~0x20;
+    if (!(gw_unk_157e8 == gw_unk_85e9a && (gw_unk_85e1d & 1))) {
+        if (lbKeyOn[0xC8] || gw_pointer_xy.y == 0) { dx--; dy--; }              /* up */
+        if (lbKeyOn[0xD0] || gw_pointer_xy.y == height - 1) { dx++; dy++; }     /* down */
+        if (lbKeyOn[0xCD] || gw_pointer_xy.x == pitch - 1) { dx++; dy--; }      /* right */
+        if (lbKeyOn[0xCB] || gw_pointer_xy.x == 0) { dx--; dy++; }              /* left */
+        if (dx < -1) dx = -1; else if (dx > 1) dx = 1;
+        if (dy < -1) dy = -1; else if (dy > 1) dy = 1;
+    }
+    int dir = 8;
+    if (dx != 0 || dy != 0) {
+        for (dir = 0; dir < 8; dir++)
+            if (dir_step[dir].x == dx && dir_step[dir].y == dy)
+                break;
+    }
+    if (dir == 8) {
+        if (scrollCount > 0)
+            scrollCount--;
+        return false;
+    }
+
+    win.x += dx;
+    win.y += dy;
+    if (win.x < 0) win.x += 128; else if (win.x >= 128) win.x -= 128;
+    if (win.y < 0) win.y += 128; else if (win.y >= 128) win.y -= 128;
+    Engine.BaseX = win.x;
+    Engine.BaseY = win.y;
+
+    scroll.x += pixel_step[dir].x;
+    scroll.y += pixel_step[dir].y;
+    if (scroll.x < (SLONG)leftEdge)
+        scroll.x += pitch - leftEdge;
+    else if (scroll.x >= pitch)
+        scroll.x -= pitch - leftEdge;
+    if (scroll.y < 0)
+        scroll.y += height;
+    else if (scroll.y >= height)
+        scroll.y -= height;
+    other.x = pitch - scroll.x;
+    other.y = height - scroll.y;
+
+    switch (dir) {
+    case 0: DrawTopRow(16); DrawRightColumn(1); break;
+    case 1: DrawRightColumn(2); break;
+    case 2: DrawRightColumn(1); DrawBottomRow(16); break;
+    case 3: DrawBottomRow(32); break;
+    case 4: DrawLeftColumn(1); DrawBottomRow(16); break;
+    case 5: DrawLeftColumn(2); break;
+    case 6: DrawLeftColumn(1); DrawTopRow(16); break;
+    case 7: DrawTopRow(32); break;
+    }
+    scrollCount = 2;
+    /* isoMap.topX / topY (private in IsoMapBuffer) */
+    ((UBYTE *)&isoMap)[9] = (UBYTE)((UBYTE)win.x - 0x26) & 0x7f;
+    ((UBYTE *)&isoMap)[10] = (UBYTE)((UBYTE)win.y - 0x30) & 0x7f;
+    return true;
 }
 
 BBOOL MapDisplay::RegisterPoint(XY arg1, SBYTE arg2)
@@ -631,4 +821,19 @@ extern "C" void MapDisplay_FragCopyBScreenToWScreen_hook(MapDisplay *md)
 extern "C" void MapDisplay_RefreshFromBScreen_hook(MapDisplay *md)
 {
     md->RefreshFromBScreen();
+}
+
+extern "C" BBOOL MapDisplay_ScrollHandler_hook(MapDisplay *md)
+{
+    return md->ScrollHandler();
+}
+
+extern "C" void MapDisplay_DrawEdge_hook(MapDisplay *md, int which, int n)
+{
+    switch (which) {
+    case 0: md->DrawTopRow((SWORD)n); break;
+    case 1: md->DrawBottomRow((SWORD)n); break;
+    case 2: md->DrawLeftColumn((UBYTE)n); break;
+    case 3: md->DrawRightColumn((UBYTE)n); break;
+    }
 }

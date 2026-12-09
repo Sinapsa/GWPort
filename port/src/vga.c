@@ -100,10 +100,11 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu)",
+        gw_log("fps: %.1f frames, %.1f presents (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu)",
                (lbFrameCount - frames0) / secs, presents / secs, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
                er_calls[ER_DRAW_SINGLE_COLUMN], er_calls[ER_DRAW_REFRESH_COLUMNS], er_calls[ER_MAP_DRAW],
-               er_calls[ER_FRAG_COPY], er_calls[ER_REFRESH_FROM_BSCREEN]);
+               er_calls[ER_FRAG_COPY], er_calls[ER_REFRESH_FROM_BSCREEN],
+               er_calls[ER_SCROLL_HANDLER], er_calls[ER_DRAW_EDGE]);
         memset(blit_calls, 0, sizeof(blit_calls));
         memset(er_calls, 0, sizeof(er_calls));
         presents = 0;
@@ -181,6 +182,8 @@ static void debug_dump(void)
         if (fp) { fwrite(f[i].p, 1, f[i].len, fp); fclose(fp); }
     }
     gw_log("dumped screens %ux%u", D32(LBD_GFX_W), D32(LBD_GFX_H));
+    gw_log("scroll guard: [0x157e8]=%08x &0x85e9a=%08x [0x85e1d]=%02x", D32(0x157e8),
+           (unsigned)(g_data_base + 0x85e9a), D8(0x85e1d));
     gw_log("vec: screen %08x map %08x screen_width %d window %dx%d poly_screen %08x", D32(0x104), D32(0x108),
            (int)D32(0x110), (int)D32(0x114), (int)D32(0x118), D32(0x100));
 }
