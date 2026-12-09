@@ -16,6 +16,7 @@
  *     (at your option) any later version.
  */
 /******************************************************************************/
+#include <stdlib.h>
 #include <string.h>
 #include "mapdisp.hpp"
 
@@ -598,10 +599,40 @@ void MapDisplay::Draw()
     ptrG = (GridTile *)(gw_grid + ((((cursor.y >> 8) & 0x7f) * GRID_SIZE)
         + ((cursor.x >> 8) & 0x7f)) * GRID_TILE_SIZE);
 
+    DrawUnderPanel();
     DrawMapSprites();
     scrollCount = saved_scroll_count;
     /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
      * counts a register down), so it is left out. */
+}
+
+/* Port addition: in wide mode the side panel (screen x < leftEdge) ends at
+ * y = 480 and the map view starts at x = leftEdge, so nothing drew the
+ * area under the panel. Draw the terrain of screen columns 0..PANEL_COLS-1
+ * for rows 480..height into a band buffer each frame (draw_column projects
+ * a screen column and does not use leftEdge) and copy it under the panel. */
+void MapDisplay::DrawUnderPanel()
+{
+    static UBYTE *band;
+    static SLONG band_size;
+    SLONG pitch = screen_pitch(), gh = screen_height();
+    if (screen_is_classic() || leftEdge == 0 || gh <= REFRESH_ROWS * BLOCK_SIZE)
+        return;
+    SLONG top = REFRESH_ROWS * BLOCK_SIZE, rows = gh - top, width = PANEL_COLS * BLOCK_SIZE;
+    if (band_size < pitch * rows) {
+        free(band);
+        band_size = pitch * rows;
+        band = (UBYTE *)calloc(1, band_size);
+        if (!band) {
+            band_size = 0;
+            return;
+        }
+    }
+    setup_vecs(band, 0, 0, width, rows);
+    for (int col = 0; col < PANEL_COLS; col++)
+        draw_column(col, top, gh);
+    setup_vecs(lbDisplay.WScreen, 0, 0, pitch, gh);
+    copy_rows(lbDisplay.WScreen + top * pitch, band, width, rows, pitch);
 }
 
 void MapDisplay::ResetForPullOut()
