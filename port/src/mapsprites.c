@@ -229,8 +229,46 @@ static void patch16_data(uint32_t off, uint16_t expect, uint16_t value)
     D16(off) = value;
 }
 
+/* refresh_HR (20 x 15 dirty cells at data 0x9cbf8) moves to the bigger
+ * table in ER mapdisp.cpp: the sprite drawers index it by screen position,
+ * which past 480 rows runs over lbScreenDirectAccessActive (0x9cd2c) and the
+ * mouse handler's remainders (0x9ce24: the pointer jumped to the bottom edge
+ * when zoomed out). Sites: (code offset, data offset it addresses). The data
+ * offset is 0x9cbf8 (cell 0), 0x9cbf7 (cell - 1, 1-based column) or 0x9cbe4
+ * (the row above); the 0x9cbf8 immediates start the 300-byte clears. */
+extern unsigned char refresh_HR[];
+#define REFRESH_HR_V11 0x9cbf8
+static void refresh_hr_relocate(void)
+{
+    static const uint32_t sites[][2] = {
+        {0x5640, 0x9cbf8}, {0x5961, 0x9cbf8}, {0x79a0, 0x9cbf8}, {0xc9c9, 0x9cbf8}, {0xcb02, 0x9cbf8},
+        {0xcfab, 0x9cbf8}, {0xd3b1, 0x9cbf7}, {0x10ec6, 0x9cbf8}, {0x10f58, 0x9cbf8}, {0x54f1e, 0x9cbf8},
+        {0x54f26, 0x9cbf8}, {0x5501a, 0x9cbf8}, {0x68702, 0x9cbf7}, {0x687fa, 0x9cbf7}, {0x6c50c, 0x9cbf8},
+        {0x6c526, 0x9cbe4}, {0x6c54b, 0x9cbe4}, {0x6c566, 0x9cbf8}, {0x6c741, 0x9cbf7}, {0x6c752, 0x9cbf8},
+        {0x73929, 0x9cbf7}, {0x7a9f0, 0x9cbf8}, {0x7aa08, 0x9cbf8}, {0x7acae, 0x9cbf8}, {0x7acce, 0x9cbf8},
+        {0x82e8f, 0x9cbf8}, {0x8373c, 0x9cbf8}, {0x89231, 0x9cbf8}, {0x89262, 0x9cbf8}, {0x89cb4, 0x9cbf8},
+        {0x89ce6, 0x9cbf8}, {0x8a845, 0x9cbf8}, {0x8a865, 0x9cbf8}, {0x8b087, 0x9cbf8}, {0x8b0a7, 0x9cbf8},
+        {0x8b893, 0x9cbf8}, {0x8b8b3, 0x9cbf8}, {0x8c1ca, 0x9cbf8}, {0x8c1fc, 0x9cbf8}, {0x8cfed, 0x9cbf8},
+        {0x8d02b, 0x9cbf8}, {0x8d9a2, 0x9cbf8}, {0x8d9c2, 0x9cbf8}, {0x8eb96, 0x9cbf8}, {0x8ebb6, 0x9cbf8},
+        {0x8fba2, 0x9cbf8}, {0x8fbc1, 0x9cbf8},
+    };
+    uint32_t table = (uint32_t)(uintptr_t)refresh_HR;
+    for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; i++) {
+        uint32_t want = g_data_base + sites[i][1];
+        unsigned k;
+        for (k = 1; k <= 3; k++)   /* the address follows the opcode / modrm / sib */
+            if (*(uint32_t *)CODE(sites[i][0] + k) == want)
+                break;
+        if (k > 3)
+            gw_fatal("refresh_HR: no reference to %05x at %06x - wrong GW.EXE version?",
+                     sites[i][1], sites[i][0]);
+        *(uint32_t *)CODE(sites[i][0] + k) = table + sites[i][1] - REFRESH_HR_V11;
+    }
+}
+
 void map_sprites_install(int width, int height)
 {
+    refresh_hr_relocate();
     const char *off = getenv("GWPORT_NO_ER");
     if (off && *off && *off != '0')
         return;

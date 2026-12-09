@@ -78,7 +78,16 @@ void er_RefreshFromBScreen(struct MapDisplay *md)
 uint32_t er_ScrollHandler(struct MapDisplay *md)
 {
     er_calls[ER_SCROLL_HANDLER]++;
-    return MapDisplay_ScrollHandler_hook(md);
+    uint32_t r = MapDisplay_ScrollHandler_hook(md);
+    static int log_scroll = -1;
+    if (log_scroll < 0) log_scroll = getenv("GWPORT_LOGSCROLL") != NULL;
+    if (log_scroll && (r & 0xff) && D32(0x17668)) {   /* GWPORT_LOGSCROLL=1: each scroll step */
+        const int16_t *m = (const int16_t *)(uintptr_t)D32(0x17668);
+        const int16_t *win = (const int16_t *)md;
+        gw_log("scroll: pointer %d,%d screen %dx%d win %d,%d", m[0], m[1], (int)D32(0x9ca78),
+               (int)D32(0x9ca7c), win[0], win[1]);
+    }
+    return r;
 }
 
 /* the edge drawers: n is SWORD (rows) or UBYTE (columns) in dx/dl */

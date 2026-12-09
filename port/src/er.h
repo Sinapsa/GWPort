@@ -30,6 +30,7 @@ typedef struct TbScreenView {
 extern TbScreenView lbScreenView;
 extern void (*lbMouseWheel)(float dy);
 void lb_sdl_mouse_refresh(void);
+extern unsigned char lbMouseScripted; /* TbBool */
 
 /* bfpalette.h */
 int LbPaletteGet(unsigned char *palette);

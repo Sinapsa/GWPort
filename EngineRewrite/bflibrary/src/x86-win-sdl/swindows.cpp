@@ -90,6 +90,7 @@ void (*lbMouseWheel)(float dy);
 /** The window-to-screen mapping changed (map zoom): the pointer's screen
  * position follows the pointer that has not moved in the window. */
 static bool mouse_moved;   /* the real pointer has moved in the window */
+TbBool lbMouseScripted;    /* the host drives the pointer (test scripts): ignore the real one */
 
 void lb_sdl_mouse_refresh(void)
 {
@@ -148,6 +149,7 @@ TbResult LbWindowsControl(void)
             break;
         }
         case SDL_EVENT_MOUSE_MOTION:
+            if (lbMouseScripted) break;
             mouse_moved = true;
             mouse_to_screen(ev.motion.x, ev.motion.y);
             break;

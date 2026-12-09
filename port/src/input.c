@@ -133,6 +133,9 @@ void LbInputMouseButton(int button, unsigned char pressed);
  *   cX.Y   move the mouse to screen pixel X,Y (decimal) and left-click
  *          (released 200 ms later);
  *   mX.Y   move the mouse to X,Y;
+ *   pX.Y / rX.Y  press / release the left button at X,Y (drag with m between);
+ *   gX.Y.ms  glide the pointer to X,Y over ms milliseconds (one step per poll);
+ *   vX.Y.ms  the same with the real pointer, in window coordinates (warped);
  *   wN     turn the mouse wheel N notches (positive = zoom in). */
 /* ASCII for a set-1 scancode as typed on a US keyboard (0 if none) */
 static unsigned char debug_key_ascii(unsigned sc, int shift)
@@ -159,12 +162,31 @@ static void debug_keys(void)
     if (!init) {
         init = 1;
         p = getenv("GWPORT_KEYS");
+        if (p && *p) lbMouseScripted = 1;   /* the real pointer would interfere */
     }
     if (held >= 0 && SDL_GetTicks() >= release_at) {
         if (held == 0x100) LbInputMouseButton(0, 0);
         else LbInputKey((unsigned)held, 0, 0);
         if (held_mod >= 0) LbInputKey((unsigned)held_mod, 0, 0);
         held = held_mod = -1;
+    }
+    static int glide_on, glide_window, gx0, gy0, gx1, gy1;
+    static uint64_t glide_t0, glide_ms;
+    if (glide_on) {   /* "gX.Y.ms" / "vX.Y.ms": the pointer glides there, one step per poll */
+        uint64_t t = SDL_GetTicks() - glide_t0;
+        if (t >= glide_ms) t = glide_ms;
+        long nx = gx0 + (long)((gx1 - gx0) * (double)t / glide_ms);
+        long ny = gy0 + (long)((gy1 - gy0) * (double)t / glide_ms);
+        if (glide_window) {
+            int nw = 0;
+            SDL_Window **ws = SDL_GetWindows(&nw);
+            if (ws && nw > 0) SDL_WarpMouseInWindow(ws[0], (float)nx, (float)ny);
+            SDL_free(ws);
+        } else {
+            LbInputMouseMove(nx, ny);
+        }
+        if (t >= glide_ms) glide_on = 0;
+        else return;
     }
     while (held < 0 && p && *p) {
         unsigned ms, sc, sc2, hold = 500;
@@ -177,6 +199,31 @@ static void debug_keys(void)
             q += 1 + n;
             gw_log("debug wheel %d at %u ms", x, ms);
             if (lbMouseWheel) lbMouseWheel((float)x);
+        } else if ((*q == 'g' || *q == 'v') && sscanf(q + 1, "%d.%d.%u%n", &x, &y, &sc, &n) == 3) {
+            glide_window = *q == 'v';
+            q += 1 + n;
+            gw_log("debug glide (%s) to %d,%d in %u ms at %u ms", glide_window ? "window" : "screen", x, y, sc, ms);
+            if (glide_window) {   /* the real pointer, through the window mapping */
+                float fx = 0, fy = 0;
+                SDL_GetMouseState(&fx, &fy);
+                gx0 = (int)fx;
+                gy0 = (int)fy;
+                lbMouseScripted = 0;
+            } else {
+                gx0 = (int)D32(LBD_MMOUSE_X);
+                gy0 = (int)D32(LBD_MMOUSE_Y);
+            }
+            gx1 = x;
+            gy1 = y;
+            glide_t0 = SDL_GetTicks();
+            glide_ms = sc ? sc : 1;
+            glide_on = 1;
+        } else if ((*q == 'p' || *q == 'r') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
+            op = *q;   /* press / release the left button at X,Y (drags) */
+            q += 1 + n;
+            gw_log("debug mouse %c %d,%d at %u ms", op, x, y, ms);
+            LbInputMouseMove(x, y);
+            LbInputMouseButton(0, op == 'p');
         } else if ((*q == 'c' || *q == 'm') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
             op = *q;
             q += 1 + n;
@@ -209,6 +256,8 @@ static void debug_keys(void)
         p = q;
         if (*p == ',') p++;
     }
+    if (lbMouseScripted && (!p || !*p) && held < 0)
+        lbMouseScripted = 0;   /* script done: the real pointer again */
 }
 
 void LbInputPoll(void);
@@ -275,7 +324,13 @@ void LbInputMouseMove(long x, long y)
     if (rx <= 0) rx = 1;
     if (ry <= 0) ry = 1;
     int dx = ((int)x - cx) * rx, dy = ((int)y - cy) * ry;
+    static int log_mouse = -1;   /* GWPORT_LOGMOUSE=1 */
+    if (log_mouse < 0) log_mouse = getenv("GWPORT_LOGMOUSE") != NULL;
+    if (log_mouse) gw_log("mouse move %ld,%ld from %d,%d ratio %d,%d", x, y, cx, cy, rx, ry);
     if (dx || dy) mouse_send(1, dx, dy);
+    if (log_mouse) gw_log("  -> mmouse %d,%d pending %d %d,%d lock %d", (int)D32(LBD_MMOUSE_X),
+                          (int)D32(LBD_MMOUSE_Y), (int)D32(MOUSE_PENDING), (int)D32(MOUSE_PENDING_X),
+                          (int)D32(MOUSE_PENDING_Y), (int)D32(0x9ee5c));
 }
 
 void LbInputMouseButton(int button, unsigned char pressed)

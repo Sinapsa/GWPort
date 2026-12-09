@@ -87,6 +87,15 @@ static inline bool screen_is_classic() { return screen_pitch() == 640 && screen_
 static inline SLONG screen_cols() { return screen_pitch() / BLOCK_SIZE; }
 #define REFRESH_COLS 20
 #define REFRESH_ROWS 15
+
+/** v1.1 keeps refresh_HR (20 x 15 bytes) at data 0x9cbf8, right before the
+ * mouse and screen state. The sprite drawers mark cell (y / 32) * 20 + x / 32
+ * for any point on the screen, so a screen taller than 480 writes past the
+ * table (at 1080 rows into the mouse handler's remainders at 0x9ce24). The
+ * port points every game reference at this table instead, which has room for
+ * 3840 x 2160 (row 67 * 20 + column 119). Cells past 15 x 20 are only ever
+ * written and compared by those drawers. */
+extern "C" { char unsigned refresh_HR[80][REFRESH_COLS]; }
 /** Map columns covered by the side panel when it is shown (leftEdge != 0) */
 #define PANEL_COLS 4
 
