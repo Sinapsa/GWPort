@@ -426,13 +426,14 @@ uint32_t vid_options_hit(uint32_t ifc)
 }
 
 /* The level's gadget hit test (call at 0x1140a in the planetside update).
- * The map gadget (id 5) spans x = leftEdge .. screen width (0x685c0 sets it
- * through the pointer at data 0x858f8: x at +0x2c, w at +0x30), so the strip
- * under the side panel (x < leftEdge, y >= 480), where wide mode draws the
- * map, was outside it: no orders, no building ghost there. A rectangle
- * cannot cover both the view and the strip, so before each hit test the
- * gadget is widened to x = 0 while the pointer is in the strip, and set
- * back to x = leftEdge otherwise (so the panel above keeps its clicks). */
+ * 0x685c0 sets the map gadget (id 5) to x = leftEdge .. screen width
+ * (through the pointer at data 0x858f8: x at +0x2c, w at +0x30). In wide
+ * mode the map is also shown under the side panel (x < leftEdge, y >= 480),
+ * so the map gadget is the whole screen width, except while the pointer is
+ * over the panel itself (x < leftEdge, y < 480): then it starts at leftEdge
+ * as in the original, so the panel keeps its clicks and no map hover state
+ * is set there. Done before every hit test, because the hit test also sets
+ * the gadget's hover/press state that the click code uses. */
 #define LEVEL_MOUSE_PTR 0x17668     /* -> mouse x, y (SWORD) the gadgets use */
 #define MAP_LEFT_EDGE   0x6cd8d     /* mapDisplay.leftEdge */
 #define MAP_GADGET_PTR  0x858f8     /* -> the map gadget, minus 0x2c */
@@ -444,9 +445,9 @@ uint32_t vid_level_hit(uint32_t a, uint32_t d)
     if (g && mp && left > 0) {
         const int16_t *m = (const int16_t *)(uintptr_t)mp;
         int16_t *gx = (int16_t *)(uintptr_t)(g + 0x2c), *gw = (int16_t *)(uintptr_t)(g + 0x30);
-        int in_strip = m[0] >= 0 && m[0] < left && m[1] >= 480;
-        *gx = (int16_t)(in_strip ? 0 : left);
-        *gw = (int16_t)(in_strip ? screen_w : screen_w - left);
+        int over_panel = m[0] < left && m[1] < 480;
+        *gx = (int16_t)(over_panel ? left : 0);
+        *gw = (int16_t)(over_panel ? screen_w - left : screen_w);
     }
     return GAME_CALL(0x98ed0, a, d, 0, 0);
 }

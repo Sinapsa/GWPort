@@ -81,6 +81,55 @@ uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     return GAME_CALL(0x86338, x - (uint32_t)map_strip_dx, y, w + (uint32_t)map_strip_dx, h);
 }
 
+/* The leaf sprite drawers, relative to the graphics window: 0x88fb0
+ * (eax = x, edx = y, ebx = sprite), 0x89a20 (the same plus ecx, a colour
+ * table) and 0x804e0 (one colour in cl, e.g. the walk-target flag through
+ * 0x819c0). LbSpriteDraw-style entry points such as 0x863e0 / 0x865f0 end
+ * in one of them. Overlays drawn after the map (walk
+ * flag, selection arrow, building ghost, range markers) use a graphics
+ * window of exactly the map view, (leftEdge, 0, W - leftEdge, H), so they
+ * were cut off at x = leftEdge. While the strip is on, a sprite drawn in that
+ * window is drawn a second time through a window of only the strip,
+ * (0, 480, leftEdge, H - 480), at the same screen position. Each part is
+ * clipped by the game's own code, and the panel above is never touched. */
+#define LBD_GWIN_X 0x9ca80          /* lbDisplay.GraphicsWindowX, Y, Width, Height */
+static void *orig_sprite_draw[3];
+
+static uint32_t sprite_draw(int i, uint32_t x, uint32_t y, uint32_t spr, uint32_t c)
+{
+    void *orig = orig_sprite_draw[i];
+    uint32_t r = wc_call(orig, x, y, spr, c);
+    int32_t le = map_strip_dx;
+    if (le > 0) {
+        int32_t wx = (int32_t)D32(LBD_GWIN_X), wy = (int32_t)D32(LBD_GWIN_X + 4);
+        int32_t ww = (int32_t)D32(LBD_GWIN_X + 8), wh = (int32_t)D32(LBD_GWIN_X + 12);
+        if (wx == le && wy == 0 && ww == map_os_w - le && wh == map_os_h && wh > 480) {
+            GAME_CALL(0x86338, 0, 480, (uint32_t)le, (uint32_t)(wh - 480));
+            wc_call(orig, (uint32_t)((int32_t)x + le), (uint32_t)((int32_t)y - 480), spr, c);
+            GAME_CALL(0x86338, (uint32_t)wx, (uint32_t)wy, (uint32_t)ww, (uint32_t)wh);
+        }
+    }
+    return r;
+}
+
+uint32_t map_sprite_draw0(uint32_t x, uint32_t y, uint32_t spr, uint32_t c);
+uint32_t map_sprite_draw0(uint32_t x, uint32_t y, uint32_t spr, uint32_t c)
+{
+    return sprite_draw(0, x, y, spr, c);
+}
+
+uint32_t map_sprite_draw1(uint32_t x, uint32_t y, uint32_t spr, uint32_t c);
+uint32_t map_sprite_draw1(uint32_t x, uint32_t y, uint32_t spr, uint32_t c)
+{
+    return sprite_draw(1, x, y, spr, c);
+}
+
+uint32_t map_sprite_draw2(uint32_t x, uint32_t y, uint32_t spr, uint32_t c);
+uint32_t map_sprite_draw2(uint32_t x, uint32_t y, uint32_t spr, uint32_t c)
+{
+    return sprite_draw(2, x, y, spr, c);
+}
+
 /* replace len bytes at off (which must match expect) with a call + NOPs */
 static void patch_call(uint32_t off, const void *target, const uint8_t *expect, int len)
 {
@@ -134,6 +183,16 @@ static void strip_install(void)
         memcpy(ym + 1, &map_os_h, 4);
         patch_call(cmp, map_os_y, ym, 5);
     }
+
+    /* overlays in the map view window: also drawn in the strip */
+    extern char wct_map_sprite_draw0[], wct_map_sprite_draw1[];
+    static const uint8_t spr0[] = {0x51, 0x56, 0x57, 0x55, 0x81, 0xec, 0x8c, 0x00, 0x00, 0x00};
+    static const uint8_t spr1[] = {0x56, 0x57, 0x55, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00};
+    orig_sprite_draw[0] = hook_wrap(0x88fb0, wct_map_sprite_draw0, sizeof spr0, spr0, sizeof spr0);
+    orig_sprite_draw[1] = hook_wrap(0x89a20, wct_map_sprite_draw1, sizeof spr1, spr1, sizeof spr1);
+    extern char wct_map_sprite_draw2[];
+    static const uint8_t spr2[] = {0x56, 0x57, 0x55, 0x81, 0xec, 0xdc, 0x00, 0x00, 0x00};
+    orig_sprite_draw[2] = hook_wrap(0x804e0, wct_map_sprite_draw2, sizeof spr2, spr2, sizeof spr2);
 
     /* their graphics window (leftEdge, 0, W - leftEdge, H) */
     hook_call(0x69121, wct_map_strip_window, 0x86338);
