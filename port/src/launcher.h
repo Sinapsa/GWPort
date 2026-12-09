@@ -17,6 +17,7 @@ typedef struct {
     int smooth;       /* 120 fps with in-between pictures (not implemented yet) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
+    int water_fx;     /* animated water and GOOP (fx.c) */
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;
 

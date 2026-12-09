@@ -42,6 +42,8 @@ typedef struct TbScreenView {
      * the drag-select box. box == 0: none. */
     int box, box_x0, box_y0, box_x1, box_y1;
     unsigned char box_colour;
+    /* presentation effects on the converted picture (bfscreen.h) */
+    void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbMouseWheel)(float dy);

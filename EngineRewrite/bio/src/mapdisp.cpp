@@ -561,6 +561,17 @@ void MapDisplay::DrawRefreshColumns()
 }
 
 /* v1.1 0x6c610: the per-frame map draw. */
+/* Port addition, for the presentation effects (port/src/fx.c): the view's
+ * position in b_screen as last drawn, and the terrain under the side panel
+ * (DrawUnderPanel's band: screen rows 480.., x < leftEdge, at the screen's
+ * pitch; NULL when there is none). Together with b_screen they give the
+ * terrain-only picture, which tells ground pixels from sprites. */
+extern "C" {
+SLONG map_fx_scroll_x, map_fx_scroll_y, map_fx_left;
+ULONG map_fx_frame;
+UBYTE *map_fx_band;
+}
+
 void MapDisplay::Draw()
 {
     if (flags & 2)
@@ -615,6 +626,10 @@ void MapDisplay::Draw()
     DrawMapSprites();
     if (strip) PanelRestore();
     scrollCount = saved_scroll_count;
+    map_fx_scroll_x = scroll.x;   /* for the port's presentation effects */
+    map_fx_scroll_y = scroll.y;
+    map_fx_left = leftEdge;
+    map_fx_frame++;
     /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
      * counts a register down), so it is left out. */
 }
@@ -629,6 +644,7 @@ void MapDisplay::DrawUnderPanel()
     static UBYTE *band;
     static SLONG band_size;
     SLONG pitch = screen_pitch(), gh = screen_height();
+    map_fx_band = NULL;
     if (screen_is_classic() || leftEdge == 0 || gh <= REFRESH_ROWS * BLOCK_SIZE)
         return;
     SLONG top = REFRESH_ROWS * BLOCK_SIZE, rows = gh - top, width = PANEL_COLS * BLOCK_SIZE;
@@ -646,6 +662,7 @@ void MapDisplay::DrawUnderPanel()
         draw_column(col, top, gh);
     setup_vecs(lbDisplay.WScreen, 0, 0, pitch, gh);
     copy_rows(lbDisplay.WScreen + top * pitch, band, width, rows, pitch);
+    map_fx_band = band;
 }
 
 /* Port addition: map sprites in the strip under the side panel (wide mode).

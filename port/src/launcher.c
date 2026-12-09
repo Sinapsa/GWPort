@@ -78,6 +78,7 @@ void launcher_load(GwSettings *s)
     s->speed = SPEED_NORMAL;
     s->videos = VIDEOS_ALL;
     s->show = 1;
+    s->water_fx = 1;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -109,6 +110,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "fps")) s->smooth = atoi(v) >= 120;
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
+        else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
     }
     fclose(f);
 }
@@ -133,8 +135,11 @@ static int save_settings(const GwSettings *s)
                "; all, nointro (skip the intro films), none (skip every film)\n"
                "videos = %s\n"
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
-               "launcher = %d\n",
-            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show);
+               "launcher = %d\n"
+               "; 1 = animated water ripples and GOOP shine in levels (only the picture changes)\n"
+               "water_effects = %d\n",
+            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show,
+            s->water_fx);
     fclose(f);
     return 1;
 }
@@ -155,6 +160,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOINTRO", s->videos >= VIDEOS_NOINTRO ? "1" : "");
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
+    put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
         snprintf(n, sizeof n, "%d", s->load_slot);
         put_env("GWPORT_LOAD", n);
@@ -448,7 +454,7 @@ static void text_in(HFONT f, float x, float y, float w, float h, uint32_t c, con
 static struct {
     float mx, my;       /* pointer in layout units */
     int click;          /* left button pressed this frame */
-    int page;           /* 0 play, 1 display, 2 changes */
+    int page;           /* 0 play, 1 display, 2 changes, 3 effects */
     float wheel;        /* wheel steps this frame (up > 0) */
     float scroll, scroll_max;   /* changes page, layout units */
     GwSettings *s;
@@ -582,16 +588,12 @@ static void draw_sidebar(void)
     static const wchar_t *const items[4] = {L"Play", L"Display", L"Changes", L"Effects"};
     for (int i = 0; i < 4; i++) {
         float y = 112 + i * 44;
-        int disabled = i == 3, active = ui.page == i, hot = !disabled && over(14, y, 204, 38);
+        int active = ui.page == i, hot = over(14, y, 204, 38);
         if (active) {
             rr_fill(14, y, 204, 38, 8, C_CARDHI, C_CARD, 1);
             rr_fill(14, y + 8, 4, 22, 2, C_BTNHI0, C_BTNHI0, 1);
         } else if (hot) rr_fill(14, y, 204, 38, 8, C_CARD, C_CARD, 1);
-        text(cv.f_button, 32, y + 9, disabled ? C_OFF : active || hot ? C_HOVER : C_TEXT, items[i], 0);
-        if (disabled) {
-            rr_line(150, y + 11, 54, 17, 8.5f, 1, C_OFF, 1);
-            text_in(cv.f_small, 150, y + 11, 54, 17, C_DIM, L"later");
-        }
+        text(cv.f_button, 32, y + 9, active || hot ? C_HOVER : C_TEXT, items[i], 0);
         if (hot && ui.click) ui.page = i;
     }
     if (button(24, 548, 184, 34, L"Quit", B_GHOST, cv.f_button)) ui.result = -1;
@@ -728,6 +730,20 @@ static void draw_display(void)
     text(cv.f_small, 474, 438, C_TEAL, L"120: in-between pictures for smoother scrolling; the game speed stays.", 0);
 }
 
+static void draw_effects(void)
+{
+    GwSettings *s = ui.s;
+    text(cv.f_head, 260, 24, C_TEXT, L"Effects", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"They change only the picture; the game plays exactly the same.", 0);
+
+    row(104, L"Water and GOOP", L"In levels");
+    static const wchar_t *const onoff[2] = {L"Off", L"On"};
+    int c = segments(470, 100, 466, 40, onoff, 2, s->water_fx, 0);
+    if (c >= 0) { s->water_fx = c; changed(); }
+    text(cv.f_small, 474, 148, C_TEAL, s->water_fx ? L"Ripples and drifting glints on the sea, a soft shine on GOOP." :
+                                                    L"Water and GOOP as in 1996.", 0);
+}
+
 static void draw_folder(void)
 {
     rr_fill(260, 470, 676, 112, 12, C_CARD, C_CARD2, 0.95f);
@@ -847,6 +863,7 @@ static void draw(void)
     draw_sidebar();
     if (ui.page == 1) draw_display();
     else if (ui.page == 2) draw_changes();
+    else if (ui.page == 3) draw_effects();
     else draw_play();
     draw_folder();
     draw_toast();
@@ -1005,16 +1022,16 @@ int launcher_run(GwSettings *s)
             case SDL_EVENT_KEY_DOWN:
                 if (ev.key.key == SDLK_ESCAPE) ui.result = -1;
                 else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && ui.st.ready) ui.result = 1;
-                else if (ev.key.key == SDLK_TAB) ui.page = (ui.page + 1) % 3;
+                else if (ev.key.key == SDLK_TAB) ui.page = (ui.page + 1) % 4;
                 break;
             }
         }
         if (ui.result) break;
         draw();
         if (shot && shot[0]) {
-            static const char *const names[3] = {"play", "display", "changes"};
+            static const char *const names[4] = {"play", "display", "changes", "effects"};
             save_shot(shot, names[ui.page]);
-            if (ui.page == 2) ui.result = -1; else ui.page++;
+            if (ui.page == 3) ui.result = -1; else ui.page++;
             continue;
         }
         if (autostart && ui.st.ready) {   /* GWPORT_LAUNCHER_AUTO=continue presses Continue */

@@ -1,0 +1,184 @@
+/* Presentation effects: animated water and GOOP (adapted from GWRecomp's
+ * water_effects, gwrecomp/tests/test_ifctitle_creature_probe.c fx_row).
+ *
+ * Runs on the picture LbScreenPresent shows (lbScreenView.effects), never on
+ * the game's memory. Only ground pixels change: a pixel is ground when it
+ * equals the terrain-only picture at that place, i.e. b_screen (the map
+ * torus the view is copied from, see MapDisplay::FragCopyBScreenToWScreen)
+ * for x >= leftEdge, and DrawUnderPanel's band for the strip under the side
+ * panel. So units, buildings, the building ghost, the panel and text keep
+ * their exact pixels.
+ *
+ * Palette ranges from GWRecomp (mission 1): sea 51..70 (dark teal), GOOP
+ * 7..44 (blue-violet); an index only takes part while the palette still
+ * gives it that hue. The phase is anchored to the world through the view's
+ * scroll, so the waves stay put on the sea while the camera moves.
+ *
+ * GWPORT_WATER_FX=0 turns it off (the launcher's Effects page). */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <SDL3/SDL.h>
+
+#include "er.h"
+#include "game.h"
+
+#define CURRENT_IFC 0x157e8
+#define PENDING_IFC 0x157ec
+#define IFC_LEVEL   0x85e9a
+#define B_SCREEN    0x14ca0
+#define PANEL_ROWS  480        /* the side panel's height; the strip is below */
+
+/* ER MapDisplay::Draw (EngineRewrite bio/src/mapdisp.cpp) */
+extern int32_t map_fx_scroll_x, map_fx_scroll_y, map_fx_left;
+extern uint32_t map_fx_frame;
+extern uint8_t *map_fx_band;
+
+enum { FX_NONE, FX_WATER, FX_GOOP };
+static uint8_t kind_of[256];
+static uint32_t last_lut[256];
+static int lut_ok;
+static int16_t sin_tab[1024];      /* sin * 4096, 1024 steps per turn */
+static int64_t world_x, world_y;   /* world x = screen x + world_x */
+static int32_t last_sx, last_sy, last_w, last_h;
+static uint32_t last_frame;
+static int anchored;
+
+#define S(p) ((int)sin_tab[(unsigned)(p) & 1023u])
+
+static void classify(const uint32_t *lut)
+{
+    if (lut_ok && !memcmp(last_lut, lut, sizeof last_lut)) return;
+    memcpy(last_lut, lut, sizeof last_lut);
+    lut_ok = 1;
+    for (int k = 0; k < 256; k++) {
+        int r = (lut[k] >> 16) & 255, g = (lut[k] >> 8) & 255, b = lut[k] & 255;
+        uint8_t t = FX_NONE;
+        if (k >= 51 && k <= 70 && b >= r && g >= r && g + b > 2 * r) t = FX_WATER;   /* teal sea */
+        else if (k >= 7 && k <= 44 && b > r && b + 8 >= g) t = FX_GOOP;            /* blue-violet GOOP */
+        kind_of[k] = t;
+    }
+}
+
+/* the terrain-only picture's pixel at screen (x, y), or -1 where there is none */
+static const uint8_t *ring;
+static const uint8_t *band;
+static int fw, fh, left, sx0, sy0;
+
+static inline int terrain(int x, int y)
+{
+    if (x >= left) {
+        int bx = x - left + sx0;
+        if (bx >= fw) bx -= fw - left;
+        int by = y + sy0;
+        if (by >= fh) by -= fh;
+        return ring[by * fw + bx];
+    }
+    if (band && y >= PANEL_ROWS) return band[(y - PANEL_ROWS) * fw + x];
+    return -1;
+}
+
+static inline uint32_t scale_rgb(uint32_t p, int q)   /* q / 4096 */
+{
+    int r = (int)((p >> 16) & 255u) * q / 4096, g = (int)((p >> 8) & 255u) * q / 4096, b = (int)(p & 255u) * q / 4096;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut)
+{
+    if (D32(CURRENT_IFC) != g_data_base + IFC_LEVEL || D32(PENDING_IFC) || !map_fx_frame) {
+        anchored = 0;
+        return;
+    }
+    ring = (const uint8_t *)(uintptr_t)D32(B_SCREEN);
+    if (!ring || (int32_t)D32(LBD_GFX_W) != w || (int32_t)D32(LBD_GFX_H) != h) return;
+    left = map_fx_left;
+    sx0 = map_fx_scroll_x;
+    sy0 = map_fx_scroll_y;
+    if (left < 0 || left >= w || sx0 < left || sx0 >= w || sy0 < 0 || sy0 >= h) return;
+    band = map_fx_band;
+    fw = w;
+    fh = h;
+
+    classify(lut);
+    /* keep the phase on the world: add the view's scroll since the last frame */
+    if (anchored && (w != last_w || h != last_h)) anchored = 0;
+    if (!anchored) {
+        world_x = sx0;
+        world_y = sy0;
+        anchored = 1;
+    } else if (map_fx_frame != last_frame) {
+        int rw = w - left;
+        int d = sx0 - last_sx, e = sy0 - last_sy;
+        if (d > rw / 2) d -= rw; else if (d < -rw / 2) d += rw;
+        if (e > h / 2) e -= h; else if (e < -h / 2) e += h;
+        world_x += d;
+        world_y += e;
+    }
+    last_sx = sx0; last_sy = sy0; last_w = w; last_h = h; last_frame = map_fx_frame;
+
+    uint64_t freq = SDL_GetPerformanceFrequency();
+    int tq = (int)((SDL_GetPerformanceCounter() % (freq * 4096u)) * 64u / freq);   /* 64 steps a second */
+
+    for (int y = 0; y < h; y++) {
+        const uint8_t *row = src + (size_t)y * w;
+        uint32_t *out = (uint32_t *)((uint8_t *)dst + (size_t)y * dst_pitch);
+        int wy = (int)(y + world_y);
+        int x0 = (band && y >= PANEL_ROWS) ? 0 : left;
+        for (int x = x0; x < w; x++) {
+            uint8_t k = row[x], kind = kind_of[k];
+            if (!kind || terrain(x, y) != k) continue;
+            int wx = (int)(x + world_x);
+            if (kind == FX_WATER) {
+                /* ripples: two sine waves, ~1.2 px across and ~0.6 px down */
+                int dxq = (S(wy * 24 + tq * 5) * 13 + S((wx + wy) * 13 - tq * 7 / 2) * 7) / 20;
+                int dyq = S(wx * 19 + tq * 9 / 2);
+                int dx = (dxq * 12 / 10 + (dxq >= 0 ? 2048 : -2048)) / 4096;
+                int dy = (dyq * 6 / 10 + (dyq >= 0 ? 2048 : -2048)) / 4096;
+                uint8_t ks = k;
+                if (dx || dy) {
+                    int sx = x + dx, sy = y + dy;
+                    if (sx >= 0 && sx < w && sy >= 0 && sy < h) {
+                        uint8_t c = src[(size_t)sy * w + sx];
+                        if (kind_of[c] == FX_WATER && terrain(sx, sy) == c) ks = c;   /* never from land or sprites */
+                    }
+                }
+                /* glints: the ridge of one domain-warped wave, long wavy streaks
+                 * brightening the water's own colour by up to 7% */
+                int warp = S(wy * 9 + tq * 2) / 56 + S(wx * 7 - tq * 3) / 72;
+                int cq = 4096 - abs(S(wx * 11 + wy * 5 + warp + tq * 2));
+                cq = cq * cq / 4096;
+                cq = cq * cq / 4096;
+                out[x] = scale_rgb(lut[ks], 4096 + cq * 7 / 100);
+            } else {
+                /* GOOP: a slow soft highlight band with a gentle iridescent tint */
+                int s = S(wx * 9 + wy * 6 + tq);
+                if (s <= 0) continue;
+                s = s * s / 4096; s = s * s / 4096; s = s * s / 4096;   /* ^8: narrow */
+                int hue = tq * 2 + wx * 5 - wy * 3;
+                int ir = 2048 + S(hue) / 2, ig = 2048 + S(hue + 341) / 2, ib = 2048 + S(hue + 683) / 2;
+                uint32_t p = lut[k];
+                int r = (int)((p >> 16) & 255u) + s * ir / 4096 * 70 / 4096;
+                int g = (int)((p >> 8) & 255u) + s * ig / 4096 * 70 / 4096;
+                int b = (int)(p & 255u) + s * ib / 4096 * 80 / 4096;
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+                out[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            }
+        }
+    }
+}
+
+void fx_install(void);
+void fx_install(void)
+{
+    const char *e = getenv("GWPORT_WATER_FX");
+    if (e && e[0] == '0') return;
+    for (int i = 0; i < 1024; i++) sin_tab[i] = (int16_t)(sin(i * (2.0 * 3.14159265358979323846 / 1024.0)) * 4096.0);
+    lbScreenView.effects = effects;
+}

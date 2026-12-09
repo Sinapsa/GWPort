@@ -242,6 +242,11 @@ typedef struct TbScreenView {
      * the drag-select box. box == 0: none. */
     int box, box_x0, box_y0, box_x1, box_y1;
     unsigned char box_colour;
+    /* called after the screen is converted to colours, before it is shown:
+     * dst is the w x h XRGB picture (dst_pitch bytes per row), src the
+     * screen's palette indices (pitch w), lut the palette as XRGB. Changes
+     * only what is shown (presentation effects). NULL = none. */
+    void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
 } TbScreenView;
 extern TbScreenView lbScreenView;
 

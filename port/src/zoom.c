@@ -191,8 +191,11 @@ void zoom_level_set(int active, int w, int h)
         rect_for(steps[target], w, h, &cx, &cy, &cw, &ch);
         tx = cx; ty = cy; tw = cw; th = ch;
     }
-    if (!active || mode != MODE_MODERN)
+    if (!active || mode != MODE_MODERN) {   /* the effects hook (fx.c) stays */
+        void (*fx)(uint32_t *, int, const unsigned char *, int, int, const uint32_t *) = lbScreenView.effects;
         memset(&lbScreenView, 0, sizeof lbScreenView);
+        lbScreenView.effects = fx;
+    }
 }
 
 /* Camera move (whole tiles) that keeps the centre when the canvas changes

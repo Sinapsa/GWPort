@@ -190,6 +190,8 @@ void LbScreenPresent(void)
             for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[src[x]];
             src += w;
         }
+        if (lbScreenView.effects)
+            lbScreenView.effects((uint32_t *)pixels, pitch, physical_buffer, w, h, lbSdlPalette32);
         SDL_UnlockTexture(texture);
     }
     lbSdlPaletteChanged = 0;
