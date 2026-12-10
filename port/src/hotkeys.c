@@ -8,6 +8,9 @@
  *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
  *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
  *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
+ *   Ctrl+F1..F6  water layers one by one: ripples, glints, foam, surf, foam
+ *           noise, GOOP shine (fx.c fx_toggle_layer), with the effects'
+ *           time per picture
  *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
  *   F8      turbo while held: 4 x the game speed (up to 240 turns a second;
  *           pictures still at most at the display's rate, LbScreenSwap)
@@ -41,6 +44,8 @@ extern int32_t map_scroll_speed;   /* ER mapdisp.cpp: 0 slow, 1 medium, 2 fast *
 int fx_enabled(void);
 void fx_set_enabled(int on);
 int zoom_info(char *buf, int n);
+void fx_toggle_layer(int i, char *buf, int n);
+double fx_cost(void);
 
 static const unsigned speeds[3] = { 30, 45, 60 };
 static const char *const speed_names[3] = { "Slow", "Normal", "Fast" };
@@ -71,6 +76,14 @@ static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F6 && (SDL_GetModState() & SDL_KMOD_CTRL)) {
+        if (down && !repeat) {
+            char b[72];
+            fx_toggle_layer(sc - SDL_SCANCODE_F1, b, sizeof b);
+            show_notice("%s", b);
+        }
+        return 1;
+    }
     switch (sc) {
     case SDL_SCANCODE_F8:
         if (down && !turbo_base) {
@@ -148,7 +161,7 @@ void hotkeys_poll(void)
 void hotkeys_overlay(void);
 void hotkeys_overlay(void)
 {
-    static char text[160];
+    static char text[224];
     static uint64_t t0;
     static unsigned presents, fps, tps;
     static uint32_t turn0;
@@ -176,7 +189,9 @@ void hotkeys_overlay(void)
                      scroll_names[map_scroll_speed < 0 || map_scroll_speed > 2 ? 2 : map_scroll_speed]);
     char z[64];
     if (zoom_info(z, sizeof z) && n > 0 && n < (int)sizeof text)
-        snprintf(text + n, sizeof text - (size_t)n, "  %s", z);
+        n += snprintf(text + n, sizeof text - (size_t)n, "  %s", z);
+    if (fx_cost() > 0 && n > 0 && n < (int)sizeof text)
+        snprintf(text + n, sizeof text - (size_t)n, "  fx %.1f ms", fx_cost());
     lbScreenView.overlay = text;
 }
 

@@ -579,6 +579,7 @@ void MapDisplay::DrawRefreshColumns()
  * terrain-only picture, which tells ground pixels from sprites. */
 extern "C" {
 SLONG map_fx_scroll_x, map_fx_scroll_y, map_fx_left;
+SLONG map_fx_win_x, map_fx_win_y;   /* win (tiles): the world position */
 ULONG map_fx_frame;
 UBYTE *map_fx_band;
 }
@@ -640,6 +641,8 @@ void MapDisplay::Draw()
     map_fx_scroll_x = scroll.x;   /* for the port's presentation effects */
     map_fx_scroll_y = scroll.y;
     map_fx_left = leftEdge;
+    map_fx_win_x = win.x;
+    map_fx_win_y = win.y;
     map_fx_frame++;
     /* v1.1 then calls 0x54c90(0x1aa20), which has no effect (it only
      * counts a register down), so it is left out. */

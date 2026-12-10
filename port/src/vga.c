@@ -88,6 +88,7 @@ static unsigned long blit_calls[5];
 
 /* GWPORT_FPS=1 logs game frames (lbFrameCount) and presents per second
  * every 5 seconds. Called before every present (lbScreenBeforePresent). */
+double fx_cost(void);
 static void count_frame(void)
 {
     static int enabled = -1, presents;
@@ -101,9 +102,9 @@ static void count_frame(void)
     presents++;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
-        gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
+        gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) fx %.1f ms (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
                (lbFrameCount - frames0) / secs, presents / secs, (turn - turns0) / secs,
-               *(unsigned char *)(g_data_base + 0x174a3), turn, blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
+               *(unsigned char *)(g_data_base + 0x174a3), turn, fx_cost(), blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],
                er_calls[ER_DRAW_SINGLE_COLUMN], er_calls[ER_DRAW_REFRESH_COLUMNS], er_calls[ER_MAP_DRAW],
                er_calls[ER_FRAG_COPY], er_calls[ER_REFRESH_FROM_BSCREEN],
                er_calls[ER_SCROLL_HANDLER], er_calls[ER_DRAW_EDGE], er_calls[ER_REGISTER_POINT], er_calls[ER_RADAR_DOT]);
