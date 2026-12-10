@@ -328,6 +328,7 @@ static int wide_w = 640, wide_h = 480;   /* the largest level canvas (buffers) *
 int zoom_config(int *max_w, int *max_h);
 void zoom_level_canvas(int *w, int *h);
 void zoom_level_set(int active, int w, int h);
+int zoom_cursor_layer(void);
 void zoom_before_present(void);
 void zoom_install(void);
 void goophelp_install(void);
@@ -584,7 +585,16 @@ int vid_screen_setup(int mode, long width, long height, unsigned char *palette)
 
 static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
+    static int deferred;   /* a frame's picture waiting for the cursor blit */
+    static int last, paired;   /* the last blit; the last full copy was followed by the cursor */
     blit_calls[i]++;
+    if (i == 3) paired = last == 0;
+    else if (last == 0) paired = 0;
+    last = i;
+    if (deferred && i != 3) {
+        deferred = 0;
+        if (!phys_stale) LbScreenPresent();
+    }
     uint32_t r = 0;
     if (screen_w != 640 && (i == 0 || i == 2)) {
         /* The full copy (0xc4a0) and the dirty-block copy (0xcfa0) assume
@@ -604,7 +614,16 @@ static uint32_t blit_wrapper(int i, uint32_t a, uint32_t d, uint32_t b, uint32_t
      * the menu to 15 fps. */
     if (i == 0 || i == 2) phys_stale = 0;
     if (i != 3) LbScreenLimitFrameRate();
-    if (!phys_stale) LbScreenPresent();
+    /* with the port's cursor layer the cursor blit drew nothing: its
+     * picture would repeat the frame's (and with vsync wait a refresh) */
+    /* With vsync every picture waits for a refresh. Where the game draws
+     * the cursor (menus), the full copy's picture waits for the cursor
+     * blit that follows it, so one picture shows both; anything else
+     * first shows it then. */
+    int cursor_layer = zoom_cursor_layer();
+    if (lbScreenVSync && i == 0 && paired && !cursor_layer && !phys_stale) deferred = 1;
+    else if (!phys_stale && !(i == 3 && cursor_layer)) LbScreenPresent();
+    if (i == 3) deferred = 0;
     LbWindowsControl();
     return r;
 }

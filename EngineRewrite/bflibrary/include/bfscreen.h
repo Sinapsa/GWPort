@@ -271,6 +271,16 @@ extern TbScreenView lbScreenView;
 /** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
  * (Scale2x first, when the output is at least 2x). */
 extern int lbScreenFilter;
+/** Port addition: 1 (default) = pictures wait for the display's refresh
+ * (SDL_SetRenderVSync), set before the window is made; 0 if it failed. */
+extern int lbScreenVSync;
+/** Port addition: 1 while LbScreenSwap calls lbScreenBeforePresent (before
+ * WScreen is copied to the physical screen, which still holds the last
+ * frame); the call from LbScreenPresent has it 0. */
+extern int lbScreenSwapping;
+/** Port addition: 0 while frames come and vsync is on (a palette change
+ * waits for the next frame's picture). */
+int lbScreenPaletteNeedsPresent(void);
 /** Port addition: runs fn(ctx, item, thread) for items 0..items-1 on
  * several cores and returns when all are done (thread 0..15, 0 the
  * caller). NULL: LbScreenPresent does its work on one core. */

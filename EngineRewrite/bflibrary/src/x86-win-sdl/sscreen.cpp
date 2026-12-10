@@ -49,10 +49,31 @@ unsigned int lbScreenTweenRate;
 TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
 
+int lbScreenVSync = 1;
+int lbScreenSwapping;
+static uint64_t last_frame;   /* when the last frame was paced (ns) */
+
+/* Port addition: with vsync every picture waits for a refresh, so palette
+ * changes (fades, colour cycling) present a picture of their own only
+ * while no frames come: otherwise the next frame shows them */
+int lbScreenPaletteNeedsPresent(void)
+{
+    return !lbScreenVSync || SDL_GetTicksNS() - last_frame > 50000000ull;
+}
+
+/* the display's refresh period (ns), 60 Hz when unknown */
+static uint64_t refresh_ns(void)
+{
+    const SDL_DisplayMode *dm = lbSdlWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(lbSdlWindow)) : NULL;
+    float hz = dm && dm->refresh_rate > 1.0f ? dm->refresh_rate : 60.0f;
+    return (uint64_t)(1e9 / hz);
+}
+
 void LbScreenLimitFrameRate(void)
 {
     static uint64_t next;
     lbFrameCount++;
+    last_frame = SDL_GetTicksNS();
     if (!lbFrameRateLimit) return;
     const uint64_t period = 1000000000ull / lbFrameRateLimit;
     uint64_t now = SDL_GetTicksNS();
@@ -75,8 +96,35 @@ void LbScreenLimitFrameRate(void)
         if (dm && dm->refresh_rate > 1.0f && rate > (unsigned)(dm->refresh_rate + 0.5f))
             rate = (unsigned)(dm->refresh_rate + 0.5f);
         n = (int)(rate * 1.05 / lbFrameRateLimit);   /* 59.94 Hz over 30 is 2 */
+        if (lbScreenVSync && rate > lbFrameRateLimit && n < 2) n = 2;   /* 45 on 60 Hz: the loop below */
     }
     uint64_t start = next - period;
+    /* With vsync every present waits for the display, which paces the
+     * in-between pictures: they go on while there is time for one more
+     * before this frame is due, each at the fraction of the way its time
+     * gives. A present that returns at once (a queue) is held to 0.9 of a
+     * refresh after the last. */
+    if (n > 1 && lbScreenVSync) {
+        uint64_t rf = refresh_ns();
+        static uint64_t last_tw;
+        for (;;) {
+            now = SDL_GetTicksNS();
+            if (now + rf * 6 / 10 >= next) break;
+            if (now < last_tw + rf * 9 / 10) {
+                uint64_t until = last_tw + rf * 9 / 10;
+                if (until + rf * 6 / 10 >= next) break;
+                while ((now = SDL_GetTicksNS()) < until) {
+                    uint64_t left = until - now;
+                    if (left > 2000000) SDL_DelayNS(left - 1000000);
+                }
+            }
+            last_tw = now;
+            SDL_PumpEvents();
+            double a = (double)(now - start) / (double)period;
+            lbScreenTween(a < 0 ? 0 : a > 1 ? 1 : a);
+        }
+        n = 1;   /* no timed ones */
+    }
     for (int k = 1; k < n; k++) {
         uint64_t at = start + period * (uint64_t)k / (uint64_t)n;
         now = SDL_GetTicksNS();
@@ -650,6 +698,9 @@ static TbBool open_window(int w, int h)
         fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
         return false;
     }
+    /* Port addition: pictures shown at the display's refresh (no tearing) */
+    if (lbScreenVSync && !SDL_SetRenderVSync(lbSdlRenderer, 1))
+        lbScreenVSync = 0;
     SDL_HideCursor();
     LbMouseSetGrab(lbMouseGrab);
     return true;
@@ -713,7 +764,9 @@ TbResult LbScreenSetupAnyMode(TbScreenMode mode, TbScreenCoord width, TbScreenCo
 TbResult LbScreenSwap(void)
 {
     LbMousePlace();
+    lbScreenSwapping = 1;
     if (lbScreenBeforePresent) lbScreenBeforePresent();
+    lbScreenSwapping = 0;
     long n = lbDisplay.GraphicsScreenWidth * lbDisplay.GraphicsScreenHeight;
     if (physical_buffer && n > 0 && n <= LB_SDL_MAX_WIDTH * LB_SDL_MAX_HEIGHT)
         memcpy(physical_buffer, lbDisplay.WScreen, n);
@@ -741,7 +794,7 @@ TbResult LbScreenWaitVbi(void)
 {
     static uint64_t next;
     const uint64_t period = 1000000000ull / 70;
-    if (lbSdlPaletteChanged) LbScreenPresent();
+    if (lbSdlPaletteChanged && lbScreenPaletteNeedsPresent()) LbScreenPresent();
     LbWindowsControl();
     uint64_t now = SDL_GetTicksNS();
     if (next < now || next > now + period) next = now;

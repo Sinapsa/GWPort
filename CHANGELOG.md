@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.38, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.39, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -31,6 +31,8 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Faster: the water effects reuse what has not changed since the last picture, and the port's picture work (water effects, colour conversion, EPX) runs on all processor cores; game speed Fast stays at 60 turns a second with the effects on.
 - Fixed: when zoomed, the map could show through the minimap's right edge as land that is not there.
 - Fixed: when zoomed, the lower panel's box and bars showed the map through them, and zooming in left a ghost of the panel at the bottom left.
+- VSync (on by default, in the launcher's Display options): no tearing while the map scrolls.
+- The map glides evenly at every scroll speed, and eases in and out when scrolling starts and stops.
 - Fixed: START did nothing when the launcher was opened with --launcher.
 - Fixed: zooming with the mouse wheel during a drag-select no longer cancels it; the box stays on the same part of the map.
 - Fixed: in the wide views the light ring under the ship's beam (and the death ray's) was drawn away from the beam, to the right.

@@ -83,6 +83,7 @@ void launcher_load(GwSettings *s)
     s->videos = VIDEOS_ALL;
     s->show = 1;
     s->water_fx = 1;
+    s->vsync = 1;
     s->scroll = SCROLL_FAST;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
@@ -113,6 +114,7 @@ void launcher_load(GwSettings *s)
             s->speed = fps <= 30 ? SPEED_SLOW : fps <= 45 ? SPEED_NORMAL : SPEED_FAST;
         }
         else if (!_stricmp(k, "fps")) s->smooth = atoi(v) >= 120;
+        else if (!_stricmp(k, "vsync")) s->vsync = atoi(v) != 0;
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
         else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
@@ -140,6 +142,8 @@ static int save_settings(const GwSettings *s)
                "speed = %d\n"
                "; pictures per second: 60, or 120 with in-between pictures (Modern wide; at most the display's rate)\n"
                "fps = %d\n"
+               "; 1 = pictures wait for the display's refresh (no tearing)\n"
+               "vsync = %d\n"
                "; all, nointro (skip the intro films), none (skip every film)\n"
                "videos = %s\n"
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
@@ -152,7 +156,7 @@ static int save_settings(const GwSettings *s)
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n",
-            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show,
+            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, s->vsync, videos_ini[s->videos], s->show,
             s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel]);
     fclose(f);
     return 1;
@@ -176,6 +180,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "120" : "");
+    put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     snprintf(n, sizeof n, "%d", s->scroll);
@@ -786,6 +791,10 @@ static void draw_options(void)
     c = opt_row(L"Frame rate", L"Pictures per second. 120 adds in-between pictures, so the map scrolls smoothly; "
                 L"the game speed stays. Modern wide only.", fps, 2, s->smooth, 0);
     if (c >= 0) { s->smooth = c; changed(); }
+    static const wchar_t *const vs[2] = {L"Off", L"On"};
+    c = opt_row(L"VSync", L"On: each picture waits for the display's refresh, so a scrolling map does not tear. "
+                L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);
+    if (c >= 0) { s->vsync = c; changed(); }
     static const wchar_t *const filters[2] = {L"Sharp", L"EPX"};
     c = opt_row(L"Filter", L"How the pixels are enlarged. Sharp: square pixels with softened seams. EPX: rounds off "
                 L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "

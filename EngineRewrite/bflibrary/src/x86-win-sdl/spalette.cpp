@@ -47,7 +47,7 @@ TbResult LbPaletteSet(const unsigned char *palette)
     memcpy(dac, palette, sizeof(dac));
     for (int i = 0; i < 256; i++) update_entry(i);
     lbSdlPaletteChanged = 1;
-    if (lbScreenInitialised) {
+    if (lbScreenInitialised && lbScreenPaletteNeedsPresent()) {
         LbScreenPresent();
         LbWindowsControl();
     }

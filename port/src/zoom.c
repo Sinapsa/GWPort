@@ -115,6 +115,13 @@ static int cursor_layer_on(void)
     return mode == MODE_MODERN && level_active;
 }
 
+/* 1 while the port draws the cursor (the game's cursor blit draws nothing) */
+int zoom_cursor_layer(void);
+int zoom_cursor_layer(void)
+{
+    return cursor_layer_on();
+}
+
 uint32_t zoom_cursor_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t zoom_cursor_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
@@ -338,35 +345,122 @@ static void wheel(float dy)
 extern int32_t map_fx_scroll_x, map_fx_scroll_y, map_fx_left;
 extern uint32_t map_fx_frame;
 extern int fx_shift_x, fx_shift_y;   /* fx.c: the picture is moved by this */
-static uint8_t *tw_prev, *tw_buf, tw_snap[GUI_W * GUI_H];
+/* Gliding (GOALS "Smooth scrolling"): the picture's view position moves
+ * along the path of the last frames' positions at their average speed (see
+ * glide_step), so a scroll that moves the map on two turns of three
+ * (medium) or every other turn (slow) glides evenly, and starts and stops
+ * with an ease. The last HIST frames that moved the map are kept (hist,
+ * oldest first; a frame that did not move replaces the newest picture) with
+ * their positions g (canvas pixels, adding up the scroll changes) and the
+ * path length c up to them; the frame waiting in the physical screen is the
+ * path's end during in-between pictures. A picture at a path position is
+ * made from the two frames on either side of it (compose). Real frames go
+ * through it too (glide_frame: shown at the glide's position, the frame put
+ * back after the present), so it also evens the steps at 60 pictures a
+ * second. GWPORT_GLIDE=0: the plain in-between pictures (at the fraction a
+ * between the last two frames). Presentation only. */
+#define HIST 8
+#define GLIDE_LAG 0.05   /* s */
+typedef struct {
+    uint8_t *img;
+    uint8_t snap[GUI_W * GUI_H];
+    double gx, gy, c;          /* position and path length */
+    int32_t sx, sy;            /* the view's scroll in the b_screen torus */
+    uint32_t frame;
+} TwFrame;
+static TwFrame hist[HIST];
+static int hist_n;             /* valid entries: hist[HIST - hist_n .. HIST - 1] */
+static uint8_t *tw_buf;
 static size_t tw_size;
-static int tw_valid, tw_w, tw_h, tw_left;
-static int32_t tw_sx, tw_sy;
-static uint32_t tw_frame;
+static int tw_w, tw_h, tw_left;
 static unsigned long tw_count;
+static int glide_on = 1;
+static uint8_t *glided;        /* the physical screen, showing a glide picture */
+static double gl_s;            /* the shown path position */
+static uint64_t gl_t;          /* time of the last picture (ns) */
+static double arc_c[8];        /* path length and time of the last 8 frames */
+static uint64_t arc_t[8];
+static int arc_n;
 
-static void tween_record(void)
+static TwFrame *newest(void) { return hist_n ? &hist[HIST - 1] : NULL; }
+
+/* the move from the frame at (sx, sy) to the scroll now, the scroll
+ * wrapping round the torus (w - left wide, h high); 0 = a jump */
+static int scroll_delta(int32_t sx, int32_t sy, int32_t nx, int32_t ny, int w, int h, int left, int *dx, int *dy)
 {
-    tw_valid = 0;
-    if (!level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return;
-    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
-    const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
-    if (!ps || w <= 0 || h <= 0) return;
+    int rw = w - left;
+    int x = nx - sx, y = ny - sy;
+    if (rw > 0) { if (x > rw / 2) x -= rw; else if (x < -rw / 2) x += rw; }
+    if (y > h / 2) y -= h; else if (y < -h / 2) y += h;
+    *dx = x;
+    *dy = y;
+    return abs(x) <= w / 4 && abs(y) <= h / 4;
+}
+
+/* a real frame (ps) goes into the history */
+static void tween_record(const uint8_t *ps, int w, int h)
+{
+    if (!level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL || !ps) {
+        hist_n = 0;
+        return;
+    }
     size_t n = (size_t)w * h;
     if (n > tw_size) {
-        free(tw_prev);
         free(tw_buf);
-        tw_prev = malloc(n);
+        for (int i = 0; i < HIST; i++) free(hist[i].img);
         tw_buf = malloc(n);
-        tw_size = tw_prev && tw_buf ? n : 0;
-        if (!tw_size) return;
+        int ok = tw_buf != NULL;
+        for (int i = 0; i < HIST; i++) ok &= (hist[i].img = malloc(n)) != NULL;
+        tw_size = ok ? n : 0;
+        hist_n = 0;
+        if (!ok) return;
     }
-    memcpy(tw_prev, ps, n);
-    memcpy(tw_snap, snap, sizeof tw_snap);
-    tw_w = w; tw_h = h;
-    tw_sx = map_fx_scroll_x; tw_sy = map_fx_scroll_y; tw_left = map_fx_left;
-    tw_frame = map_fx_frame;
-    tw_valid = 1;
+    TwFrame *nw = newest();
+    int dx = 0, dy = 0;
+    int cont = nw && w == tw_w && h == tw_h && map_fx_left == tw_left &&
+               scroll_delta(nw->sx, nw->sy, map_fx_scroll_x, map_fx_scroll_y, w, h, tw_left, &dx, &dy);
+    if (cont && (nw->frame == map_fx_frame || (!dx && !dy))) {
+        /* no new game frame, or one that did not move: the newest picture
+         * only (a still map keeps the path it came along, for the ease) */
+        memcpy(nw->img, ps, n);
+        memcpy(nw->snap, snap, sizeof nw->snap);
+        if (nw->frame != map_fx_frame) {
+            nw->frame = map_fx_frame;
+            memmove(arc_c, arc_c + 1, sizeof arc_c - sizeof arc_c[0]);
+            memmove(arc_t, arc_t + 1, sizeof arc_t - sizeof arc_t[0]);
+            arc_c[7] = nw->c;
+            arc_t[7] = SDL_GetTicksNS();
+            if (arc_n < 8) arc_n++;
+        }
+        return;
+    }
+    double gx = 0, gy = 0, c = 0;
+    if (cont) {
+        gx = nw->gx + dx;
+        gy = nw->gy + dy;
+        c = nw->c + sqrt((double)dx * dx + (double)dy * dy);
+        /* the oldest out */
+        uint8_t *spare = hist[0].img;
+        memmove(&hist[0], &hist[1], sizeof hist[0] * (HIST - 1));
+        hist[HIST - 1].img = spare;
+        if (hist_n < HIST) hist_n++;
+    } else {
+        hist_n = 1;
+        gl_s = 0;
+        arc_n = 0;
+    }
+    TwFrame *f = &hist[HIST - 1];
+    memcpy(f->img, ps, n);
+    memcpy(f->snap, snap, sizeof f->snap);
+    f->gx = gx; f->gy = gy; f->c = c;
+    f->sx = map_fx_scroll_x; f->sy = map_fx_scroll_y;
+    f->frame = map_fx_frame;
+    tw_w = w; tw_h = h; tw_left = map_fx_left;
+    memmove(arc_c, arc_c + 1, sizeof arc_c - sizeof arc_c[0]);
+    memmove(arc_t, arc_t + 1, sizeof arc_t - sizeof arc_t[0]);
+    arc_c[7] = c;
+    arc_t[7] = SDL_GetTicksNS();
+    if (arc_n < 8) arc_n++;
 }
 
 /* dst row = src row moved by s (dst[x] = src[x - s]), the rest untouched */
@@ -400,73 +494,169 @@ static int tween_gui(const uint8_t *img, const uint8_t *sn, int w, int le, int x
     return y >= 0 && y < GUI_H && x >= 0 && x < GUI_W && (x < le || IN_RADAR(x, y) || img[y * w + x] != sn[y * GUI_W + x]);
 }
 
-static void zoom_tween(double a)
+/* the picture at view position (vx, vy) into tw_buf, from frame A (older)
+ * and frame B (newer, at gb): B moved by sx = gb - v, the gap it leaves
+ * from A moved by px = ga - v. The panel stays (from `top`, the frame whose
+ * panel is shown: the newest). */
+static void compose(const uint8_t *A, const uint8_t *Asnap, double ax, double ay,
+                    const uint8_t *B, const uint8_t *Bsnap, double bx, double by,
+                    double vx, double vy, const uint8_t *top, const uint8_t *topsnap, int w, int h)
 {
-    if (!tw_valid || !level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL ||
-        map_fx_frame == tw_frame || map_fx_left != tw_left)
-        return;
-    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
-    const uint8_t *cur = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
-    if (!cur || w != tw_w || h != tw_h || w != canvas_w || h != canvas_h) return;
-    /* the content moves by -(scroll change), the scroll wrapping round the
-     * torus (w - left wide, h high) */
-    int rw = w - tw_left;
-    int dx = -(map_fx_scroll_x - tw_sx), dy = -(map_fx_scroll_y - tw_sy);
-    if (rw > 0) { if (dx > rw / 2) dx -= rw; else if (dx < -rw / 2) dx += rw; }
-    if (dy > h / 2) dy -= h; else if (dy < -h / 2) dy += h;
-    if ((!dx && !dy) || abs(dx) > w / 4 || abs(dy) > h / 4) {
-        /* still, or a jump: the frame shown once more, so the cursor layer
-         * (at the live pointer) and the water move at the picture rate */
-        in_tween = 1;
-        LbScreenPresentTween(tw_prev);
-        in_tween = 0;
-        tw_count++;
-        return;
-    }
-    if (a < 0) a = 0;
-    if (a > 1) a = 1;
-    int sx = (int)lround(-(1 - a) * dx), sy = (int)lround(-(1 - a) * dy);
-    int px = sx + dx, py = sy + dy;   /* where the frame shown goes */
-    if (w < GUI_W || h < GUI_H) return;
+    int sx = (int)lround(bx - vx), sy = (int)lround(by - vy);
+    int px = (int)lround(ax - vx), py = (int)lround(ay - vy);
     int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
     radar_box();
     for (int y = 0; y < h; y++) {
         uint8_t *d = tw_buf + (size_t)y * w;
         int qy = y - py, cy0 = y - sy;
-        if (qy >= 0 && qy < h) tween_row(d, tw_prev + (size_t)qy * w, px, w);
+        if (qy >= 0 && qy < h) tween_row(d, A + (size_t)qy * w, px, w);
         else memset(d, 0, (size_t)w);
-        if (cy0 >= 0 && cy0 < h) tween_row(d, cur + (size_t)cy0 * w, sx, w);
-        /* the panel is not map: where the waiting frame's part comes from
-         * its panel, the frame shown has the map (it went under the panel) */
+        if (cy0 >= 0 && cy0 < h) tween_row(d, B + (size_t)cy0 * w, sx, w);
+        /* the panel is not map: where B's part comes from its panel, A has
+         * the map (it went under the panel) */
         if (cy0 < 0 || cy0 >= GUI_H) continue;
         int x0 = sx > 0 ? sx : 0, x1 = GUI_W + sx < w ? GUI_W + sx : w;
         for (int x = x0; x < x1; x++) {
-            if (!tween_gui(cur, snap, w, le, x - sx, cy0)) continue;
+            if (!tween_gui(B, Bsnap, w, le, x - sx, cy0)) continue;
             int xp = x - px;
-            if (xp >= 0 && xp < w && qy >= 0 && qy < h && !tween_gui(tw_prev, tw_snap, w, le, xp, qy))
-                d[x] = tw_prev[(size_t)qy * w + xp];
+            if (xp >= 0 && xp < w && qy >= 0 && qy < h && !tween_gui(A, Asnap, w, le, xp, qy))
+                d[x] = A[(size_t)qy * w + xp];
         }
     }
     /* the panel stays: the GUI layer's pixels, as zoom_before_present's mask */
-    {
-        for (int y = 0; y < GUI_H; y++) {
-            const uint8_t *p = cur + (size_t)y * w, *s = snap + y * GUI_W;
-            uint8_t *d = tw_buf + (size_t)y * w;
-            for (int x = 0; x < GUI_W; x++)
-                if (x < le || IN_RADAR(x, y) || p[x] != s[x]) d[x] = p[x];
-        }
+    for (int y = 0; y < GUI_H && y < h; y++) {
+        const uint8_t *p = top + (size_t)y * w, *s2 = topsnap + y * GUI_W;
+        uint8_t *d = tw_buf + (size_t)y * w;
+        for (int x = 0; x < GUI_W && x < w; x++)
+            if (x < le || IN_RADAR(x, y) || p[x] != s2[x]) d[x] = p[x];
     }
-    fx_shift_x = sx;
-    fx_shift_y = sy;
+}
+
+/* The path's points: the history, then (pending) the frame waiting in the
+ * physical screen. Fills pts and returns their count. */
+typedef struct { const uint8_t *img, *snap; double x, y, c; } PathPt;
+static int path_points(PathPt *pts, const uint8_t *pending, int w, int h)
+{
+    int n = 0;
+    for (int i = HIST - hist_n; i < HIST; i++)
+        pts[n++] = (PathPt){ hist[i].img, hist[i].snap, hist[i].gx, hist[i].gy, hist[i].c };
+    TwFrame *nw = newest();
+    int dx, dy;
+    if (pending && nw && map_fx_frame != nw->frame &&
+        scroll_delta(nw->sx, nw->sy, map_fx_scroll_x, map_fx_scroll_y, w, h, tw_left, &dx, &dy))
+        pts[n++] = (PathPt){ pending, snap, nw->gx + dx, nw->gy + dy,
+                             nw->c + sqrt((double)dx * dx + (double)dy * dy) };
+    return n;
+}
+
+/* Moves the shown path position for a picture now. a: the fraction of the
+ * way from the newest kept frame to the end (the plain in-between
+ * position, which the glide is drawn towards). */
+static void glide_step(const PathPt *pts, int n, double a)
+{
+    double lo = pts[0].c, end = pts[n - 1].c;
+    double want = n >= 2 && pts[n - 1].img != hist[HIST - 1].img
+                ? pts[n - 2].c + a * (end - pts[n - 2].c) : end;
+    uint64_t now = SDL_GetTicksNS();
+    double dt = gl_t ? (now - gl_t) / 1e9 : 0;
+    gl_t = now;
+    if (dt > 0.1) dt = 0.1;
+    /* with vsync the pictures reach the screen a whole number of refreshes
+     * apart, whatever the moment this runs */
+    if (lbScreenVSync && dt > 0) {
+        static double rf;
+        if (!rf) {
+            SDL_Window *win = SDL_GetMouseFocus();
+            const SDL_DisplayMode *dm = win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)) : NULL;
+            rf = dm && dm->refresh_rate > 1.0f ? 1.0 / dm->refresh_rate : 0;
+        }
+        if (rf) dt = rf * (lround(dt / rf) > 0 ? lround(dt / rf) : 1);
+    }
+    if (!glide_on) {
+        gl_s = want;
+        return;
+    }
+    /* The speed is the average over the last 6 frame intervals, and the
+     * place the mean point of the last 6 frames moved on at it: 6 holds
+     * whole repeats of the slow and medium patterns (a step every other
+     * turn, two turns of three), so both go on evenly while the map moves
+     * in steps. The shown position goes at that speed, GLIDE_LAG behind
+     * that place, so there is always path ahead (it never waits for a
+     * frame); a gentle pull keeps it there. When the scroll starts or
+     * stops these change over the 6 frames: the ease. */
+    double v = 0, target = end;
+    if (arc_n >= 2) {
+        int k = arc_n < 7 ? arc_n : 7;
+        double t = (double)(int64_t)(arc_t[7] - arc_t[8 - k]) / 1e9;
+        if (t > 0) v = (arc_c[7] - arc_c[8 - k]) / t;
+        int m = k < 6 ? k : 6;
+        double tm = 0, cm = 0;
+        for (int q = 8 - m; q < 8; q++) { tm += (double)(int64_t)(arc_t[q] - arc_t[7]) / 1e9; cm += arc_c[q]; }
+        tm /= m; cm /= m;
+        target = cm + v * ((double)(int64_t)(now - arc_t[7]) / 1e9 - tm - GLIDE_LAG);
+        if (target > end) target = end;
+    }
+    gl_s += v * dt;
+    gl_s += (target - gl_s) * (dt * 3 < 1 ? dt * 3 : 1);
+    if (gl_s < lo) gl_s = lo;
+    if (gl_s > end) gl_s = end;
+}
+
+/* the picture at the shown path position into tw_buf; 0 = the newest
+ * point as it is (nothing to move). Sets fx_shift. */
+static int glide_picture(const PathPt *pts, int n, int w, int h)
+{
+    const PathPt *e = &pts[n - 1];
+    if (fabs(gl_s - e->c) < 0.25) return 0;
+    int i = 0;
+    while (i < n - 2 && pts[i + 1].c < gl_s) i++;
+    const PathPt *A = &pts[i], *B = &pts[i + 1];
+    double seg = B->c - A->c, f = seg > 0 ? (gl_s - A->c) / seg : 1;
+    double vx = A->x + f * (B->x - A->x), vy = A->y + f * (B->y - A->y);
+    compose(A->img, A->snap, A->x, A->y, B->img, B->snap, B->x, B->y, vx, vy, e->img, e->snap, w, h);
+    fx_shift_x = (int)lround(e->x - vx);
+    fx_shift_y = (int)lround(e->y - vy);
+    return 1;
+}
+
+static void zoom_tween(double a)
+{
+    if (!hist_n || !level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL ||
+        map_fx_left != tw_left)
+        return;
+    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
+    const uint8_t *cur = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
+    if (!cur || w != tw_w || h != tw_h || w != canvas_w || h != canvas_h || w < GUI_W || h < GUI_H) return;
+    PathPt pts[HIST + 1];
+    int n = path_points(pts, cur, w, h);
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    glide_step(pts, n, a);
     in_tween = 1;
-    LbScreenPresentTween(tw_buf);
+    if (glide_picture(pts, n, w, h)) LbScreenPresentTween(tw_buf);
+    else LbScreenPresentTween(pts[n - 1].img == cur ? cur : pts[n - 1].img);
     in_tween = 0;
     fx_shift_x = fx_shift_y = 0;
     tw_count++;
 }
 
-unsigned long zoom_tween_count(void);
-unsigned long zoom_tween_count(void) { return tw_count; }
+/* a real frame (zoom_before_present, after the panel split): into the
+ * history, and shown at the glide's position */
+static void glide_frame(uint8_t *ps, int w, int h)
+{
+    tween_record(ps, w, h);
+    if (!hist_n || w < GUI_W || h < GUI_H) return;
+    PathPt pts[HIST + 1];
+    int n = path_points(pts, NULL, w, h);
+    glide_step(pts, n, 1);
+    /* the game goes on from the physical screen's pixels: the frame is put
+     * back after it has been shown (zoom_after_present) */
+    if (glide_picture(pts, n, w, h) && (uintptr_t)ps != (uintptr_t)D32(LBD_WSCREEN)) {
+        memcpy(ps, tw_buf, (size_t)w * h);
+        glided = ps;
+    } else
+        fx_shift_x = fx_shift_y = 0;
+}
 
 /* lbScreenAfterPresent: a pending canvas switch, between two frames. The
  * things' screen positions (MapDisplay::PutThingInBucket, called from the
@@ -477,7 +667,12 @@ unsigned long zoom_tween_count(void) { return tw_count; }
  * map draw a full redraw. */
 static void zoom_after_present(void)
 {
-    tween_record();
+    fx_shift_x = fx_shift_y = 0;
+    if (glided) {
+        if (hist_n && (uintptr_t)glided == (uintptr_t)D32(LBD_PHYS_SCREEN))
+            memcpy(glided, hist[HIST - 1].img, (size_t)tw_w * tw_h);
+        glided = NULL;
+    }
     msg_age = msg_used ? 0 : msg_age + 1;
     msg_used = 0;
     box_age = box_on ? 0 : box_age + 1;
@@ -696,9 +891,13 @@ void zoom_before_present(void)
     v->gui_panel_rows = panel_fit ? (float)GUI_H : 0;
     if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
         v->gui_w = 0;
+        if (!in_tween && !lbScreenSwapping && ps && w == canvas_w && h == canvas_h) glide_frame((uint8_t *)ps, w, h);
         return;
     }
-    if (!in_tween) panel_split((uint8_t *)ps, w);
+    if (!in_tween) {
+        panel_split((uint8_t *)ps, w);
+        if (!lbScreenSwapping) glide_frame((uint8_t *)ps, w, h);
+    }
     v->gui_src = gui_px;
     v->gui_w = GUI_W;
     v->gui_h = GUI_H;
@@ -883,6 +1082,8 @@ void zoom_install(void)
     hook_call(MENU_CLIP_CALL, wct_zoom_menu_clip, 0x86338);
     if (mode == MODE_MODERN) {
         lbScreenAfterPresent = zoom_after_present;
+        const char *g = getenv("GWPORT_GLIDE");   /* 0: plain in-between pictures */
+        glide_on = !(g && g[0] == '0');
         const char *e = getenv("GWPORT_PRESENT_FPS");   /* 120: in-between pictures */
         if (e && atoi(e) > 0) {
             lbScreenTween = zoom_tween;
