@@ -45,9 +45,12 @@ static volatile int32_t eos_pending[MAX_SAMPLES];
 static uint32_t ramp_in[MAX_SAMPLES];        /* frames mixed since the (re)start, up to RAMP */
 static float tail[MAX_SAMPLES][2 * RAMP];
 static int tail_len[MAX_SAMPLES], tail_pos[MAX_SAMPLES];
-/* the playback rate factor (pitch variation), asked for at the first mix */
+/* the playback rate factor (pitch variation), asked for at the first mix;
+ * a negative factor plays the sample backwards (the game still sees the
+ * position run forwards: only the frames read are mirrored) */
 float (*AILSDL_pitch_for)(HSAMPLE S);
 static float pitch[MAX_SAMPLES];
+static uint8_t reverse[MAX_SAMPLES];
 static uint8_t pitch_pending[MAX_SAMPLES];
 
 static SDL_AudioStream *stream;
@@ -141,6 +144,8 @@ static void mix_sample(int n, float *out, int frames)
     if (pitch_pending[n]) {
         pitch_pending[n] = 0;
         pitch[n] = AILSDL_pitch_for ? AILSDL_pitch_for(S) : 1.0f;
+        reverse[n] = pitch[n] < 0 && !S->system_data[0];
+        if (pitch[n] < 0) pitch[n] = -pitch[n];
         if (!(pitch[n] > 0.5f && pitch[n] < 2.0f)) pitch[n] = 1.0f;
     }
     double step = (double)S->playback_rate / MIX_RATE * (pitch[n] > 0 ? pitch[n] : 1.0f);
@@ -161,9 +166,16 @@ static void mix_sample(int n, float *out, int frames)
             if (idx >= nfr) { S->status = SMP_DONE; eos_pending[n] = 1; break; }
         }
         float l0, r0, l1, r1;
-        read_frame(S, b, idx, &l0, &r0);
-        if (idx + 1 < nfr) read_frame(S, b, idx + 1, &l1, &r1);
-        else { l1 = l0; r1 = r0; }
+        if (reverse[n]) {
+            uint32_t ri = nfr - 1 - idx;
+            read_frame(S, b, ri, &l0, &r0);
+            if (ri > 0) read_frame(S, b, ri - 1, &l1, &r1);
+            else { l1 = l0; r1 = r0; }
+        } else {
+            read_frame(S, b, idx, &l0, &r0);
+            if (idx + 1 < nfr) read_frame(S, b, idx + 1, &l1, &r1);
+            else { l1 = l0; r1 = r0; }
+        }
         float f = (float)frac, g = 1.0f;
         if (ramp_in[n] < RAMP) g = (float)ramp_in[n]++ / RAMP;
         if (fade_end) {

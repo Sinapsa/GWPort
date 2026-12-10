@@ -12,6 +12,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "hook.h"
 #include "game.h"
@@ -180,8 +181,12 @@ uint32_t snd_debug_print(const char *text)
  * 0xa03a4, 32 entries of 25 bytes: +0 HSAMPLE, +18 SampleNumber) says which
  * sound a handle plays; the play code (0x9a1b0) writes SampleNumber just
  * after AIL_start_sample (0x9a3db), so the mixer asks at the first mix.
- * Names: 32-byte entries at the pointer in 0xa06cc. GWPORT_SFX_PITCH=0
- * turns it off. */
+ * Names: 32-byte entries at the pointer in 0xa06cc (1..98 are sounds).
+ * GWPORT_SFX_PITCH=0 turns it off.
+ *
+ * Reversed ambience (GOALS "Sound polish"): the background loops of the
+ * landscapes, 1 WAVES, 2 LUSH, 3 DESERT, 4 BARREN2 (MapDisplay's
+ * SelectAmbientSound), play backwards on half of their starts. */
 #define SAMPLE_INFO     0xa03a4
 #define SAMPLE_INFO_N   32
 #define SAMPLE_NAMES    0xa06cc
@@ -202,6 +207,9 @@ static float pitch_for(HSAMPLE S)
             if (!rng) rng = (uint32_t)GetTickCount() | 1u;
             rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
             f = 0.955f + (float)(rng % 1001u) * (0.09f / 1000.0f);
+            static const char *const ambience[] = {"WAVES.WAV", "LUSH.WAV", "DESERT.WAV", "BARREN2.WAV"};
+            for (int k = 0; k < 4; k++)
+                if (!strncmp(name, ambience[k], 16) && (rng >> 16) & 1) f = -f;
         }
         if (AILSDL_trace) gw_log("snd: pitch slot %d id %d '%.16s' x%.3f", i, id, name, f);
         return f;
