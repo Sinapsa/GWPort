@@ -17,6 +17,7 @@
 #include "ail_sdl.h"
 
 #include <SDL3/SDL.h>
+#include <math.h>
 #include <string.h>
 
 _Static_assert(sizeof(AilSample) == 148, "SAMPLE layout (AIL 3.03)");
@@ -52,6 +53,10 @@ float (*AILSDL_pitch_for)(HSAMPLE S);
 static float pitch[MAX_SAMPLES];
 static uint8_t reverse[MAX_SAMPLES];
 static uint8_t pitch_pending[MAX_SAMPLES];
+/* a low-pass (one pole) per sample, for distant sounds: lp_want is the
+ * coefficient asked for (1 = off), lp_a the one in use, gliding to it over
+ * each mixed block; lp_y the filter's state */
+static float lp_want[MAX_SAMPLES], lp_a[MAX_SAMPLES], lp_y[MAX_SAMPLES][2];
 
 static SDL_AudioStream *stream;
 static SDL_Mutex *mix_lock;
@@ -152,6 +157,9 @@ static void mix_sample(int n, float *out, int frames)
     if (step <= 0) step = 1;
     int bpf = bytes_per_frame(S->format);
     double frac = sample_frac[n];
+    float a0 = lp_a[n], a1 = lp_want[n], da = frames > 0 ? (a1 - a0) / frames : 0;
+    int filt = a0 < 1.0f || a1 < 1.0f;
+    float yl = lp_y[n][0], yr = lp_y[n][1];
     int fade_end = !S->system_data[0] && S->loop_count == 1;   /* a one-shot ends here */
 
     for (int i = 0; i < frames; i++) {
@@ -182,14 +190,25 @@ static void mix_sample(int n, float *out, int frames)
             double left = ((double)(nfr - idx) - frac) / step;
             if (left < RAMP) g *= (float)(left > 0 ? left / RAMP : 0);
         }
-        out[2 * i]     += (l0 + (l1 - l0) * f) * gl * g;
-        out[2 * i + 1] += (r0 + (r1 - r0) * f) * gr * g;
+        float xl = l0 + (l1 - l0) * f, xr = r0 + (r1 - r0) * f;
+        if (filt) {
+            float a = a0 + da * (float)i;
+            yl += a * (xl - yl);
+            yr += a * (xr - yr);
+            xl = yl;
+            xr = yr;
+        }
+        out[2 * i]     += xl * gl * g;
+        out[2 * i + 1] += xr * gr * g;
         frac += step;
         uint32_t adv = (uint32_t)frac;
         frac -= adv;
         S->pos[b] = (idx + adv) * bpf;
     }
     sample_frac[n] = frac;
+    lp_a[n] = a1;
+    lp_y[n][0] = yl;
+    lp_y[n][1] = yr;
 }
 
 /* a playing sample is cut: render its next RAMP frames, fading out, as a
@@ -201,6 +220,7 @@ static void cut_locked(int n)
     double frac = sample_frac[n];
     int32_t eos = eos_pending[n];
     uint32_t r = ramp_in[n];
+    float la = lp_a[n], ly0 = lp_y[n][0], ly1 = lp_y[n][1];
     float t[2 * RAMP];
     memset(t, 0, sizeof t);
     mix_sample(n, t, RAMP);
@@ -208,6 +228,9 @@ static void cut_locked(int n)
     sample_frac[n] = frac;
     eos_pending[n] = eos;
     ramp_in[n] = r;
+    lp_a[n] = la;
+    lp_y[n][0] = ly0;
+    lp_y[n][1] = ly1;
     /* what is left of an older tail goes on under the new one */
     int old = tail_len[n] - tail_pos[n];
     for (int i = 0; i < RAMP; i++) {
@@ -229,6 +252,8 @@ static void restart_locked(int n)
 {
     ramp_in[n] = 0;
     pitch_pending[n] = 1;
+    lp_want[n] = lp_a[n] = 1.0f;
+    lp_y[n][0] = lp_y[n][1] = 0;
 }
 
 static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *st, int additional, int total)
@@ -369,6 +394,7 @@ static void init_locked(HSAMPLE S)
     S->pan = 64;
     sample_frac[S - samples] = 0;
     eos_pending[S - samples] = 0;
+    lp_want[S - samples] = lp_a[S - samples] = 1.0f;
 }
 
 HSAMPLE AILSDL_allocate_sample_handle(HDIGDRIVER dig)
@@ -545,6 +571,15 @@ void AILSDL_set_sample_playback_rate(HSAMPLE S, int32_t rate)
 void AILSDL_set_sample_volume(HSAMPLE S, int32_t volume)
 {
     if (valid(S)) S->volume = volume < 0 ? 0 : volume > 127 ? 127 : volume;
+}
+
+void AILSDL_set_sample_lowpass(HSAMPLE S, float hz)
+{
+    if (!valid(S)) return;
+    float a = hz > 0 && hz < MIX_RATE / 2 ? 1.0f - expf(-2.0f * 3.14159265f * hz / MIX_RATE) : 1.0f;
+    lock();
+    lp_want[S - samples] = a;
+    unlock();
 }
 
 void AILSDL_set_sample_pan(HSAMPLE S, int32_t pan)

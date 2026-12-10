@@ -9,6 +9,7 @@
 #include "trap.h"
 
 #include <mmsystem.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -217,6 +218,157 @@ static float pitch_for(HSAMPLE S)
     return 1.0f;
 }
 
+/* Distant sounds (the user: far sounds were cut off or came in short bits).
+ * The sound manager (code 0x25300..0x268b0) turns a thing's distance from
+ * the view centre (0x4ed60, map units, Euclidean) into a volume in three
+ * places: ComputeVolume (0x25a60), Sound(Thing*) when it submits a request
+ * (0x26780; none below 1) and ProcessSounds every turn while one plays
+ * (0x262d8). All three: the request's volume up to 0xc00, then linear down
+ * to 0 at 0x1a00. ProcessSounds then stopped any sound at volume 10 or less
+ * (0x2635c), while a new request is taken from 1 up: a far sound started,
+ * played until the next turn and was stopped, and its next request did the
+ * same - the bits. A request also started at its full volume (0x26513 for
+ * a thing's, 0x26089 others: the request's own volume) until the first
+ * update a turn later.
+ *
+ * Now: one curve for all three (snd_vol): full up to NEAR, then falling as
+ * (NEAR/d)^1.5, fading out between FADE and FAR; nothing is stopped for
+ * being quiet (the 10 becomes 0), so a sound plays to its end; a start uses
+ * the distance volume; and far sounds get a low-pass (the mixer's
+ * AILSDL_set_sample_lowpass), from no filter at NEAR down to LP_FAR_HZ. */
+#define SND_NEAR   0xc00
+#define SND_FADE   0x2200
+#define SND_FAR    0x2800
+#define LP_FAR_HZ  1800.0f
+#define SND_POS_FLAG 0x6df47      /* the managers' distance volume is in use */
+#define SND_START_THING 0x26513   /* ProcessSounds: start a request of a thing */
+#define SND_START_OTHER 0x26089   /* ...and of no thing */
+#define SND_PLAY     0x90fe0
+
+void *snd_play_fn;
+static float start_lp;
+
+static float dist_gain(uint32_t d)
+{
+    if (d <= SND_NEAR) return 1.0f;
+    if (d >= SND_FAR) return 0.0f;
+    float r = (float)SND_NEAR / (float)d;
+    float g = r * sqrtf(r);
+    if (d > SND_FADE) g *= (float)(SND_FAR - d) / (SND_FAR - SND_FADE);
+    return g;
+}
+
+static float dist_lowpass(uint32_t d)
+{
+    if (d <= SND_NEAR) return 0;
+    float t = d >= SND_FAR ? 1.0f : (float)(d - SND_NEAR) / (SND_FAR - SND_NEAR);
+    return 16000.0f * powf(LP_FAR_HZ / 16000.0f, t);   /* even steps in pitch */
+}
+
+/* the distance volume for a request volume `base` (0..127) */
+uint32_t snd_vol(uint32_t d, uint32_t base);
+uint32_t snd_vol(uint32_t d, uint32_t base)
+{
+    base &= 0xff;
+    float g = dist_gain(d);
+    if (g <= 0) return 0;
+    int v = (int)(base * g + 0.5f);
+    return v < 1 ? 1 : v;   /* still in range: quiet, never stopped */
+}
+
+static void set_lowpass(uint32_t entry, float hz)
+{
+    if (entry) AILSDL_set_sample_lowpass((HSAMPLE)(uintptr_t)*(uint32_t *)(uintptr_t)entry, hz);
+}
+
+/* ProcessSounds' update: d, the request's volume, the request (+0 the
+ * playing SampleInfo entry, whose +0 is the AIL handle) */
+uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req);
+uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req)
+{
+    set_lowpass(*(uint32_t *)(uintptr_t)req, dist_lowpass(d));
+    if (AILSDL_trace >= 2) gw_log("snd: update at distance %u: volume %u -> %u", d, base & 0xff, snd_vol(d, base));
+    return snd_vol(d, base);
+}
+
+/* the distance from the view centre (as 0x4ed60: 15-bit wrapped steps) */
+static uint32_t thing_dist(uint32_t mgr, uint32_t thing)
+{
+    const int16_t *c = (const int16_t *)(uintptr_t)*(uint32_t *)(uintptr_t)mgr;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)thing + 7;
+    int16_t px = (int16_t)(p[0] | p[1] << 8), py = (int16_t)(p[2] | p[3] << 8);
+    int dx = (int16_t)(uint16_t)(2 * (px - c[0])) >> 1, dy = (int16_t)(uint16_t)(2 * (py - c[1])) >> 1;
+    return (uint32_t)sqrtf((float)dx * dx + (float)dy * dy);
+}
+
+uint32_t snd_start_vol(uint32_t vol, uint32_t req, uint32_t mgr);
+uint32_t snd_start_vol(uint32_t vol, uint32_t req, uint32_t mgr)
+{
+    start_lp = 0;
+    uint32_t thing = *(uint32_t *)(uintptr_t)(req + 4);
+    if (!thing || !mgr || !*(uint32_t *)(uintptr_t)mgr || !D8(SND_POS_FLAG)) return vol;
+    uint32_t d = thing_dist(mgr, thing);
+    start_lp = dist_lowpass(d);
+    uint32_t v = snd_vol(d, vol);
+    if (AILSDL_trace) gw_log("snd: start at distance %u: volume %u -> %u, low-pass %.0f Hz", d, vol & 0xff, v, start_lp);
+    return v ? v : 1;
+}
+
+void snd_started(uint32_t req, uint32_t entry);
+void snd_started(uint32_t req, uint32_t entry)
+{
+    if (start_lp > 0) set_lowpass(entry, start_lp);
+}
+
+/* overwrite `n` bytes of code at `off`, which must hold `expect` */
+static void patch(uint32_t off, const uint8_t *expect, const uint8_t *with, int n)
+{
+    uint8_t *p = CODE(off);
+    if (memcmp(p, expect, n)) gw_fatal("sound patch at %06x: unexpected code - wrong GW.EXE version?", off);
+    memcpy(p, with, n);
+}
+
+/* `pre` bytes, then call `fn`, then a short jump to `to` (all at `off`) */
+static void patch_call_jmp(uint32_t off, const uint8_t *expect, const uint8_t *pre, int npre, void *fn, uint32_t to)
+{
+    uint8_t b[16];
+    if (npre + 7 > (int)sizeof b) gw_fatal("sound patch at %06x: too long", off);
+    memcpy(b, pre, npre);
+    uint8_t *p = CODE(off);
+    int32_t rel = (int32_t)((uintptr_t)fn - (uintptr_t)(p + npre + 5));
+    b[npre] = 0xe8;
+    memcpy(b + npre + 1, &rel, 4);
+    int32_t j = (int32_t)to - (int32_t)(off + npre + 7);
+    if (j < -128 || j > 127) gw_fatal("sound patch at %06x: jump too far", off);
+    b[npre + 5] = 0xeb;
+    b[npre + 6] = (uint8_t)j;
+    patch(off, expect, b, npre + 7);
+}
+
+static void distant_sound_install(void)
+{
+    extern char wct_snd_vol[], wct_snd_vol_update[], wct_snd_start[];
+    /* ComputeVolume, after the distance: movzx edx, byte [esp+4] (the volume) */
+    static const uint8_t cv_x[] = {0x3d, 0x00, 0x1a, 0x00, 0x00, 0x7d, 0x49, 0x3d, 0x00, 0x0c, 0x00, 0x00};
+    static const uint8_t cv_p[] = {0x0f, 0xb6, 0x54, 0x24, 0x04};
+    patch_call_jmp(0x25a7f, cv_x, cv_p, sizeof cv_p, wct_snd_vol, 0x25aca);
+    /* Sound(Thing*): movzx edx, byte [esp+0x34] */
+    static const uint8_t sb_x[] = {0x3d, 0x00, 0x1a, 0x00, 0x00, 0x7d, 0x45, 0x3d, 0x00, 0x0c, 0x00, 0x00};
+    static const uint8_t sb_p[] = {0x0f, 0xb6, 0x54, 0x24, 0x34};
+    patch_call_jmp(0x26816, sb_x, sb_p, sizeof sb_p, wct_snd_vol, 0x26864);
+    /* ProcessSounds: movzx edx, byte [esi+0x11]; mov ebx, esi */
+    static const uint8_t ps_x[] = {0x3d, 0x00, 0x1a, 0x00, 0x00, 0x7d, 0x4b, 0x3d, 0x00, 0x0c, 0x00, 0x00, 0x7f};
+    static const uint8_t ps_p[] = {0x0f, 0xb6, 0x56, 0x11, 0x89, 0xf3};
+    patch_call_jmp(0x262ed, ps_x, ps_p, sizeof ps_p, wct_snd_vol_update, 0x26341);
+    /* ...and stop a sound only at volume 0 (was 10) */
+    static const uint8_t th_x[] = {0x83, 0xf8, 0x0a, 0x7e}, th_p[] = {0x83, 0xf8, 0x00, 0x7e};
+    patch(0x2635c, th_x, th_p, 4);
+    /* the start of a request */
+    snd_play_fn = CODE(SND_PLAY);
+    hook_call(SND_START_THING, wct_snd_start, SND_PLAY);
+    hook_call(SND_START_OTHER, wct_snd_start, SND_PLAY);
+}
+
 static DWORD WINAPI service_thread(LPVOID arg)
 {
     timeBeginPeriod(1);
@@ -245,6 +397,8 @@ void sound_hooks_install(void)
     hook_jump(0xb4270, wct_AILSDL_ms_clock, clk, 4);
     static const uint8_t dbg[] = {0x80, 0x3d};
     hook_jump(0x83bb0, wct_snd_debug_print, dbg, 2);
+    const char *ds = getenv("GWPORT_DISTANT_SOUND");
+    if (!(ds && ds[0] == '0')) distant_sound_install();
     HANDLE t = CreateThread(NULL, 1 << 20, service_thread, NULL, 0, NULL);
     SetThreadPriority(t, THREAD_PRIORITY_HIGHEST);
 }

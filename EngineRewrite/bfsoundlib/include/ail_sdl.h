@@ -168,7 +168,9 @@ extern int AILSDL_trace;
  * 0: backwards at -factor, not for streams), asked from the audio thread
  * with the mixer locked at its first mix after a start: quick, and no
  * AILSDL calls */
-extern float (*AILSDL_pitch_for)(HSAMPLE S);          /* 1: log sample starts and files, 2: also stream buffers */
+extern float (*AILSDL_pitch_for)(HSAMPLE S);
+/* low-pass a sample at hz (0 = off), for distant sounds; reset when it starts */
+void AILSDL_set_sample_lowpass(HSAMPLE S, float hz);          /* 1: log sample starts and files, 2: also stream buffers */
 
 /* CD music player (cd_mp3.c), mixed into the same output stream */
 int cdmp3_scan(const char *dir);                /* returns number of tracks */

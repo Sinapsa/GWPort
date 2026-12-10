@@ -307,3 +307,43 @@ _wct_vid_setup_vecs:
         WC_THUNK movie_play, 4
 
 
+
+        /* distant sounds (sound.c) */
+        WC_THUNK snd_vol, 2
+        WC_THUNK snd_vol_update, 3
+        /* replaces the call of the game's sample start (0x90fe0: EAX source,
+         * EDX id, EBX volume, ECX pan, 3 stack arguments it pops) in the
+         * sound manager, with ESI the request and EBP the manager: the
+         * volume becomes the distance volume, then the started sample gets
+         * its low-pass */
+        .globl  _wct_snd_start
+_wct_snd_start:
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %ebp
+        push    %esi
+        push    %ebx
+        cld
+        call    _snd_start_vol
+        add     $12, %esp
+        mov     %eax, %ebx
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        pushl   12(%esp)
+        pushl   12(%esp)
+        pushl   12(%esp)
+        call    *_snd_play_fn
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %eax
+        push    %esi
+        cld
+        call    _snd_started
+        add     $8, %esp
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        ret     $12
