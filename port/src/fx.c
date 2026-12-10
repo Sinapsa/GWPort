@@ -24,10 +24,10 @@
  * is seen and recomputed only in the tiles where it changed (world maps,
  * below). Scrolling and in-between pictures cost nothing there.
  *
- * Layers (fx_layers, each can be switched off: Ctrl+F1..F6 while playing,
+ * Layers (fx_layers, each can be switched off: Ctrl+F1..F5 while playing,
  * GWPORT_WATER_LAYERS = a hex mask): ripples, glints, foam crests on the
- * water, surf on the sand and specks by the sea, the foam's noise texture,
- * GOOP shine.
+ * water, the foam's noise texture, GOOP shine. (A surf layer on the sand by
+ * the sea was dropped: it cost the most and showed little.)
  *
  * GWPORT_WATER_FX=0 starts with it off (the launcher's option); F10 turns it
  * on and off while playing (hotkeys.c). */
@@ -60,7 +60,7 @@ static uint32_t last_lut[256];
 static int lut_ok;
 static int16_t sin_tab[1024];      /* sin * 4096, 1024 steps per turn */
 
-enum { L_RIPPLE = 1, L_GLINT = 2, L_FOAM = 4, L_SURF = 8, L_NOISE = 16, L_GOOP = 32, L_ALL = 63 };
+enum { L_RIPPLE = 1, L_GLINT = 2, L_FOAM = 4, L_NOISE = 8, L_GOOP = 16, L_ALL = 31 };
 static int fx_layers = L_ALL;
 static double fx_cost_ms;   /* smoothed time per picture */
 
@@ -543,7 +543,7 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     base_x = 32 * (map_fx_win_x - map_fx_win_y) + 8192 * 4;
     base_y = 16 * (map_fx_win_x + map_fx_win_y) + 4096 * 4;
 
-    int need_maps = fx_layers & (L_FOAM | L_SURF | L_GOOP);
+    int need_maps = fx_layers & (L_FOAM | L_GOOP);
     if (need_maps) maps_update(w, h);
     uint64_t freq = SDL_GetPerformanceFrequency();
     job.dst = dst; job.dst_pitch = dst_pitch; job.src = src; job.w = w; job.h = h; job.lut = lut;
@@ -572,17 +572,7 @@ static void effects_rows(int y0, int y1, int16_t *trow)
         for (int x = x0; x < w; x++) {
             uint8_t k = row[x], kind = kind_of[k];
             int wxp = base_x + x - fx_shift_x;    /* world x (positive) */
-            if (!kind) {
-                /* the sea's specks and the wet sand also get the surf */
-                if (!(maps && (fx_layers & L_SURF))) continue;
-                /* cells next to each other differ by at most 9 */
-                if (maprow_cell(mr.e0, &mr, wxp) > 4 + 9 || maprow_cell(mr.s0, &mr, wxp) >= SHORE_FAR + 9) continue;
-                if (SEA_AT(&mr, wxp) > 4) continue;
-                int sd = SHORE_AT(&mr, wxp);
-                if (sd > 0 && sd < SHORE_FAR && trow[x] == k)
-                    out[x] = foam(lut[k], sd, wxp, wy, tq);
-                continue;
-            }
+            if (!kind) continue;
             if (trow[x] != k) continue;
             int wx = wxp;
             if (kind == FX_WATER) {
@@ -653,17 +643,17 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
 double fx_cost(void);
 double fx_cost(void) { return lbScreenView.effects ? fx_cost_ms : 0; }
 
-static const char *const layer_names[6] = { "Ripples", "Glints", "Foam", "Surf", "Foam noise", "GOOP shine" };
+static const char *const layer_names[5] = { "Ripples", "Glints", "Foam", "Foam noise", "GOOP shine" };
 
-/* Ctrl+F1..F6: switch layer i (0..5); writes the notice text */
+/* Ctrl+F1..F5: switch layer i (0..4); writes the notice text */
 void fx_toggle_layer(int i, char *buf, int n);
 void fx_toggle_layer(int i, char *buf, int n)
 {
-    if (i < 0 || i > 5) return;
+    if (i < 0 || i > 4) return;
     fx_layers ^= 1 << i;
-    char st[7];
-    for (int k = 0; k < 6; k++) st[k] = fx_layers & (1 << k) ? "RGFSNP"[k] : '-';
-    st[6] = 0;
+    char st[6];
+    for (int k = 0; k < 5; k++) st[k] = fx_layers & (1 << k) ? "RGFNP"[k] : '-';
+    st[5] = 0;
     snprintf(buf, (size_t)n, "%s: %s  [%s]", layer_names[i], fx_layers & (1 << i) ? "on" : "off", st);
     gw_log("fx layers %02x", fx_layers);
 }

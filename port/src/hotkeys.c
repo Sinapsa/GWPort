@@ -8,7 +8,7 @@
  *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
  *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
  *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
- *   Ctrl+F1..F6  water layers one by one: ripples, glints, foam, surf, foam
+ *   Ctrl+F1..F5  water layers one by one: ripples, glints, foam, foam
  *           noise, GOOP shine (fx.c fx_toggle_layer), with the effects'
  *           time per picture
  *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
@@ -76,7 +76,7 @@ static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
-    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F6 && (SDL_GetModState() & SDL_KMOD_CTRL)) {
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F5 && (SDL_GetModState() & SDL_KMOD_CTRL)) {
         if (down && !repeat) {
             char b[72];
             fx_toggle_layer(sc - SDL_SCANCODE_F1, b, sizeof b);

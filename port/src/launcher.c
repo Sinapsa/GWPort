@@ -845,7 +845,7 @@ static void draw_help(void)
         {L"F8 (hold)", L"turbo: up to 4 times the game speed"},
         {L"F9", L"game speed: slow, normal, fast"},
         {L"F10", L"water and GOOP on or off"},
-        {L"Ctrl+F1…F6", L"water layers one by one (look or speed)"},
+        {L"Ctrl+F1…F5", L"water layers one by one (look or speed)"},
         {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"Mouse wheel", L"zoom the map (Modern wide)"},
         {L"Alt + Enter", L"fullscreen or window"},
