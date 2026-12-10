@@ -209,6 +209,17 @@ static void debug_keys(void)
             q += 1 + n;
             gw_log("debug wheel %d at %u ms", x, ms);
             if (lbMouseWheel) lbMouseWheel((float)x);
+        } else if (*q == 'k' && (q[1] == 'd' || q[1] == 'u') && sscanf(q + 2, "%u%n", &sc, &n) == 1) {
+            /* "kdN" / "kuN": only the press or only the release (a hold) */
+            int d = q[1] == 'd';
+            q += 2 + n;
+            gw_log("debug sdl key %u %s at %u ms", sc, d ? "down" : "up", ms);
+            SDL_Event ev;
+            SDL_zero(ev);
+            ev.type = d ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            ev.key.scancode = (SDL_Scancode)sc;
+            ev.key.down = d;
+            SDL_PushEvent(&ev);
         } else if (*q == 'k' && sscanf(q + 1, "%u%n", &sc, &n) == 1) {
             /* "kN": press and release the key with SDL scancode N as SDL
              * events, like the keyboard (the port's own keys, hotkeys.c) */

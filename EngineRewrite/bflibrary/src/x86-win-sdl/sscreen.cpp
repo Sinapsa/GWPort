@@ -619,6 +619,18 @@ TbResult LbScreenSwap(void)
         memcpy(physical_buffer, lbDisplay.WScreen, n);
     LbMouseRemove();
     LbScreenLimitFrameRate();
+    /* Above the display's refresh rate (the port's turbo key) a picture
+     * per frame would only queue up: frames sooner than 90 % of a refresh
+     * after the last picture are not shown. */
+    static uint64_t last_present;
+    uint64_t now = SDL_GetTicksNS();
+    const SDL_DisplayMode *dm = lbSdlWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(lbSdlWindow)) : NULL;
+    float hz = dm && dm->refresh_rate > 1.0f ? dm->refresh_rate : 60.0f;
+    if (lbFrameRateLimit > hz * 1.1f && now - last_present < (uint64_t)(0.9e9f / hz)) {
+        LbWindowsControl();
+        return Lb_SUCCESS;
+    }
+    last_present = now;
     LbScreenPresent();
     LbWindowsControl();
     return Lb_SUCCESS;

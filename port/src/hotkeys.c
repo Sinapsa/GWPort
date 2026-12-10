@@ -9,6 +9,8 @@
  *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
  *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
  *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
+ *   F8      turbo while held: 4 x the game speed (up to 240 turns a second;
+ *           pictures still at most at the display's rate, LbScreenSwap)
  * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
@@ -63,15 +65,40 @@ static int in_level(void)
     return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC);
 }
 
+static unsigned turbo_base;   /* the speed under the turbo; 0 = no turbo */
+static uint8_t turbo_target;  /* the game's own target speed under the turbo */
+#define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
+
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
     switch (sc) {
+    case SDL_SCANCODE_F8:
+        if (down && !turbo_base) {
+            turbo_base = lbFrameRateLimit ? lbFrameRateLimit : 60;
+            lbFrameRateLimit = turbo_base * 4;
+            /* the game's throttle would hold it at its target (63): while
+             * the key is held it aims at 250 */
+            turbo_target = D8(GAME_TARGET_TPS);
+            D8(GAME_TARGET_TPS) = 250;
+            show_notice("Turbo: %u turns a second", lbFrameRateLimit);
+        } else if (!down && turbo_base) {
+            lbFrameRateLimit = turbo_base;
+            turbo_base = 0;
+            D8(GAME_TARGET_TPS) = turbo_target;
+            notice_until = 0;
+        }
+        return 1;
     case SDL_SCANCODE_F9:
         if (down && !repeat) {
+            unsigned cur = turbo_base ? turbo_base : lbFrameRateLimit;
             int i = 0;
-            while (i < 3 && speeds[i] <= lbFrameRateLimit) i++;   /* the next faster one */
+            while (i < 3 && speeds[i] <= cur) i++;   /* the next faster one */
             if (i == 3) i = 0;
-            lbFrameRateLimit = speeds[i];
+            if (turbo_base) {
+                turbo_base = speeds[i];
+                lbFrameRateLimit = speeds[i] * 4;
+            } else
+                lbFrameRateLimit = speeds[i];
             show_notice("Game speed: %s %u", speed_names[i], speeds[i]);
         }
         return 1;

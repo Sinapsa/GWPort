@@ -832,6 +832,7 @@ static void draw_help(void)
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
         {L"F7", L"filter: sharp or EPX"},
+        {L"F8 (hold)", L"turbo: up to 4 times the game speed"},
         {L"F9", L"game speed: slow, normal, fast"},
         {L"F10", L"water and GOOP on or off"},
         {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
@@ -839,8 +840,8 @@ static void draw_help(void)
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"},
         {L"Esc", L"closes the options screen"}};
-    for (int i = 0; i < 8; i++) {
-        float y = 116 + i * 48;
+    for (int i = 0; i < 9; i++) {
+        float y = 114 + i * 44;
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
         text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);
