@@ -146,8 +146,8 @@ TbScreenView lbScreenView;
  * render target, then that is fitted to the destination with linear
  * filtering, so pixel interiors stay solid and only the seams blend. Plain
  * nearest when the scale is a whole number, plain linear when shrinking. */
-static SDL_Texture *sharp_tex[4];
-static int sharp_w[4], sharp_h[4];
+static SDL_Texture *sharp_tex[5];
+static int sharp_w[5], sharp_h[5];
 
 static bool whole(float v) { float r = SDL_roundf(v); return r >= 1.0f && SDL_fabsf(v - r) < 0.001f; }
 
@@ -178,12 +178,13 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
         }
     }
     SDL_Texture *t = sharp_tex[slot];
+    SDL_Texture *prev = SDL_GetRenderTarget(lbSdlRenderer);
     SDL_SetRenderTarget(lbSdlRenderer, t);
     SDL_SetTextureScaleMode(src, SDL_SCALEMODE_NEAREST);
     SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
     SDL_FRect is = { x0, y0, (float)iw, (float)ih }, id = { 0, 0, (float)(iw * k), (float)(ih * k) };
     SDL_RenderTexture(lbSdlRenderer, src, &is, &id);
-    SDL_SetRenderTarget(lbSdlRenderer, NULL);
+    SDL_SetRenderTarget(lbSdlRenderer, prev);
     SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     SDL_SetTextureBlendMode(t, alpha ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);
     SDL_FRect ts = { (s->x - x0) * k, (s->y - y0) * k, s->w * k, s->h * k };
@@ -255,6 +256,24 @@ static uint32_t *epx_buffer(size_t n)
 
 /* the last frame's layout, for mapping the mouse back (output pixels) */
 static SDL_FRect last_area, last_crop, last_gui;
+/* Output cap: on an output larger than CAP_W x CAP_H (a 4K screen) the
+ * picture is made at most that size (the output's shape) in cap_tex and
+ * stretched to the output at the end, so the per-pixel work (EPX, the
+ * layers) stays at 1080p. last_out_k: render pixels per window pixel of the
+ * last frame (1 without the cap). GWPORT_MAX_RES=0 turns it off. */
+#define CAP_W 1920
+#define CAP_H 1080
+static SDL_Texture *cap_tex;
+static int cap_w, cap_h;
+static float last_out_k = 1.0f;
+
+/* window coordinates -> the last frame's render coordinates */
+static void window_to_render(float wx, float wy, float *px, float *py)
+{
+    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, px, py);
+    *px *= last_out_k;
+    *py *= last_out_k;
+}
 static float last_msg_scale;   /* the message layer's scale at the last present */
 static float last_gui_scale;
 static int last_tex_w, last_tex_h, last_gui_w, last_gui_h;
@@ -293,6 +312,25 @@ void LbScreenPresent(void)
     /* the area: the whole screen fitted to the output, letterboxed */
     int ow = 0, oh = 0;
     SDL_GetCurrentRenderOutputSize(lbSdlRenderer, &ow, &oh);
+    int full_w = ow, full_h = oh;
+    float out_k = 1.0f;
+    static int cap_on = -1;
+    if (cap_on < 0) { const char *e = getenv("GWPORT_MAX_RES"); cap_on = !(e && e[0] == '0'); }
+    if (cap_on && (ow > CAP_W || oh > CAP_H)) {
+        float k = SDL_min((float)CAP_W / ow, (float)CAP_H / oh);
+        int cw = (int)SDL_roundf(ow * k), ch = (int)SDL_roundf(oh * k);
+        if (!cap_tex || cap_w != cw || cap_h != ch) {
+            if (cap_tex) SDL_DestroyTexture(cap_tex);
+            cap_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, cw, ch);
+            cap_w = cap_tex ? cw : 0;
+            cap_h = cap_tex ? ch : 0;
+        }
+        if (cap_tex && SDL_SetRenderTarget(lbSdlRenderer, cap_tex)) {
+            out_k = (float)cw / ow;
+            ow = cw;
+            oh = ch;
+        }
+    }
     float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
     float sc = SDL_min((float)ow / lw, (float)oh / lh);
     SDL_FRect area = { SDL_roundf((ow - lw * sc) / 2), SDL_roundf((oh - lh * sc) / 2),
@@ -437,6 +475,8 @@ void LbScreenPresent(void)
             float mx, my, px, py;
             SDL_GetMouseState(&mx, &my);
             SDL_RenderCoordinatesFromWindow(lbSdlRenderer, mx, my, &px, &py);
+            px *= out_k;
+            py *= out_k;
             float cs = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f) * (v->cursor_scale > 0 ? v->cursor_scale : 1.0f);
             SDL_FRect src_r = { 0, 0, (float)cw, (float)ch };
             SDL_FRect dst_r = { SDL_roundf(px + v->cursor_off_x * cs), SDL_roundf(py + v->cursor_off_y * cs),
@@ -466,6 +506,14 @@ void LbScreenPresent(void)
     last_msg_scale = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f);
     last_tex_w = w;
     last_tex_h = h;
+    last_out_k = out_k;
+    if (out_k != 1.0f) {   /* the capped picture, stretched to the output */
+        SDL_SetRenderTarget(lbSdlRenderer, NULL);
+        SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
+        SDL_RenderClear(lbSdlRenderer);
+        SDL_FRect cs = { 0, 0, (float)ow, (float)oh }, cd = { 0, 0, (float)full_w, (float)full_h };
+        draw_sharp(4, cap_tex, &cs, &cd, false);
+    }
     SDL_RenderPresent(lbSdlRenderer);
     if (moved) lb_sdl_mouse_refresh();
     if (lbScreenAfterPresent) lbScreenAfterPresent();
@@ -485,7 +533,7 @@ extern "C" int LbScreenPointerToMsg(long *x, long *y)
     float wx, wy, px, py;
     if (!lbSdlRenderer || last_msg_scale <= 0) return 0;
     SDL_GetMouseState(&wx, &wy);
-    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &px, &py);
+    window_to_render(wx, wy, &px, &py);
     *x = (long)SDL_floorf((px - last_area.x) / last_msg_scale);
     *y = (long)SDL_floorf((py - last_area.y) / last_msg_scale);
     return 1;
@@ -494,7 +542,7 @@ extern "C" int LbScreenPointerToMsg(long *x, long *y)
 int lb_sdl_window_to_screen(float wx, float wy, long *x, long *y, int layer)
 {
     float px, py;
-    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &px, &py);
+    window_to_render(wx, wy, &px, &py);
     if (last_gui_w > 0 && layer != LB_SDL_LAYER_MAP) {
         long gx = (long)SDL_floorf((px - last_gui.x) / last_gui_scale);
         long gy = (long)SDL_floorf((py - last_gui.y) / last_gui_scale);
