@@ -9,6 +9,22 @@
 #define MAX_HANDLES 64
 
 static HANDLE handles[MAX_HANDLES];
+/* DATA\TEXT.DAT (the English texts: NUL-separated strings, numbered by
+ * their order) is changed as it is read: the level-complete message says
+ * Enter, the key's name on today's keyboards (GOALS "GUI"). Same length,
+ * so no entry moves. */
+static uint8_t is_text_dat[MAX_HANDLES];
+
+static void text_dat_edit(uint8_t *p, DWORD n)
+{
+    static const char from[] = "LEVEL COMPLETE. PRESS RETURN", to[] = "LEVEL COMPLETE. PRESS ENTER.";
+    const DWORD k = sizeof from - 1;
+    for (DWORD i = 0; i + k <= n; i++)
+        if (p[i] == 'L' && !memcmp(p + i, from, k)) {
+            memcpy(p + i, to, k);
+            gw_log("text.dat: \"%s\" -> \"%s\"", from, to);
+        }
+}
 static uint32_t dta;                /* flat address of the Disk Transfer Area */
 static HANDLE find_handle = INVALID_HANDLE_VALUE;
 static uint32_t pm_vectors[256];    /* protected-mode interrupt handlers set by the game */
@@ -293,6 +309,8 @@ int dos_int21(CONTEXT *c)
         }
         int fd = alloc_handle(h);
         if (fd < 0) { fail(c, 4); return 1; }
+        size_t pl = strlen(path);
+        is_text_dat[fd] = pl >= 8 && !_stricmp(path + pl - 8, "text.dat") && (pl == 8 || path[pl - 9] == '\\' || path[pl - 9] == '/');
         set_ax(c, (uint16_t)fd);
         return 1;
     }
@@ -319,6 +337,8 @@ int dos_int21(CONTEXT *c)
         else
             ok = WriteFile(handles[fd], (void *)(uintptr_t)c->Edx, c->Ecx, &done, NULL);
         if (!ok) { fail(c, 5); return 1; }
+        if (AH(c) == 0x3F && is_text_dat[fd])
+            text_dat_edit((uint8_t *)(uintptr_t)c->Edx, done);
         c->Eax = done;
         return 1;
     }
