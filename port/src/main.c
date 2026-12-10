@@ -113,7 +113,7 @@ static void setup_runtime(int argc, char **argv)
     snprintf(cmdline, sizeof(cmdline), " -k");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) { i++; continue; }
-        if (!strcmp(argv[i], "--launcher")) continue;   /* ours too: GW.EXE quits on it */
+        if (!strcmp(argv[i], "--launcher") || !strcmp(argv[i], "--debug")) continue;   /* ours: GW.EXE quits on them */
         strncat(cmdline, " ", sizeof(cmdline) - strlen(cmdline) - 1);
         strncat(cmdline, argv[i], sizeof(cmdline) - strlen(cmdline) - 1);
     }
@@ -145,6 +145,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir = argv[i + 1];
         if (!strcmp(argv[i], "--launcher")) force_launcher = 1;
+        if (!strcmp(argv[i], "--debug")) _putenv("GWPORT_DEBUG=1");   /* hotkeys.c: cheat mode on */
     }
     /* Started like a player would (no --game-dir): the settings come from
      * gwport.ini and the launcher shows first, unless it was turned off and

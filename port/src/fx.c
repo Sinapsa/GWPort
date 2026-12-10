@@ -14,7 +14,8 @@
  * gives it that hue. The phase is anchored to the world through the view's
  * scroll, so the waves stay put on the sea while the camera moves.
  *
- * GWPORT_WATER_FX=0 turns it off (the launcher's Effects page). */
+ * GWPORT_WATER_FX=0 starts with it off (the launcher's option); F10 turns it
+ * on and off while playing (hotkeys.c). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,11 +175,23 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
     }
 }
 
+static int fx_on;
+
+int fx_enabled(void);
+int fx_enabled(void) { return fx_on; }
+
+void fx_set_enabled(int on);
+void fx_set_enabled(int on)
+{
+    fx_on = on != 0;
+    anchored = 0;
+    lbScreenView.effects = fx_on ? effects : NULL;
+}
+
 void fx_install(void);
 void fx_install(void)
 {
-    const char *e = getenv("GWPORT_WATER_FX");
-    if (e && e[0] == '0') return;
     for (int i = 0; i < 1024; i++) sin_tab[i] = (int16_t)(sin(i * (2.0 * 3.14159265358979323846 / 1024.0)) * 4096.0);
-    lbScreenView.effects = effects;
+    const char *e = getenv("GWPORT_WATER_FX");
+    fx_set_enabled(!(e && e[0] == '0'));
 }

@@ -1,0 +1,153 @@
+/* Keys for the port (not the game's), the short notices they show, and the
+ * debug overlay.
+ *
+ * Keys (taken through lbKeyHook before the game sees them):
+ *   F9      game speed: Slow 30 / Normal 45 / Fast 60 turns per second (the
+ *           frame cap, lbFrameRateLimit: the game runs one turn per frame)
+ *   F10     water and GOOP effects on / off (fx.c)
+ *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
+ *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
+ *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
+ * F2 is the game's own (0x6185b); F7 is kept for the graphics filters.
+ * Changes last for the session; the launcher keeps the saved settings.
+ *
+ * The overlay is the text at the top right (lbScreenView.overlay): a notice
+ * for 2.5 s after a key, else, while the v1.1 cheat mode is on (typing
+ * SALMONAXE on the mission screen sets runFlags bit 0x10 at data 0x17661,
+ * 0x54cb0), the frame rate, the game speed and the map zoom.
+ * --debug (GWPORT_DEBUG=1) keeps that bit set from the start. */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <SDL3/SDL.h>
+
+#include "er.h"
+#include "game.h"
+#include "trap.h"
+
+#define RUN_FLAGS_1   0x17661   /* runFlags, second byte */
+#define CHEAT_BIT     0x10      /* set by SALMONAXE */
+#define TURN_COUNTER  0x17472
+#define CURRENT_IFC   0x157e8
+#define PENDING_IFC   0x157ec
+#define IFC_LEVEL     0x85e9a
+
+extern int32_t map_scroll_speed;   /* ER mapdisp.cpp: 0 slow, 1 medium, 2 fast */
+int fx_enabled(void);
+void fx_set_enabled(int on);
+int zoom_info(char *buf, int n);
+
+static const unsigned speeds[3] = { 30, 45, 60 };
+static const char *const speed_names[3] = { "Slow", "Normal", "Fast" };
+static const char *const scroll_names[3] = { "slow", "medium", "fast" };
+
+static char notice[80];
+static uint64_t notice_until;
+static int debug_mode = -1;
+
+static void show_notice(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(notice, sizeof notice, fmt, ap);
+    va_end(ap);
+    notice_until = SDL_GetTicks() + 2500;
+    gw_log("hotkey: %s", notice);
+}
+
+static int in_level(void)
+{
+    return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC);
+}
+
+static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
+{
+    switch (sc) {
+    case SDL_SCANCODE_F9:
+        if (down && !repeat) {
+            int i = 0;
+            while (i < 3 && speeds[i] <= lbFrameRateLimit) i++;   /* the next faster one */
+            if (i == 3) i = 0;
+            lbFrameRateLimit = speeds[i];
+            show_notice("Game speed: %s %u", speed_names[i], speeds[i]);
+        }
+        return 1;
+    case SDL_SCANCODE_F10:
+        if (down && !repeat) {
+            fx_set_enabled(!fx_enabled());
+            show_notice("Water and GOOP: %s", fx_enabled() ? "on" : "off");
+        }
+        return 1;
+    case SDL_SCANCODE_EQUALS: case SDL_SCANCODE_KP_PLUS:
+    case SDL_SCANCODE_MINUS: case SDL_SCANCODE_KP_MINUS: {
+        if (!in_level()) return 0;
+        if (down) {
+            int up = sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS;
+            int s = map_scroll_speed + (up ? 1 : -1);
+            if (s < 0) s = 0;
+            if (s > 2) s = 2;
+            map_scroll_speed = s;
+            show_notice("Scroll speed: %s", scroll_names[s]);
+        }
+        return 1;
+    }
+    }
+    return 0;
+}
+
+/* LbInputPoll: --debug keeps the cheat mode on (the game clears runFlags
+ * at start, so it is set again on every poll) */
+void hotkeys_poll(void);
+void hotkeys_poll(void)
+{
+    if (debug_mode < 0) {
+        const char *e = getenv("GWPORT_DEBUG");
+        debug_mode = e && e[0] && e[0] != '0';
+        if (debug_mode) gw_log("debug mode: the cheat mode (SALMONAXE) is on from the start");
+    }
+    if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
+}
+
+/* before every present: the overlay text */
+void hotkeys_overlay(void);
+void hotkeys_overlay(void)
+{
+    static char text[160];
+    static uint64_t t0;
+    static unsigned presents, fps, tps;
+    static uint32_t turn0;
+    uint64_t now = SDL_GetTicks();
+    uint32_t turn = D32(TURN_COUNTER);
+    presents++;
+    if (!t0) { t0 = now; turn0 = turn; }
+    if (now - t0 >= 1000) {
+        fps = (unsigned)(presents * 1000 / (now - t0));
+        tps = (unsigned)((uint32_t)(turn - turn0) * 1000 / (now - t0));
+        if (tps > 1000) tps = 0;   /* the counter was reset (new level, load) */
+        presents = 0;
+        t0 = now;
+        turn0 = turn;
+    }
+    if (now < notice_until) {
+        lbScreenView.overlay = notice;
+        return;
+    }
+    if (!(D8(RUN_FLAGS_1) & CHEAT_BIT)) {
+        lbScreenView.overlay = NULL;
+        return;
+    }
+    int n = snprintf(text, sizeof text, "%u fps  %u/%u tps  scroll %s", fps, tps, lbFrameRateLimit,
+                     scroll_names[map_scroll_speed < 0 || map_scroll_speed > 2 ? 2 : map_scroll_speed]);
+    char z[64];
+    if (zoom_info(z, sizeof z) && n > 0 && n < (int)sizeof text)
+        snprintf(text + n, sizeof text - (size_t)n, "  %s", z);
+    lbScreenView.overlay = text;
+}
+
+void hotkeys_install(void);
+void hotkeys_install(void)
+{
+    lbKeyHook = key_hook;
+}

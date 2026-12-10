@@ -344,6 +344,11 @@ void MapDisplay::ForceRedraw()
  * pointer touches a screen edge (isometric: up = -x -y, right = +x -y).
  * Moves win (wrapping at 128 tiles), moves the view in the b_screen torus
  * and draws the uncovered edge. Returns true when it scrolled. */
+/* Port addition: scroll speed. 2 = fast (one step every turn, as v1.1),
+ * 1 = medium (two turns of three), 0 = slow (every second turn). A turn
+ * that is skipped is handled like a turn without a scroll key. */
+extern "C" { SLONG map_scroll_speed = 2; }
+
 BBOOL MapDisplay::ScrollHandler()
 {
     static const XY dir_step[8] = {
@@ -363,6 +368,12 @@ BBOOL MapDisplay::ScrollHandler()
         if (dy < -1) dy = -1; else if (dy > 1) dy = 1;
     }
     int dir = 8;
+    static unsigned skip_count;
+    if ((dx != 0 || dy != 0) && map_scroll_speed < 2) {
+        unsigned n = skip_count++;
+        if (map_scroll_speed == 1 ? n % 3 == 2 : n % 2 == 1)
+            dx = dy = 0;
+    }
     if (dx != 0 || dy != 0) {
         for (dir = 0; dir < 8; dir++)
             if (dir_step[dir].x == dx && dir_step[dir].y == dy)

@@ -36,6 +36,10 @@ TbResult LbWindowsControl(void);
  * the window is not focused). Scroll Lock toggles it. Default on. */
 extern TbBool lbMouseGrab;
 void LbMouseSetGrab(TbBool grab);
+/** Keys for the host (shortcuts that are not the game's): called with the
+ * SDL scancode for every key press and release before the game sees it;
+ * nonzero = the key is used up and the game does not get it. NULL = none. */
+extern TbBool (*lbKeyHook)(int sdl_scancode, TbBool down, TbBool repeat);
 
 /** Called at the start of every LbWindowsControl(), before events. */
 void LbInputPoll(void);

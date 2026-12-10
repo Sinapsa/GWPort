@@ -209,6 +209,19 @@ static void debug_keys(void)
             q += 1 + n;
             gw_log("debug wheel %d at %u ms", x, ms);
             if (lbMouseWheel) lbMouseWheel((float)x);
+        } else if (*q == 'k' && sscanf(q + 1, "%u%n", &sc, &n) == 1) {
+            /* "kN": press and release the key with SDL scancode N as SDL
+             * events, like the keyboard (the port's own keys, hotkeys.c) */
+            q += 1 + n;
+            gw_log("debug sdl key %u at %u ms", sc, ms);
+            for (int d = 1; d >= 0; d--) {
+                SDL_Event ev;
+                SDL_zero(ev);
+                ev.type = d ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                ev.key.scancode = (SDL_Scancode)sc;
+                ev.key.down = d;
+                SDL_PushEvent(&ev);
+            }
         } else if ((*q == 'g' || *q == 'v') && sscanf(q + 1, "%d.%d.%u%n", &x, &y, &sc, &n) == 3) {
             glide_window = *q == 'v';
             q += 1 + n;
@@ -303,6 +316,8 @@ void LbInputPoll(void)
     debug_keys();
     extern void vid_autoload_poll(void);
     vid_autoload_poll();
+    extern void hotkeys_poll(void);
+    hotkeys_poll();
 }
 
 /* ---------------------------------------------------------------- mouse */

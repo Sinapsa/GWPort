@@ -121,6 +121,7 @@ static unsigned char key_ascii(SDL_Keycode key, unsigned int code)
 }
 
 TbBool lbMouseGrab = true;
+TbBool (*lbKeyHook)(int sdl_scancode, TbBool down, TbBool repeat);
 
 void LbMouseSetGrab(TbBool grab)
 {
@@ -149,6 +150,8 @@ TbResult LbWindowsControl(void)
                 if (down && !ev.key.repeat) LbMouseSetGrab(!lbMouseGrab);
                 break;
             }
+            if (lbKeyHook && lbKeyHook((int)ev.key.scancode, down, ev.key.repeat))
+                break;
             unsigned int code = set1_code(ev.key.scancode);
             if (code) LbInputKey(code, down, down ? key_ascii(ev.key.key, code) : 0);
             break;

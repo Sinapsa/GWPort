@@ -58,6 +58,7 @@ void LbPaletteSetEntry(int index, unsigned char r, unsigned char g, unsigned cha
 /* bfwindows.h */
 int LbWindowsControl(void);
 extern unsigned char lbMouseGrab; /* TbBool */
+extern unsigned char (*lbKeyHook)(int sdl_scancode, unsigned char down, unsigned char repeat); /* TbBool */
 
 /* lbDisplay fields (TbDisplayStruct at data 0x9ca58) */
 #define LB_SCREEN_MODE_INFO 0x7bac  /* TbScreenModeInfo[], 38 bytes each */

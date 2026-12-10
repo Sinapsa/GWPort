@@ -268,6 +268,8 @@ static void before_present(void)
     debug_watch();
     window_end();
     zoom_before_present();
+    extern void hotkeys_overlay(void);
+    hotkeys_overlay();
 }
 
 /* The game's own blitters to the VGA window: run with the window mapped,
@@ -702,6 +704,8 @@ void video_hooks_install(void)
     zoom_install();
     void fx_install(void);
     fx_install();   /* water and GOOP (fx.c) */
+    void hotkeys_install(void);
+    hotkeys_install();   /* F9, F10, + / - (hotkeys.c) */
 
     /* VGA window emulation */
     extern char wct_vid_vesa_set_page[];

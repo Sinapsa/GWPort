@@ -328,6 +328,17 @@ void zoom_after_map(void)
         memcpy(snap + y * GUI_W, ws + y * w, GUI_W);
 }
 
+/* For the debug overlay (hotkeys.c): the zoom shown now (rows of the
+ * 540-row base scale on screen), the step it is heading to and the canvas.
+ * 0 outside a modern-mode level. */
+int zoom_info(char *buf, int n);
+int zoom_info(char *buf, int n)
+{
+    if (!level_active || mode != MODE_MODERN || ch <= 0) return 0;
+    snprintf(buf, (size_t)n, "zoom %.2fx -> %.2fx  canvas %dx%d", BASE_ROWS / ch, steps[target], canvas_w, canvas_h);
+    return 1;
+}
+
 /* lbScreenBeforePresent: animate the crop, build the GUI mask */
 void zoom_before_present(void)
 {
@@ -352,20 +363,6 @@ void zoom_before_present(void)
         }
     }
     TbScreenView *v = &lbScreenView;
-    /* debug: the zoom shown now (rows of the 540-row base scale on screen)
-     * and the step it is heading to; GWPORT_ZOOMINFO=0 hides it */
-    static int show_info = -1;
-    static char info[64];
-    if (show_info < 0) {
-        const char *e = getenv("GWPORT_ZOOMINFO");
-        show_info = !(e && *e == '0');
-    }
-    if (show_info) {
-        snprintf(info, sizeof info, "zoom %.2fx -> %.2fx  canvas %dx%d", BASE_ROWS / ch, steps[target],
-                 canvas_w, canvas_h);
-        v->overlay = info;
-    } else
-        v->overlay = NULL;
     /* the cursor layer: the game's cursor bitmap, at the window's pointer */
     const uint8_t *spr = (const uint8_t *)(uintptr_t)D32(CURSOR_SPRITE);
     if (cursor_layer_on() && spr) {
