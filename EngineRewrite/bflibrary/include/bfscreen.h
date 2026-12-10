@@ -267,6 +267,10 @@ extern TbScreenView lbScreenView;
 /** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
  * (Scale2x first, when the output is at least 2x). */
 extern int lbScreenFilter;
+/** Port addition: runs fn(ctx, item, thread) for items 0..items-1 on
+ * several cores and returns when all are done (thread 0..15, 0 the
+ * caller). NULL: LbScreenPresent does its work on one core. */
+extern void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
 
 /** Mouse wheel (SDL units, positive = away from the user); NULL = ignored. */
 extern void (*lbMouseWheel)(float dy);

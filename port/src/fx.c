@@ -41,6 +41,7 @@
 #include "er.h"
 #include "game.h"
 #include "trap.h"
+#include "pool.h"
 
 #define CURRENT_IFC 0x157e8
 #define PENDING_IFC 0x157ec
@@ -57,6 +58,7 @@ enum { FX_NONE, FX_WATER, FX_GOOP };
 static uint8_t kind_of[256];
 static uint8_t is_land[256];      /* for the shore: not sea-like (bluish) and not the black void */
 static uint32_t last_lut[256];
+static unsigned lut_gen, maps_gen;   /* change counters, for the picture cache */
 static int lut_ok;
 static int16_t sin_tab[1024];      /* sin * 4096, 1024 steps per turn */
 
@@ -71,6 +73,7 @@ static void classify(const uint32_t *lut)
     if (lut_ok && !memcmp(last_lut, lut, sizeof last_lut)) return;
     memcpy(last_lut, lut, sizeof last_lut);
     lut_ok = 1;
+    lut_gen++;
     for (int k = 0; k < 256; k++) {
         int r = (lut[k] >> 16) & 255, g = (lut[k] >> 8) & 255, b = lut[k] & 255;
         uint8_t t = FX_NONE;
@@ -163,15 +166,13 @@ static inline uint32_t scale_rgb(uint32_t p, int q)   /* q / 4096 */
 #define TILES_Y (WM_H / TILE)
 #define MARGIN 13
 #define CAP 48
-#define TILE_BUDGET 96
+#define TILE_BUDGET 256
 #define SHORE_FAR 24   /* half pixels: 12 px */
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 static uint8_t *wcls, *wshore, *wsea;
 static uint8_t tile_dirty[TILES_X * TILES_Y];
-static uint16_t dirty_list[TILES_X * TILES_Y];
-static int dirty_n;
-static int16_t *trow;
-static size_t trow_n;
+static uint16_t dirty_list[TILES_X * TILES_Y];   /* this frame's tiles to update */
+static int dirty_n, dirty_scan;
 static int maps_key[3];      /* canvas w, h, left: a new canvas starts the maps again */
 static int maps_valid;       /* the maps hold this level */
 static uint32_t classified_frame;
@@ -225,16 +226,13 @@ static inline size_t map_index(int X, int Y)
     return (size_t)row * WM_W + (size_t)((X + xo) & (WM_W - 1));
 }
 
+/* flags only (several threads may mark at once); maps_update collects */
 static void mark_dirty(int X, int Y)
 {
     int row, xo;
     map_row(Y, &row, &xo);
     int tx = ((X + xo) & (WM_W - 1)) / TILE, ty = row / TILE;
-    int t = ty * TILES_X + tx;
-    if (!tile_dirty[t]) {
-        tile_dirty[t] = 1;
-        dirty_list[dirty_n++] = (uint16_t)t;
-    }
+    tile_dirty[ty * TILES_X + tx] = 1;
 }
 
 static int maps_alloc(void)
@@ -259,14 +257,13 @@ static void maps_clear(void)
     memset(wshore, 255, n);
     memset(wsea, 255, n);
     memset(tile_dirty, 0, sizeof tile_dirty);
-    dirty_n = 0;
 }
 
 /* recompute the distances of one tile */
 static void tile_update(int t)
 {
     enum { R = TILE + 2 * MARGIN };
-    static uint8_t cls[R * R], land[R * R], sea[R * R];
+    uint8_t cls[R * R], land[R * R], sea[R * R];   /* per thread */
     int X0 = (t % TILES_X) * TILE - MARGIN, Y0 = (t / TILES_X) * TILE - MARGIN;
     for (int y = 0; y < R; y++)
         for (int x = 0; x < R; x++) cls[y * R + x] = wcls[map_index(X0 + x, Y0 + y)];
@@ -300,6 +297,41 @@ static int base_x, base_y;
 
 /* classify the visible terrain at half resolution (frame coordinates, once
  * per game frame), mark what changed, recompute some dirty tiles */
+/* the pool's jobs (below) */
+enum { JOB_ROWS, JOB_CLASSIFY, JOB_TILES };
+static int pool_run(int kind, int items);
+static int cls_w, cls_h;
+
+/* classify frame rows 32 b .. 32 b + 31 (every other one) into wcls */
+static void classify_band(int b, int16_t *trow)
+{
+    int w = cls_w;
+    int y1 = (b + 1) * 32 < cls_h ? (b + 1) * 32 : cls_h;
+    for (int y = b * 32 + (base_y & 1); y < y1; y += 2) {
+        terrain_row(y, trow, w);
+        int Y = (base_y + y) >> 1, row, xo;
+        map_row(Y, &row, &xo);
+        uint8_t *c = wcls + (size_t)row * WM_W;
+        for (int x = (base_x & 1); x < w; x += 2) {
+            int tv = trow[x];
+            if (tv < 0) continue;   /* nothing drawn there: keep what was seen */
+            uint8_t k = is_land[tv] ? 1 : kind_of[tv] == FX_WATER ? 2 : 0;
+            int X = (base_x + x) >> 1;
+            uint8_t *p = c + ((X + xo) & (WM_W - 1));
+            if (*p != k) {
+                *p = k;
+                mark_dirty(X - MARGIN, Y - MARGIN);
+                mark_dirty(X + MARGIN, Y - MARGIN);
+                mark_dirty(X - MARGIN, Y + MARGIN);
+                mark_dirty(X + MARGIN, Y + MARGIN);
+            }
+        }
+    }
+}
+
+/* classify the visible terrain at half resolution (frame coordinates, once
+ * per game frame), mark what changed, recompute some dirty tiles; both on
+ * all cores */
 static void maps_update(int w, int h)
 {
     if (!maps_alloc()) return;
@@ -307,6 +339,7 @@ static void maps_update(int w, int h)
     if (!maps_valid || memcmp(key, maps_key, sizeof key)) {
         memcpy(maps_key, key, sizeof key);
         maps_clear();
+        maps_gen++;
         maps_valid = 1;
         classified_frame = map_fx_frame - 1;
     }
@@ -314,38 +347,25 @@ static void maps_update(int w, int h)
         classified_frame = map_fx_frame;
         int sxs = fx_shift_x, sys = fx_shift_y;
         fx_shift_x = fx_shift_y = 0;   /* the frame itself */
-        for (int y = (base_y & 1); y < h; y += 2) {
-            terrain_row(y, trow, w);
-            int Y = (base_y + y) >> 1, row, xo;
-            map_row(Y, &row, &xo);
-            uint8_t *c = wcls + (size_t)row * WM_W;
-            int x0 = (base_x & 1);
-            for (int x = x0; x < w; x += 2) {
-                int tv = trow[x];
-                uint8_t k = tv < 0 ? 0 : is_land[tv] ? 1 : kind_of[tv] == FX_WATER ? 2 : 0;
-                if (tv < 0) continue;   /* nothing drawn there: keep what was seen */
-                int X = (base_x + x) >> 1;
-                uint8_t *p = c + ((X + xo) & (WM_W - 1));
-                if (*p != k) {
-                    *p = k;
-                    mark_dirty(X - MARGIN, Y - MARGIN);
-                    mark_dirty(X + MARGIN, Y - MARGIN);
-                    mark_dirty(X - MARGIN, Y + MARGIN);
-                    mark_dirty(X + MARGIN, Y + MARGIN);
-                }
-            }
-        }
+        cls_w = w;
+        cls_h = h;
+        pool_run(JOB_CLASSIFY, (h + 31) / 32);
         fx_shift_x = sxs;
         fx_shift_y = sys;
     }
-    /* the oldest dirty tiles first */
-    int n = dirty_n < TILE_BUDGET ? dirty_n : TILE_BUDGET;
-    for (int i = 0; i < n; i++) {
-        tile_update(dirty_list[i]);
-        tile_dirty[dirty_list[i]] = 0;
+    /* up to TILE_BUDGET dirty tiles, going round the map */
+    dirty_n = 0;
+    for (int i = 0; i < TILES_X * TILES_Y && dirty_n < TILE_BUDGET; i++) {
+        int t = (dirty_scan + i) & (TILES_X * TILES_Y - 1);
+        if (tile_dirty[t]) {
+            tile_dirty[t] = 0;
+            dirty_list[dirty_n++] = (uint16_t)t;
+        }
     }
-    memmove(dirty_list, dirty_list + n, (size_t)(dirty_n - n) * sizeof *dirty_list);
-    dirty_n -= n;
+    if (!dirty_n) return;
+    dirty_scan = (dirty_list[dirty_n - 1] + 1) & (TILES_X * TILES_Y - 1);
+    pool_run(JOB_TILES, dirty_n);
+    maps_gen++;
 }
 
 /* reading the maps along a screen row: the distance at world x, averaged
@@ -440,82 +460,79 @@ static uint32_t foam(uint32_t p, int sd, int wx, int wy, int tq)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-/* The pixel loop runs on several threads, a band of rows at a time: the
- * smooth option shows up to 120 pictures a second and each gets the
- * effects. Everything the loop reads is set before and not changed while
- * it runs. */
+/* The pixel loop, the classification and the tile updates run on all cores
+ * (pool.c), the loop a band of rows at a time: the smooth option shows up
+ * to 120 pictures a second and each gets the effects. Everything a job
+ * reads is set before and not changed while it runs. */
 static struct {
     uint32_t *dst; int dst_pitch; const unsigned char *src; int w, h; const uint32_t *lut;
     int maps, tq;
+    /* the picture cache: the last finished picture (c_old, 32-bit) and its
+     * source (s_old); a row of this picture whose source equals the old
+     * one moved by (ox, oy) is copied, the rest computed */
+    int reuse, ox, oy;
+    uint32_t *c_old, *c_new;
+    uint8_t *s_old, *s_new;
 } job;
 static void effects_rows(int y0, int y1, int16_t *trow);
 #define BAND 16
-#define MAX_WORKERS 15
-static int n_workers;
-static SDL_Semaphore *go_sem, *done_sem;
-static SDL_AtomicInt next_band;
-static int16_t *worker_row[MAX_WORKERS + 1];
+static int16_t *worker_row[POOL_MAX];
 static int worker_row_n;
 
-static void take_bands(int16_t *trow)
+static void fx_item(void *ctx, int b, int thread)
 {
-    for (;;) {
-        int b = SDL_AddAtomicInt(&next_band, 1);
+    int kind = (int)(intptr_t)ctx;
+    int16_t *trow = worker_row[thread];
+    if (kind == JOB_ROWS) {
         int y0 = b * BAND;
-        if (y0 >= job.h) break;
         effects_rows(y0, y0 + BAND < job.h ? y0 + BAND : job.h, trow);
-    }
+    } else if (kind == JOB_CLASSIFY)
+        classify_band(b, trow);
+    else
+        tile_update(dirty_list[b]);
 }
 
-static int SDLCALL worker(void *arg)
+/* run a job of items on all cores (pool.c); 0 when it could not */
+static int pool_run(int kind, int items)
 {
-    int i = (int)(intptr_t)arg;
-    for (;;) {
-        SDL_WaitSemaphore(go_sem);
-        take_bands(worker_row[i]);
-        SDL_SignalSemaphore(done_sem);
-    }
-    return 0;
-}
-
-static void pool_start(void)
-{
-    static int tried;
-    if (tried) return;
-    tried = 1;
-    const char *e = getenv("GWPORT_FX_THREADS");   /* the total, 1 = no helpers */
-    int n = e && *e ? atoi(e) : SDL_GetNumLogicalCPUCores();
-    if (n > MAX_WORKERS + 1) n = MAX_WORKERS + 1;
-    if (n < 1) n = 1;
-    go_sem = SDL_CreateSemaphore(0);
-    done_sem = SDL_CreateSemaphore(0);
-    if (!go_sem || !done_sem) return;
-    for (int i = 1; i < n; i++) {
-        if (!SDL_CreateThread(worker, "fx", (void *)(intptr_t)i)) break;
-        n_workers++;
-    }
-    gw_log("fx: %d threads", n_workers + 1);
-}
-
-static void run_rows(void)
-{
-    pool_start();
-    if ((size_t)job.w > (size_t)worker_row_n) {
-        for (int i = 0; i <= MAX_WORKERS; i++) {
+    int w = fw;
+    if ((size_t)w > (size_t)worker_row_n) {
+        for (int i = 0; i < POOL_MAX; i++) {
             free(worker_row[i]);
-            worker_row[i] = malloc((size_t)job.w * sizeof(int16_t));
-            if (!worker_row[i]) { worker_row_n = 0; return; }
+            worker_row[i] = malloc((size_t)w * sizeof(int16_t));
+            if (!worker_row[i]) { worker_row_n = 0; return 0; }
         }
-        worker_row_n = job.w;
+        worker_row_n = w;
     }
-    SDL_SetAtomicInt(&next_band, 0);
-    for (int i = 0; i < n_workers; i++) SDL_SignalSemaphore(go_sem);
-    take_bands(worker_row[0]);
-    for (int i = 0; i < n_workers; i++) SDL_WaitSemaphore(done_sem);
+    pool_for(items, fx_item, (void *)(intptr_t)kind);
+    return 1;
+}
+
+/* the picture cache (two of each: last and new) */
+static uint32_t *cache_c[2];
+static uint8_t *cache_s[2];
+static size_t cache_n;
+static int cache_cur, cache_valid, cache_key[8], cache_org_x, cache_org_y;
+
+static int cache_alloc(int w, int h)
+{
+    size_t n = (size_t)w * h;
+    if (n <= cache_n) return 1;
+    for (int i = 0; i < 2; i++) {
+        free(cache_c[i]); free(cache_s[i]);
+        cache_c[i] = malloc(n * 4);
+        cache_s[i] = malloc(n);
+        if (!cache_c[i] || !cache_s[i]) { cache_n = 0; cache_valid = 0; return 0; }
+    }
+    cache_n = n;
+    cache_valid = 0;
+    return 1;
 }
 
 static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut)
 {
+    int was_valid = cache_valid;
+    cache_valid = 0;   /* set again when this picture is finished */
     if (D32(CURRENT_IFC) != g_data_base + IFC_LEVEL || D32(PENDING_IFC) || !map_fx_frame) {
         maps_valid = 0;   /* a new level starts them again */
         return;
@@ -530,12 +547,6 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     fw = w;
     fh = h;
 
-    if ((size_t)w > trow_n) {
-        free(trow);
-        trow = malloc((size_t)w * sizeof *trow);
-        trow_n = trow ? (size_t)w : 0;
-        if (!trow) return;
-    }
     if (!fx_layers) return;
     classify(lut);
     /* world position of frame pixel (0, 0), kept positive (multiples of the
@@ -548,28 +559,37 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     uint64_t freq = SDL_GetPerformanceFrequency();
     job.dst = dst; job.dst_pitch = dst_pitch; job.src = src; job.w = w; job.h = h; job.lut = lut;
     job.maps = need_maps && wcls != NULL;
-    job.tq = (int)((SDL_GetPerformanceCounter() % (freq * 4096u)) * 64u / freq);   /* 64 steps a second */
-    run_rows();
+    /* 64 steps a second, shown 32 times a second: pictures in between can
+     * be copied from the last one */
+    job.tq = (int)((SDL_GetPerformanceCounter() % (freq * 4096u)) * 64u / freq) & ~1;
+    if (!cache_alloc(w, h)) return;
+    int org_x = base_x - fx_shift_x, org_y = base_y - fx_shift_y;
+    int key[8] = { w, h, left, (int)(uintptr_t)band, (int)lut_gen, (int)maps_gen, fx_layers | job.maps << 8, job.tq };
+    job.ox = org_x - cache_org_x;
+    job.oy = org_y - cache_org_y;
+    job.reuse = was_valid && !memcmp(key, cache_key, sizeof key) && abs(job.ox) < w && abs(job.oy) < h;
+    memcpy(cache_key, key, sizeof key);
+    cache_org_x = org_x;
+    cache_org_y = org_y;
+    job.c_old = cache_c[cache_cur]; job.s_old = cache_s[cache_cur];
+    cache_cur ^= 1;
+    job.c_new = cache_c[cache_cur]; job.s_new = cache_s[cache_cur];
+    cache_valid = pool_run(JOB_ROWS, (h + BAND - 1) / BAND);
 }
 
 
 /* rows y0..y1-1 of the job; trow is this thread's terrain row */
-static void effects_rows(int y0, int y1, int16_t *trow)
+/* the effects on picture row y, columns xa..xb-1 (all in the map part),
+ * into crow (already lut[] of the source) */
+static void effects_span(int y, int xa, int xb, uint32_t *crow, const int16_t *trow, const MapRow *mrp)
 {
-    uint32_t *dst = job.dst;
-    int dst_pitch = job.dst_pitch, w = job.w, h = job.h, maps = job.maps, tq = job.tq;
+    int w = job.w, h = job.h, maps = job.maps, tq = job.tq;
     const unsigned char *src = job.src;
     const uint32_t *lut = job.lut;
-    for (int y = y0; y < y1; y++) {
-        const uint8_t *row = src + (size_t)y * w;
-        uint32_t *out = (uint32_t *)((uint8_t *)dst + (size_t)y * dst_pitch);
-        int wyp = base_y + y - fx_shift_y;        /* world y (positive) */
-        int wy = wyp;
-        MapRow mr;
-        if (maps) maprow_set(&mr, wyp);
-        terrain_row(y, trow, w);
-        int x0 = (band && y >= PANEL_ROWS) ? 0 : left;
-        for (int x = x0; x < w; x++) {
+    const uint8_t *row = src + (size_t)y * w;
+    int wy = base_y + y - fx_shift_y;
+    MapRow mr = *mrp;
+        for (int x = xa; x < xb; x++) {
             uint8_t k = row[x], kind = kind_of[k];
             int wxp = base_x + x - fx_shift_x;    /* world x (positive) */
             if (!kind) continue;
@@ -605,7 +625,7 @@ static void effects_rows(int y0, int y1, int16_t *trow)
                     int sd = SHORE_AT(&mr, wxp);
                     if (sd < SHORE_FAR) p = foam(p, sd, wx, wy, tq);
                 }
-                out[x] = p;
+                crow[x] = p;
             } else {
                 if (!(fx_layers & L_GOOP)) continue;
                 /* GOOP: a slow soft highlight band with a gentle iridescent tint;
@@ -624,9 +644,46 @@ static void effects_rows(int y0, int y1, int16_t *trow)
                 if (r > 255) r = 255;
                 if (g > 255) g = 255;
                 if (b > 255) b = 255;
-                out[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                crow[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
             }
         }
+}
+
+static void effects_rows(int y0, int y1, int16_t *trow)
+{
+    int w = job.w, h = job.h;
+    const uint32_t *lut = job.lut;
+    for (int y = y0; y < y1; y++) {
+        const uint8_t *row = job.src + (size_t)y * w;
+        uint32_t *out = (uint32_t *)((uint8_t *)job.dst + (size_t)y * job.dst_pitch);
+        uint32_t *crow = job.c_new + (size_t)y * w;
+        int x0 = (band && y >= PANEL_ROWS) ? 0 : left;
+        for (int x = 0; x < w; x++) crow[x] = lut[row[x]];
+        /* the part copied from the last picture: a .. b-1 */
+        int a = x0, b = x0;
+        if (job.reuse) {
+            int sy = y + job.oy;
+            if (sy >= 0 && sy < h) {
+                int px0 = (band && sy >= PANEL_ROWS) ? 0 : left;
+                int aa = x0 > px0 - job.ox ? x0 : px0 - job.ox, bb = w - job.ox < w ? w - job.ox : w;
+                if (aa < 0) aa = 0;
+                if (bb - aa >= 32 && !memcmp(row + aa, job.s_old + (size_t)sy * w + aa + job.ox, (size_t)(bb - aa))) {
+                    memcpy(crow + aa, job.c_old + (size_t)sy * w + aa + job.ox, (size_t)(bb - aa) * 4);
+                    a = aa;
+                    b = bb;
+                }
+            }
+        }
+        if (a > x0 || b < w) {
+            MapRow mr = { 0 };
+            int wyp = base_y + y - fx_shift_y;
+            if (job.maps) maprow_set(&mr, wyp);
+            terrain_row(y, trow, w);
+            if (a > x0) effects_span(y, x0, a, crow, trow, &mr);
+            if (b < w) effects_span(y, b > x0 ? b : x0, w, crow, trow, &mr);
+        }
+        memcpy(out, crow, (size_t)w * 4);
+        memcpy(job.s_new + (size_t)y * w, row, (size_t)w);
     }
 }
 

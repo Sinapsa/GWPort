@@ -705,6 +705,8 @@ void video_hooks_install(void)
     map_sprites_install(wide_screen ? ww : 640, wide_screen ? wh : 480);
     zoom_install();
     goophelp_install();   /* goop capacity in the goop tooltip (goophelp.c) */
+    void pool_install(void);
+    pool_install();   /* helper threads for the port's picture work (pool.c) */
     void fx_install(void);
     fx_install();   /* water and GOOP (fx.c) */
     void hotkeys_install(void);

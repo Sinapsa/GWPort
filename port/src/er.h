@@ -50,6 +50,7 @@ extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
 extern int lbScreenFilter;
+extern void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
 void LbScreenPresentTween(const unsigned char *src);
 /* the window pointer in message-layer pixels; 0 before the first present */
 int LbScreenPointerToMsg(long *x, long *y);

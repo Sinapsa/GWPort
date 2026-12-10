@@ -198,9 +198,19 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
  * 1x picture, so water and GOOP work with it. */
 int lbScreenFilter;
 
-static void epx2(uint32_t *dst, int dpitch, const uint32_t *src, int w, int h)
+void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
+
+/* fn over items, on all cores when the port gave lbParallelFor */
+static void par_for(int items, void (*fn)(void *ctx, int item, int thread), void *ctx)
 {
-    for (int y = 0; y < h; y++) {
+    if (lbParallelFor) lbParallelFor(items, fn, ctx);
+    else for (int i = 0; i < items; i++) fn(ctx, i, 0);
+}
+#define PAR_ROWS 16   /* rows a piece */
+
+static void epx2_rows(uint32_t *dst, int dpitch, const uint32_t *src, int w, int h, int y0, int y1)
+{
+    for (int y = y0; y < y1; y++) {
         const uint32_t *r = src + (size_t)y * w;
         const uint32_t *u = y > 0 ? r - w : r, *d = y < h - 1 ? r + w : r;
         uint32_t *o0 = (uint32_t *)((uint8_t *)dst + (size_t)(2 * y) * dpitch);
@@ -219,6 +229,39 @@ static void epx2(uint32_t *dst, int dpitch, const uint32_t *src, int w, int h)
             o1[2 * x] = e2; o1[2 * x + 1] = e3;
         }
     }
+}
+
+struct Epx2Job { uint32_t *dst; int dpitch; const uint32_t *src; int w, h; };
+static void epx2_item(void *ctx, int i, int)
+{
+    const Epx2Job *j = (const Epx2Job *)ctx;
+    int y0 = i * PAR_ROWS, y1 = y0 + PAR_ROWS < j->h ? y0 + PAR_ROWS : j->h;
+    epx2_rows(j->dst, j->dpitch, j->src, j->w, j->h, y0, y1);
+}
+
+static void epx2(uint32_t *dst, int dpitch, const uint32_t *src, int w, int h)
+{
+    Epx2Job j = { dst, dpitch, src, w, h };
+    par_for((h + PAR_ROWS - 1) / PAR_ROWS, epx2_item, &j);
+}
+
+/* the 8-bit picture into 32-bit pixels through the palette */
+struct ConvJob { uint32_t *dst; int dpitch; const unsigned char *src; int w, h; const uint32_t *lut; };
+static void conv_item(void *ctx, int i, int)
+{
+    const ConvJob *j = (const ConvJob *)ctx;
+    int y0 = i * PAR_ROWS, y1 = y0 + PAR_ROWS < j->h ? y0 + PAR_ROWS : j->h;
+    for (int y = y0; y < y1; y++) {
+        const unsigned char *s = j->src + (size_t)y * j->w;
+        uint32_t *d = (uint32_t *)((uint8_t *)j->dst + (size_t)y * j->dpitch);
+        for (int x = 0; x < j->w; x++) d[x] = j->lut[s[x]];
+    }
+}
+
+static void convert(uint32_t *dst, int dpitch, const unsigned char *src, int w, int h, const uint32_t *lut)
+{
+    ConvJob j = { dst, dpitch, src, w, h, lut };
+    par_for((h + PAR_ROWS - 1) / PAR_ROWS, conv_item, &j);
 }
 
 /* src (w x h) doubled with EPX into *tex (made or resized as needed) */
@@ -346,19 +389,13 @@ void LbScreenPresent(void)
     void *pixels;
     int pitch;
     if (epx) {   /* convert and run the effects at 1x, then double */
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) eb[(size_t)y * w + x] = lbSdlPalette32[physical_buffer[(size_t)y * w + x]];
+        convert(eb, w * 4, physical_buffer, w, h, lbSdlPalette32);
         if (lbScreenView.effects)
             lbScreenView.effects(eb, w * 4, physical_buffer, w, h, lbSdlPalette32);
         epx = epx_texture(&epx_tex, &epx_w, &epx_h, eb, w, h, false);
     }
     if (!epx && SDL_LockTexture(texture, NULL, &pixels, &pitch)) {
-        const unsigned char *src = physical_buffer;
-        for (int y = 0; y < h; y++) {
-            uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
-            for (int x = 0; x < w; x++) dst[x] = lbSdlPalette32[src[x]];
-            src += w;
-        }
+        convert((uint32_t *)pixels, pitch, physical_buffer, w, h, lbSdlPalette32);
         if (lbScreenView.effects)
             lbScreenView.effects((uint32_t *)pixels, pitch, physical_buffer, w, h, lbSdlPalette32);
         SDL_UnlockTexture(texture);
