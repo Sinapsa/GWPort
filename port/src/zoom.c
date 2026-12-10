@@ -243,8 +243,57 @@ static void plan(void)
     rect_for(steps[target], canvas_w, canvas_h, &tx, &ty, &tw, &th);
 }
 
+/* The mouse wheel over the side panel scrolls the specialist's list (the
+ * engineer's buildings, the botanist's plants, ...: four rows a page)
+ * instead of zooming (GOALS "GUI"). The panel's list object is the panel
+ * + 0x6b; the panel draw calls its draw (0x10210) at 0x13059, and only a
+ * shown list gets to 0x107b0, whose first call (0x107c1) sets the graphics
+ * window (0x86338(55, 165, 300, 300)); obj[4] is the list's mode (0, 1, 2:
+ * drawn at 0x10265, 0x10471, 0x1070b). Its arrows (gadgets 0x13 / 0x14,
+ * handler 0xfee9..) step the mode's top row at (obj + obj[4])[6], up while
+ * it is above 0, down while top + 4 < the count at obj[0x4c]; the wheel
+ * does the same. */
+#define MENU_DRAW_CALL 0x13059
+#define MENU_CLIP_CALL 0x107c1
+static uint32_t menu_obj, menu_obj_draw;
+static unsigned long menu_frame;   /* lbFrameCount when a list was last shown */
+
+uint32_t zoom_menu_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_menu_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    menu_obj_draw = a;
+    return GAME_CALL(0x10210, a, d, b, c);
+}
+uint32_t zoom_menu_clip(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_menu_clip(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    menu_obj = menu_obj_draw;
+    menu_frame = lbFrameCount;
+    return GAME_CALL(0x86338, a, d, b, c);
+}
+
+/* 1 = the pointer is on the side panel (the wheel is the panel's) */
+static int panel_wheel(float dy)
+{
+    if (D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return 0;
+    int mx = (int)D32(LBD_MMOUSE_X), my = (int)D32(LBD_MMOUSE_Y);
+    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    int on = mx >= 0 && my >= 0 && my < GUI_H && (mx < le ||
+             (lbScreenView.gui_w > 0 && mx < GUI_W && mask[my * GUI_W + mx]));
+    if (!on) return 0;
+    if (menu_obj && lbFrameCount - menu_frame <= 2) {
+        uint8_t *o = (uint8_t *)(uintptr_t)menu_obj;
+        uint8_t *top = o + (int8_t)o[4] + 6;
+        int count = o[0x4c];
+        if (dy > 0 && *top > 0) (*top)--;
+        else if (dy < 0 && *top + 4 < count) (*top)++;
+    }
+    return 1;
+}
+
 static void wheel(float dy)
 {
+    if (panel_wheel(dy)) return;
     if (mode != MODE_MODERN || !level_active) return;
     int t = target + (dy > 0 ? 1 : -1);
     if (t < 0 || t >= NSTEPS) return;
@@ -670,8 +719,11 @@ uint32_t zoom_box_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 
 void zoom_install(void)
 {
+    lbMouseWheel = wheel;   /* the panel's lists in every view; zoom in modern */
+    extern char wct_zoom_menu_draw[], wct_zoom_menu_clip[];
+    hook_call(MENU_DRAW_CALL, wct_zoom_menu_draw, 0x10210);
+    hook_call(MENU_CLIP_CALL, wct_zoom_menu_clip, 0x86338);
     if (mode == MODE_MODERN) {
-        lbMouseWheel = wheel;
         lbScreenAfterPresent = zoom_after_present;
         const char *e = getenv("GWPORT_PRESENT_FPS");   /* 120: in-between pictures */
         if (e && atoi(e) > 0) {

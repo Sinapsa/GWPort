@@ -144,6 +144,8 @@ _wcs_\name:
         WC_THUNK zoom_mouse_place, 4
         WC_THUNK zoom_msg_text, 4
         WC_THUNK zoom_drag_draw, 4
+        WC_THUNK zoom_menu_draw, 4
+        WC_THUNK zoom_menu_clip, 4
         WC_THUNK zoom_help_draw, 1
         /* LbDrawBoxCoords call (0xe097): x1, y1, x2, y2 in registers and
          * the colour on the stack, which the callee pops (ret 4) */
