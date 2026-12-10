@@ -45,6 +45,7 @@ typedef struct TbScreenView {
     /* presentation effects on the converted picture (bfscreen.h) */
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
     float gui_panel_rows;   /* > 0: the GUI layer alone at output height / this */
+    const unsigned char *gui_src;   /* the GUI layer's pixels (gui_w pitch); NULL: the screen */
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);

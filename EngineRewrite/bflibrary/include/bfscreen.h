@@ -251,6 +251,10 @@ typedef struct TbScreenView {
      * fitted to the height); the message and cursor layers keep gui_rows.
      * (Mirrored in the port's er.h: keep the order.) */
     float gui_panel_rows;
+    /* Port addition: the GUI layer's pixels (gui_w x gui_h, pitch gui_w)
+     * when not NULL, else the screen's top left. gui_mask 2 = opaque black
+     * (a hole inside the panel's shape). */
+    const unsigned char *gui_src;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate

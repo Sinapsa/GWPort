@@ -63,6 +63,19 @@ static double tx, ty, tw, th;     /* crop target */
 static uint64_t last_ns;
 
 static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
+/* The panel's shape past leftEdge (the minimap ring, the info box, the bars
+ * stick out over the map), learnt during the level: a pixel that ever
+ * differs from the map under it (snap) is panel from then on. A panel
+ * pixel the same colour as the map under it in one frame is not lost, and
+ * the holes the shape encloses (the insides of the bars and the info box,
+ * where the game leaves the map showing) are found by a fill from the
+ * strip's open edges: what it cannot reach is a hole, shown black (mask
+ * 2). The GUI layer gets its pixels from gui_px (a copy of the frame's top
+ * left), and in the frame the panel's pixels past leftEdge are replaced by
+ * the map under them, so the map layer, at another scale when zoomed, never
+ * shows pieces of the panel. In-between pictures keep the last frame's. */
+static uint8_t shape[GUI_W * GUI_H], region[GUI_W * GUI_H], gui_px[GUI_W * GUI_H];
+static int shape_le = -1, shape_dirty, in_tween;
 static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
 /* GWPORT_PANEL=fit (launcher Options, Panel): the side panel's 480 rows fill
  * the window's height (the GUI layer at area height / 480) instead of the
@@ -190,6 +203,7 @@ void zoom_level_canvas(int *w, int *h)
 /* vga.c: the level interface is (de)activated with this canvas size */
 void zoom_level_set(int active, int w, int h)
 {
+    if (active && !level_active) shape_le = -1;   /* a new level: learn the panel again */
     level_active = active;
     canvas_w = w;
     canvas_h = h;
@@ -403,7 +417,9 @@ static void zoom_tween(double a)
     if ((!dx && !dy) || abs(dx) > w / 4 || abs(dy) > h / 4) {
         /* still, or a jump: the frame shown once more, so the cursor layer
          * (at the live pointer) and the water move at the picture rate */
+        in_tween = 1;
         LbScreenPresentTween(tw_prev);
+        in_tween = 0;
         tw_count++;
         return;
     }
@@ -442,7 +458,9 @@ static void zoom_tween(double a)
     }
     fx_shift_x = sx;
     fx_shift_y = sy;
+    in_tween = 1;
     LbScreenPresentTween(tw_buf);
+    in_tween = 0;
     fx_shift_x = fx_shift_y = 0;
     tw_count++;
 }
@@ -538,6 +556,91 @@ int zoom_info(char *buf, int n)
     return 1;
 }
 
+/* region from the learnt shape: 1 the panel or a hole in it, 0 the map */
+static void shape_mask(int le)
+{
+    static int16_t stack[GUI_W * GUI_H][2];
+    for (int y = 0; y < GUI_H; y++)
+        for (int x = 0; x < GUI_W; x++)
+            region[y * GUI_W + x] = x < le || IN_RADAR(x, y) || shape[y * GUI_W + x] ? 1 : 2;   /* 2: not reached yet */
+    /* the map: what the strip's open edges (top, right, bottom) reach */
+    int n = 0;
+    for (int x = le; x < GUI_W; x++) {
+        if (region[x] == 2) { region[x] = 0; stack[n][0] = (int16_t)x; stack[n][1] = 0; n++; }
+        int b = (GUI_H - 1) * GUI_W + x;
+        if (region[b] == 2) { region[b] = 0; stack[n][0] = (int16_t)x; stack[n][1] = GUI_H - 1; n++; }
+    }
+    for (int y = 0; y < GUI_H; y++) {
+        int r = y * GUI_W + GUI_W - 1;
+        if (region[r] == 2) { region[r] = 0; stack[n][0] = GUI_W - 1; stack[n][1] = (int16_t)y; n++; }
+    }
+    while (n > 0) {
+        n--;
+        int x = stack[n][0], y = stack[n][1];
+        static const int d[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        for (int k = 0; k < 4; k++) {
+            int nx = x + d[k][0], ny = y + d[k][1];
+            if (nx < le || nx >= GUI_W || ny < 0 || ny >= GUI_H) continue;
+            uint8_t *q = &region[ny * GUI_W + nx];
+            if (*q == 2) { *q = 0; stack[n][0] = (int16_t)nx; stack[n][1] = (int16_t)ny; n++; }
+        }
+    }
+    for (int i = 0; i < GUI_W * GUI_H; i++)
+        if (region[i]) region[i] = 1;
+}
+
+/* a real frame (ps, pitch w): learn the shape, keep the GUI layer's
+ * pixels, put the map back where the panel sticks out */
+static void panel_split(uint8_t *ps, int w)
+{
+    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    if (le < 0 || le > GUI_W) le = GUI_W;
+    radar_box();
+    if (le != shape_le) {
+        memset(shape, 0, sizeof shape);
+        shape_le = le;
+        shape_dirty = 1;
+    }
+    /* a frame without the panel drawn past leftEdge (the first after a
+     * canvas switch): the last frame's GUI layer stays */
+    int drawn = 0, known = 0;
+    for (int y = 0; y < GUI_H; y++) {
+        const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W, *sh = shape + y * GUI_W;
+        for (int x = le; x < GUI_W; x++)
+            if (sh[x]) { known++; drawn += p[x] != sn[x]; }
+    }
+    if (known > 64 && drawn == 0) return;
+    for (int y = 0; y < GUI_H; y++) {
+        const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W;
+        uint8_t *sh = shape + y * GUI_W;
+        for (int x = le; x < GUI_W; x++)
+            if (!sh[x] && p[x] != sn[x]) { sh[x] = 1; shape_dirty = 1; }
+        memcpy(gui_px + y * GUI_W, p, GUI_W);
+    }
+    if (shape_dirty) {
+        shape_mask(le);
+        shape_dirty = 0;
+    }
+    /* this frame's mask: past leftEdge a panel pixel the same as the map
+     * under it is where the game left the map showing (a hole, or text
+     * gone from the info box): black */
+    for (int y = 0; y < GUI_H; y++) {
+        const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W, *r = region + y * GUI_W;
+        uint8_t *m = mask + y * GUI_W;
+        for (int x = 0; x < GUI_W; x++)
+            m[x] = !r[x] ? 0 : (x < le || IN_RADAR(x, y) || p[x] != sn[x]) ? 1 : 2;
+    }
+    /* the frame keeps the map where the panel sticks out (not the game's
+     * WScreen: the physical screen is the port's copy of it) */
+    if ((uintptr_t)ps == (uintptr_t)D32(LBD_WSCREEN)) return;
+    for (int y = 0; y < GUI_H; y++) {
+        uint8_t *p = ps + (size_t)y * w;
+        const uint8_t *sn = snap + y * GUI_W, *m = mask + y * GUI_W;
+        for (int x = le; x < GUI_W; x++)
+            if (m[x]) p[x] = sn[x];
+    }
+}
+
 /* lbScreenBeforePresent: animate the crop, build the GUI mask */
 void zoom_before_present(void)
 {
@@ -595,14 +698,8 @@ void zoom_before_present(void)
         v->gui_w = 0;
         return;
     }
-    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
-    radar_box();
-    for (int y = 0; y < GUI_H; y++) {
-        const uint8_t *p = ps + y * w, *s = snap + y * GUI_W;
-        uint8_t *m = mask + y * GUI_W;
-        for (int x = 0; x < GUI_W; x++)
-            m[x] = x < le || IN_RADAR(x, y) || p[x] != s[x];
-    }
+    if (!in_tween) panel_split((uint8_t *)ps, w);
+    v->gui_src = gui_px;
     v->gui_w = GUI_W;
     v->gui_h = GUI_H;
     v->gui_rows = BASE_ROWS;

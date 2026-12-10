@@ -442,9 +442,9 @@ void LbScreenPresent(void)
         uint32_t *gb = gepx ? epx_buffer((size_t)gw * gh) : NULL;
         if (gb) {
             for (int y = 0; y < gh; y++) {
-                const unsigned char *src = physical_buffer + y * w, *m = v->gui_mask + y * gw;
+                const unsigned char *src = v->gui_src ? v->gui_src + y * gw : physical_buffer + y * w, *m = v->gui_mask + y * gw;
                 for (int x = 0; x < gw; x++)
-                    gb[(size_t)y * gw + x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                    gb[(size_t)y * gw + x] = m[x] == 2 ? 0xff000000u : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
             }
             gepx = epx_texture(&epx_gui_tex, &epx_gui_w, &epx_gui_h, gb, gw, gh, true);
         } else
@@ -453,9 +453,9 @@ void LbScreenPresent(void)
             if (!gepx) {
                 for (int y = 0; y < gh; y++) {
                     uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
-                    const unsigned char *src = physical_buffer + y * w, *m = v->gui_mask + y * gw;
+                    const unsigned char *src = v->gui_src ? v->gui_src + y * gw : physical_buffer + y * w, *m = v->gui_mask + y * gw;
                     for (int x = 0; x < gw; x++)
-                        dst[x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                        dst[x] = m[x] == 2 ? 0xff000000u : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
                 }
                 SDL_UnlockTexture(gui_tex);
             }
