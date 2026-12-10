@@ -258,6 +258,9 @@ extern unsigned int lbScreenTweenRate;
 /** Present src (physical screen size) in place of the physical screen. */
 void LbScreenPresentTween(const unsigned char *src);
 extern TbScreenView lbScreenView;
+/** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
+ * (Scale2x first, when the output is at least 2x). */
+extern int lbScreenFilter;
 
 /** Mouse wheel (SDL units, positive = away from the user); NULL = ignored. */
 extern void (*lbMouseWheel)(float dy);

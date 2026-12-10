@@ -39,6 +39,7 @@ static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
 static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
 static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
+static const char *const filter_ini[2] = {"sharp", "epx"};
 
 static void exe_dir(char *out, size_t n)
 {
@@ -115,6 +116,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
         else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
+        else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
     }
     fclose(f);
 }
@@ -134,7 +136,7 @@ static int save_settings(const GwSettings *s)
                "fullscreen = %d\n"
                "; game speed in turns per second: 30 slow, 45 normal, 60 fast\n"
                "speed = %d\n"
-               "; pictures per second: 60, or 120 with in-between pictures (not yet in use)\n"
+               "; pictures per second: 60, or 120 with in-between pictures (Modern wide; at most the display's rate)\n"
                "fps = %d\n"
                "; all, nointro (skip the intro films), none (skip every film)\n"
                "videos = %s\n"
@@ -143,9 +145,11 @@ static int save_settings(const GwSettings *s)
                "; 1 = animated water ripples and GOOP shine in levels (only the picture changes)\n"
                "water_effects = %d\n"
                "; map scroll speed: slow, medium, fast (+ and - change it while playing)\n"
-               "scroll_speed = %s\n",
+               "scroll_speed = %s\n"
+               "; scaling filter: sharp, epx (F7 changes it while playing)\n"
+               "filter = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show,
-            s->water_fx, scroll_ini[s->scroll]);
+            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter]);
     fclose(f);
     return 1;
 }
@@ -168,6 +172,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "120" : "");
+    put_env("GWPORT_FILTER", filter_ini[s->filter]);
     snprintf(n, sizeof n, "%d", s->scroll);
     put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
@@ -776,6 +781,11 @@ static void draw_options(void)
     c = opt_row(L"Frame rate", L"Pictures per second. 120 adds in-between pictures, so the map scrolls smoothly; "
                 L"the game speed stays. Modern wide only.", fps, 2, s->smooth, 0);
     if (c >= 0) { s->smooth = c; changed(); }
+    static const wchar_t *const filters[2] = {L"Sharp", L"EPX"};
+    c = opt_row(L"Filter", L"How the pixels are enlarged. Sharp: square pixels with softened seams. EPX: rounds off "
+                L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
+                L"F7 changes it while playing.", filters, 2, s->filter, 0);
+    if (c >= 0) { s->filter = c; changed(); }
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Turns per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
@@ -821,6 +831,7 @@ static void draw_help(void)
     rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
+        {L"F7", L"filter: sharp or EPX"},
         {L"F9", L"game speed: slow, normal, fast"},
         {L"F10", L"water and GOOP on or off"},
         {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
@@ -828,8 +839,8 @@ static void draw_help(void)
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"},
         {L"Esc", L"closes the options screen"}};
-    for (int i = 0; i < 7; i++) {
-        float y = 120 + i * 54;
+    for (int i = 0; i < 8; i++) {
+        float y = 116 + i * 48;
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
         text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);

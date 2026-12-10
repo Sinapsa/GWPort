@@ -8,7 +8,8 @@
  *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
  *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
  *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
- * F2 is the game's own (0x6185b); F7 is kept for the graphics filters.
+ *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
+ * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
  * The overlay is the text at the top right (lbScreenView.overlay): a notice
@@ -72,6 +73,12 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             if (i == 3) i = 0;
             lbFrameRateLimit = speeds[i];
             show_notice("Game speed: %s %u", speed_names[i], speeds[i]);
+        }
+        return 1;
+    case SDL_SCANCODE_F7:
+        if (down && !repeat) {
+            lbScreenFilter = !lbScreenFilter;
+            show_notice("Filter: %s", lbScreenFilter ? "EPX" : "Sharp");
         }
         return 1;
     case SDL_SCANCODE_F10:
@@ -152,4 +159,6 @@ void hotkeys_install(void)
     lbKeyHook = key_hook;
     const char *e = getenv("GWPORT_SCROLL_SPEED");   /* the launcher's setting */
     if (e && *e >= '0' && *e <= '2') map_scroll_speed = *e - '0';
+    e = getenv("GWPORT_FILTER");   /* sharp | epx */
+    if (e && !_stricmp(e, "epx")) lbScreenFilter = 1;
 }

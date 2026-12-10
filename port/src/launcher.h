@@ -20,6 +20,7 @@ typedef struct {
     int show;         /* show the launcher at start */
     int water_fx;     /* animated water and GOOP (fx.c) */
     int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
+    int filter;       /* 0 sharp, 1 EPX (lbScreenFilter; F7 while playing) */
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;
 

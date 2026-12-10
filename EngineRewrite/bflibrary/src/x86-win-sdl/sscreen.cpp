@@ -189,6 +189,69 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
     SDL_RenderTexture(lbSdlRenderer, t, &ts, d);
 }
 
+/* EPX (Scale2x, lbScreenFilter = 1): a picture is doubled with EPX's
+ * rule (a corner takes the colour of its two neighbours when they match
+ * and the opposite ones do not), then fitted as usual. Used when the
+ * output is at least twice the picture. The effects run before, on the
+ * 1x picture, so water and GOOP work with it. */
+int lbScreenFilter;
+
+static void epx2(uint32_t *dst, int dpitch, const uint32_t *src, int w, int h)
+{
+    for (int y = 0; y < h; y++) {
+        const uint32_t *r = src + (size_t)y * w;
+        const uint32_t *u = y > 0 ? r - w : r, *d = y < h - 1 ? r + w : r;
+        uint32_t *o0 = (uint32_t *)((uint8_t *)dst + (size_t)(2 * y) * dpitch);
+        uint32_t *o1 = (uint32_t *)((uint8_t *)o0 + dpitch);
+        for (int x = 0; x < w; x++) {
+            uint32_t p = r[x], a = u[x], dd = d[x];
+            uint32_t c = x > 0 ? r[x - 1] : p, b = x < w - 1 ? r[x + 1] : p;
+            uint32_t e0 = p, e1 = p, e2 = p, e3 = p;
+            if (a != dd && c != b) {
+                if (c == a) e0 = a;
+                if (a == b) e1 = b;
+                if (c == dd) e2 = c;
+                if (dd == b) e3 = dd;
+            }
+            o0[2 * x] = e0; o0[2 * x + 1] = e1;
+            o1[2 * x] = e2; o1[2 * x + 1] = e3;
+        }
+    }
+}
+
+/* src (w x h) doubled with EPX into *tex (made or resized as needed) */
+static bool epx_texture(SDL_Texture **tex, int *tw, int *th, const uint32_t *src, int w, int h, bool alpha)
+{
+    if (!*tex || *tw != 2 * w || *th != 2 * h) {
+        if (*tex) SDL_DestroyTexture(*tex);
+        *tex = SDL_CreateTexture(lbSdlRenderer, alpha ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_XRGB8888,
+                                 SDL_TEXTUREACCESS_STREAMING, 2 * w, 2 * h);
+        *tw = 2 * w;
+        *th = 2 * h;
+        if (!*tex) return false;
+    }
+    void *pixels;
+    int pitch;
+    if (!SDL_LockTexture(*tex, NULL, &pixels, &pitch)) return false;
+    epx2((uint32_t *)pixels, pitch, src, w, h);
+    SDL_UnlockTexture(*tex);
+    return true;
+}
+static SDL_Texture *epx_tex, *epx_gui_tex;
+static int epx_w, epx_h, epx_gui_w, epx_gui_h;
+static uint32_t *epx_buf;
+static size_t epx_buf_n;
+
+static uint32_t *epx_buffer(size_t n)
+{
+    if (n > epx_buf_n) {
+        free(epx_buf);
+        epx_buf = (uint32_t *)malloc(n * sizeof *epx_buf);
+        epx_buf_n = epx_buf ? n : 0;
+    }
+    return epx_buf;
+}
+
 /* the last frame's layout, for mapping the mouse back (output pixels) */
 static SDL_FRect last_area, last_crop, last_gui;
 static float last_gui_scale;
@@ -225,9 +288,31 @@ void LbScreenPresent(void)
         lbSdlTexWidth = w;
         lbSdlTexHeight = h;
     }
+    /* the area: the whole screen fitted to the output, letterboxed */
+    int ow = 0, oh = 0;
+    SDL_GetCurrentRenderOutputSize(lbSdlRenderer, &ow, &oh);
+    float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
+    float sc = SDL_min((float)ow / lw, (float)oh / lh);
+    SDL_FRect area = { SDL_roundf((ow - lw * sc) / 2), SDL_roundf((oh - lh * sc) / 2),
+                       SDL_roundf(lw * sc), SDL_roundf(lh * sc) };
+    const TbScreenView *v = &lbScreenView;
+    SDL_FRect crop = { 0, 0, (float)w, (float)h };
+    if (v->crop_w > 0 && v->crop_h > 0)
+        crop = (SDL_FRect){ v->crop_x, v->crop_y, v->crop_w, v->crop_h };
+    bool epx = lbScreenFilter == 1 && area.w >= 1.99f * crop.w && area.h >= 1.99f * crop.h;
+    uint32_t *eb = epx ? epx_buffer((size_t)w * h) : NULL;
+    if (!eb) epx = false;
+
     void *pixels;
     int pitch;
-    if (SDL_LockTexture(texture, NULL, &pixels, &pitch)) {
+    if (epx) {   /* convert and run the effects at 1x, then double */
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) eb[(size_t)y * w + x] = lbSdlPalette32[physical_buffer[(size_t)y * w + x]];
+        if (lbScreenView.effects)
+            lbScreenView.effects(eb, w * 4, physical_buffer, w, h, lbSdlPalette32);
+        epx = epx_texture(&epx_tex, &epx_w, &epx_h, eb, w, h, false);
+    }
+    if (!epx && SDL_LockTexture(texture, NULL, &pixels, &pitch)) {
         const unsigned char *src = physical_buffer;
         for (int y = 0; y < h; y++) {
             uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
@@ -243,21 +328,13 @@ void LbScreenPresent(void)
     if (shot_window < 0) shot_window = getenv("GWPORT_SHOTS_WINDOW") != NULL;
     if (!shot_window) debug_shot(w, h, false);
 
-    /* the area: the whole screen fitted to the output, letterboxed */
-    int ow = 0, oh = 0;
-    SDL_GetCurrentRenderOutputSize(lbSdlRenderer, &ow, &oh);
-    float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
-    float sc = SDL_min((float)ow / lw, (float)oh / lh);
-    SDL_FRect area = { SDL_roundf((ow - lw * sc) / 2), SDL_roundf((oh - lh * sc) / 2),
-                       SDL_roundf(lw * sc), SDL_roundf(lh * sc) };
-    const TbScreenView *v = &lbScreenView;
-    SDL_FRect crop = { 0, 0, (float)w, (float)h };
-    if (v->crop_w > 0 && v->crop_h > 0)
-        crop = (SDL_FRect){ v->crop_x, v->crop_y, v->crop_w, v->crop_h };
-
     SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
     SDL_RenderClear(lbSdlRenderer);
-    draw_sharp(0, texture, &crop, &area, false);
+    if (epx) {
+        SDL_FRect c2 = { crop.x * 2, crop.y * 2, crop.w * 2, crop.h * 2 };
+        draw_sharp(0, epx_tex, &c2, &area, false);
+    } else
+        draw_sharp(0, texture, &crop, &area, false);
 
     /* the box, in screen pixels through the crop, under the GUI layer */
     if (v->box) {
@@ -283,18 +360,31 @@ void LbScreenPresent(void)
             gui_tex_w = gw;
             gui_tex_h = gh;
         }
-        if (gui_tex && SDL_LockTexture(gui_tex, NULL, &pixels, &pitch)) {
+        float gs = area.h / v->gui_rows;
+        bool gepx = lbScreenFilter == 1 && gs >= 1.99f;
+        uint32_t *gb = gepx ? epx_buffer((size_t)gw * gh) : NULL;
+        if (gb) {
             for (int y = 0; y < gh; y++) {
-                uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
                 const unsigned char *src = physical_buffer + y * w, *m = v->gui_mask + y * gw;
                 for (int x = 0; x < gw; x++)
-                    dst[x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                    gb[(size_t)y * gw + x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
             }
-            SDL_UnlockTexture(gui_tex);
-            float gs = area.h / v->gui_rows;
-            SDL_FRect gs_src = { 0, 0, (float)gw, (float)gh };
+            gepx = epx_texture(&epx_gui_tex, &epx_gui_w, &epx_gui_h, gb, gw, gh, true);
+        } else
+            gepx = false;
+        if (gepx || (gui_tex && SDL_LockTexture(gui_tex, NULL, &pixels, &pitch))) {
+            if (!gepx) {
+                for (int y = 0; y < gh; y++) {
+                    uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+                    const unsigned char *src = physical_buffer + y * w, *m = v->gui_mask + y * gw;
+                    for (int x = 0; x < gw; x++)
+                        dst[x] = m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                }
+                SDL_UnlockTexture(gui_tex);
+            }
+            SDL_FRect gs_src = { 0, 0, (float)gw * (gepx ? 2 : 1), (float)gh * (gepx ? 2 : 1) };
             SDL_FRect gd = { area.x, area.y, SDL_roundf(gw * gs), SDL_roundf(gh * gs) };
-            draw_sharp(1, gui_tex, &gs_src, &gd, true);
+            draw_sharp(1, gepx ? epx_gui_tex : gui_tex, &gs_src, &gd, true);
             last_gui = gd;
             last_gui_scale = gs;
             last_gui_w = gw;

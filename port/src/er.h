@@ -48,6 +48,7 @@ typedef struct TbScreenView {
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
+extern int lbScreenFilter;
 void LbScreenPresentTween(const unsigned char *src);
 extern void (*lbMouseWheel)(float dy);
 void lb_sdl_mouse_refresh(void);
