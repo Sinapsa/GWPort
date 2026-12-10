@@ -18,7 +18,10 @@
  * towards the land. A distance map (to the nearest land of the terrain
  * picture, counting a row as two columns for the isometric view) is made
  * each picture; water within 12 px of land gets crests that move inwards,
- * broken up along the shore so they come as short wave fronts.
+ * in overlapping segments that each start at their own time (foam()). A
+ * second map, the distance to the sea's own colours, keeps the surf off
+ * what is not next to the sea (the void, the fog edge) and the GOOP shine
+ * off the coast's own foam pixels.
  *
  * GWPORT_WATER_FX=0 starts with it off (the launcher's option); F10 turns it
  * on and off while playing (hotkeys.c). */
@@ -96,6 +99,32 @@ static inline int terrain(int x, int y)
     return -1;
 }
 
+/* the terrain row y for x = 0..w-1 into out (-1 where there is none):
+ * terrain() for a whole row, with the ring's wrap done once */
+static void terrain_row(int y, int16_t *out, int w)
+{
+    int sy = y - fx_shift_y;
+    for (int x = 0; x < w; x++) out[x] = -1;
+    if (sy < 0 || sy >= fh) return;
+    /* screen x maps to frame x = x - fx_shift_x */
+    int x0 = fx_shift_x > 0 ? fx_shift_x : 0;            /* first screen x with frame x >= 0 */
+    int x1 = fw + fx_shift_x < w ? fw + fx_shift_x : w;   /* past the last */
+    if (band && sy >= PANEL_ROWS) {
+        const uint8_t *b = band + (size_t)(sy - PANEL_ROWS) * fw;
+        int e = left + fx_shift_x < x1 ? left + fx_shift_x : x1;
+        for (int x = x0; x < e; x++) out[x] = b[x - fx_shift_x];
+    }
+    int by = sy + sy0;
+    if (by >= fh) by -= fh;
+    const uint8_t *r = ring + (size_t)by * fw;
+    int xs = left + fx_shift_x > x0 ? left + fx_shift_x : x0;
+    for (int x = xs; x < x1; x++) {
+        int bx = x - fx_shift_x - left + sx0;
+        if (bx >= fw) bx -= fw - left;
+        out[x] = r[bx];
+    }
+}
+
 static inline uint32_t scale_rgb(uint32_t p, int q)   /* q / 4096 */
 {
     int r = (int)((p >> 16) & 255u) * q / 4096, g = (int)((p >> 8) & 255u) * q / 4096, b = (int)(p & 255u) * q / 4096;
@@ -106,97 +135,184 @@ static inline uint32_t scale_rgb(uint32_t p, int q)   /* q / 4096 */
 }
 
 /* distance to land (half pixels, 255 = far), for the shore waves */
-static uint8_t *shore, *shore_tmp;
-static size_t shore_n;
+static uint8_t *shore, *shore_tmp, *sea;
+static int16_t *trow;
+static size_t shore_n, trow_n;
 #define SHORE_FAR 24   /* half pixels: 12 px */
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 
-static void shore_map(int w, int h)
+/* chamfer distance from the 0 pixels: ca a column, cb a row, cc a diagonal
+ * step; two passes; capped at 255 */
+static void chamfer(uint8_t *buf, int w, int h, int ca, int cb, int cc)
 {
-    size_t n = (size_t)w * h;
-    if (n > shore_n) {
-        free(shore);
-        free(shore_tmp);
-        shore = malloc(n);
-        shore_tmp = malloc(n);
-        shore_n = shore && shore_tmp ? n : 0;
-        if (!shore_n) { free(shore); free(shore_tmp); shore = shore_tmp = NULL; return; }
-    }
-    /* land: terrain that is not sea. Both have specks of the other's
-     * colours (the sea's texture, flowers on land), so a pixel is land when
-     * most of the 5 x 3 around it is (counted over the part on screen) */
     for (int y = 0; y < h; y++) {
-        uint8_t *l = shore_tmp + (size_t)y * w, *c = shore + (size_t)y * w;
-        for (int x = 0; x < w; x++) {
-            int t = terrain(x, y);
-            l[x] = t >= 0 && is_land[t];
-        }
-        int sum = 0;   /* land in x-2..x+2 */
-        for (int k = 0; k <= 2 && k < w; k++) sum += l[k];
-        for (int x = 0; x < w; x++) {
-            c[x] = (uint8_t)sum;
-            if (x + 3 < w) sum += l[x + 3];
-            if (x - 2 >= 0) sum -= l[x - 2];
-        }
-    }
-    for (int y = 0; y < h; y++) {
-        const uint8_t *c = shore + (size_t)y * w, *u = y ? c - w : NULL, *b = y + 1 < h ? c + w : NULL;
-        uint8_t *l = shore_tmp + (size_t)y * w;
-        int rows = 1 + (u != NULL) + (b != NULL);
-        for (int x = 0; x < w; x++) {
-            int cols = MIN(x + 2, w - 1) - (x < 2 ? 0 : x - 2) + 1;
-            int n = c[x] + (u ? u[x] : 0) + (b ? b[x] : 0);
-            l[x] = 2 * n > rows * cols;
-        }
-    }
-    for (size_t i = 0; i < n; i++) shore[i] = shore_tmp[i] ? 0 : 255;
-    /* chamfer distance: 2 a column, 4 a row (the view is squashed 2:1),
-     * 5 a diagonal step; two passes */
-    for (int y = 0; y < h; y++) {
-        uint8_t *d = shore + (size_t)y * w, *u = y ? d - w : NULL;
+        uint8_t *d = buf + (size_t)y * w, *u = y ? d - w : NULL;
         for (int x = 0; x < w; x++) {
             int v = d[x];
             if (!v) continue;
-            if (x) v = MIN(v, d[x - 1] + 2);
+            if (x) v = MIN(v, d[x - 1] + ca);
             if (u) {
-                v = MIN(v, u[x] + 4);
-                if (x) v = MIN(v, u[x - 1] + 5);
-                if (x + 1 < w) v = MIN(v, u[x + 1] + 5);
+                v = MIN(v, u[x] + cb);
+                if (x) v = MIN(v, u[x - 1] + cc);
+                if (x + 1 < w) v = MIN(v, u[x + 1] + cc);
             }
             d[x] = (uint8_t)MIN(v, 255);
         }
     }
     for (int y = h - 1; y >= 0; y--) {
-        uint8_t *d = shore + (size_t)y * w, *b = y + 1 < h ? d + w : NULL;
+        uint8_t *d = buf + (size_t)y * w, *b = y + 1 < h ? d + w : NULL;
         for (int x = w - 1; x >= 0; x--) {
             int v = d[x];
             if (!v) continue;
-            if (x + 1 < w) v = MIN(v, d[x + 1] + 2);
+            if (x + 1 < w) v = MIN(v, d[x + 1] + ca);
             if (b) {
-                v = MIN(v, b[x] + 4);
-                if (x + 1 < w) v = MIN(v, b[x + 1] + 5);
-                if (x) v = MIN(v, b[x - 1] + 5);
+                v = MIN(v, b[x] + cb);
+                if (x + 1 < w) v = MIN(v, b[x + 1] + cc);
+                if (x) v = MIN(v, b[x - 1] + cc);
             }
             d[x] = (uint8_t)MIN(v, 255);
         }
     }
 }
 
-/* shore waves on the colour p at sd half pixels from land: crests every
- * 6 px of distance, rolling in (about 1.5 crests a second), fading out to
- * sea, broken up along the coast */
+/* The maps are made at half resolution (map pixel (X, Y) = screen pixel
+ * (2X, 2Y)), four times less work: a rebuild took ~12 ms at 1280 x 720 at
+ * full size. Distances stay in screen half pixels (a map column is 4, a
+ * map row 8: the view is squashed 2:1, a diagonal 9). Reading averages the
+ * nearest map pixels, so the distances still change smoothly per pixel. */
+static int mw, mh;   /* the maps' size */
+static inline int map_at(const uint8_t *m, int x, int y)
+{
+    int X = x >> 1, Y = y >> 1;
+    int X1 = (x & 1) && X + 1 < mw ? X + 1 : X, Y1 = (y & 1) && Y + 1 < mh ? Y + 1 : Y;
+    const uint8_t *r0 = m + (size_t)Y * mw, *r1 = m + (size_t)Y1 * mw;
+    return (r0[X] + r0[X1] + r1[X] + r1[X1] + 2) >> 2;
+}
+
+static void shore_map(int w, int h)
+{
+    /* only when the view changed, else twice a second (the terrain picture
+     * changes too: the fog lifting, things built into it) */
+    static int key[8];
+    static uint64_t made;
+    int k[8] = { w, h, left, sx0, sy0, fx_shift_x, fx_shift_y, (int)(uintptr_t)band };
+    uint64_t now = SDL_GetTicks();
+    if (shore && !memcmp(key, k, sizeof k) && now - made < 500) return;
+    memcpy(key, k, sizeof k);
+    made = now;
+    mw = (w + 1) / 2;
+    mh = (h + 1) / 2;
+    size_t n = (size_t)mw * mh;
+    if ((size_t)w > trow_n) {
+        free(trow);
+        trow = malloc((size_t)w * sizeof *trow);
+        trow_n = trow ? (size_t)w : 0;
+        if (!trow) {
+            free(shore); free(shore_tmp); free(sea);
+            shore = shore_tmp = sea = NULL;
+            shore_n = 0;
+            return;
+        }
+    }
+    if (n > shore_n) {
+        free(shore);
+        free(shore_tmp);
+        free(sea);
+        shore = malloc(n);
+        shore_tmp = malloc(n);
+        sea = malloc(n);
+        shore_n = shore && shore_tmp && sea ? n : 0;
+        if (!shore_n) { free(shore); free(shore_tmp); free(sea); shore = shore_tmp = sea = NULL; return; }
+    }
+    /* land: terrain that is not sea. Both have specks of the other's
+     * colours (the sea's texture, flowers on land), so a map pixel is land
+     * when most of the 3 x 3 around it (6 x 6 screen pixels) is */
+    for (int Y = 0; Y < mh; Y++) {
+        uint8_t *l = shore_tmp + (size_t)Y * mw, *sr = sea + (size_t)Y * mw;
+        terrain_row(2 * Y, trow, w);
+        for (int X = 0; X < mw; X++) {
+            int t = trow[2 * X];
+            l[X] = t >= 0 && is_land[t];
+            sr[X] = t >= 0 && kind_of[t] == FX_WATER ? 0 : 255;
+        }
+    }
+    for (int Y = 0; Y < mh; Y++) {
+        const uint8_t *c = shore_tmp + (size_t)Y * mw, *u = Y ? c - mw : c, *b = Y + 1 < mh ? c + mw : c;
+        uint8_t *o = shore + (size_t)Y * mw;
+        for (int X = 0; X < mw; X++) {
+            int xl = X ? X - 1 : X, xr = X + 1 < mw ? X + 1 : X;
+            int cnt = u[xl] + u[X] + u[xr] + c[xl] + c[X] + c[xr] + b[xl] + b[X] + b[xr];
+            o[X] = cnt >= 5 ? 0 : 255;
+        }
+    }
+    chamfer(shore, mw, mh, 4, 8, 9);
+    /* distance to the sea itself (its own colours), for what is not sea:
+     * the surf only goes on pixels right next to it (wet sand, the sea's
+     * specks), not on the void past the map's edge or the fog, and the GOOP
+     * shine leaves the coast's own foam pixels alone */
+    chamfer(sea, mw, mh, 4, 8, 9);
+}
+
+/* a hash of three integers, 0..4095 */
+static inline int hash3(int a, int b, int c)
+{
+    uint32_t h = (uint32_t)a * 0x8da6b343u ^ (uint32_t)b * 0xd8163841u ^ (uint32_t)c * 0xcb1ab31fu;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return (int)(h & 4095u);
+}
+
+/* Shore waves on the colour p at sd half pixels from land: crests every
+ * 6 px of distance rolling in (about 0.75 crests a second), fading out to
+ * sea. The coast is cut into segments (cells of 40 x 20 world px, every
+ * other row shifted): each has its own start (a random phase) and a speed
+ * within +-12 %, and reaches half a cell past its own, so neighbours
+ * overlap; a pixel shows the strongest of the 2 x 2 nearest. On the crest a noisy
+ * texture (a new one for each crest, changing four times a second) breaks
+ * the smooth fade into speckled foam. */
+#define SEG_W 40
+#define SEG_H 20
 static uint32_t foam(uint32_t p, int sd, int wx, int wy, int tq)
 {
-    int c = S(sd * 1024 / 12 + tq * 24 + S(wx * 3 + wy * 7) / 24);
-    if (c <= 0) return p;
-    c = c * c / 4096; c = c * c / 4096;                     /* narrow crests */
-    int along = 2048 + S(wx * 4 - wy * 6 + tq * 3) / 2;    /* 0..4096 */
+    int jit = S(wx * 3 + wy * 7) / 48;   /* a slightly wavy crest line */
+    int best = 0;
+    /* the two rows of cells whose centres are nearest, and in each the two
+     * nearest cells */
+    int yy = wy - SEG_H / 2;
+    int cj = (yy >= 0 ? yy : yy - SEG_H + 1) / SEG_H;   /* floor */
+    for (int dj = 0; dj <= 1; dj++) {
+        int j = cj + dj;
+        int ox = (j & 1) * (SEG_W / 2);   /* every other row shifted */
+        int xx = wx - ox - SEG_W / 2;
+        int ci = (xx >= 0 ? xx : xx - SEG_W + 1) / SEG_W;
+        for (int di = 0; di <= 1; di++) {
+            int i = ci + di;
+            /* distance from the cell's centre, in cells (0.5 at its edge) */
+            int cx = i * SEG_W + ox + SEG_W / 2, cy = j * SEG_H + SEG_H / 2;
+            int u = abs(wx - cx) * 1024 / SEG_W, v = abs(wy - cy) * 1024 / SEG_H;
+            int m = u > v ? u : v;                  /* 0..1024 = 0..1 cell */
+            if (m >= 1024) continue;                /* 1 cell: half past the edge */
+            int wgt = m <= 512 ? 4096 : (1024 - m) * 8;
+            int seed = hash3(i, j, 17);
+            int speed = 1024 - 128 + (seed & 255);  /* 0.88 .. 1.12 */
+            int ph = sd * 1024 / 12 + tq * 12 * speed / 1024 + seed * 7 + jit;
+            int c = S(ph);
+            if (c <= 0) continue;
+            c = c * c / 4096; c = c * c / 4096;     /* narrow crests */
+            int crest = (ph - 256) >> 10;           /* which crest this is */
+            int n = hash3(wx, wy, crest * 131 + (tq >> 4));
+            c = c * (n * 2 < 4096 ? n * 2 : 4096) / 4096 * 3 / 2;   /* noisy */
+            if (c > 4096) c = 4096;
+            c = c * wgt / 4096;
+            if (c > best) best = c;
+        }
+    }
+    if (!best) return p;
     int fade = (SHORE_FAR - sd) * 4096 / SHORE_FAR;
-    int f = c * along / 4096 * fade / 4096;                 /* 0..4096 */
+    int f = best * fade / 4096;                     /* 0..4096 */
     int r = (int)((p >> 16) & 255u), g = (int)((p >> 8) & 255u), b = (int)(p & 255u);
-    r += (230 - r) * f / 4096 * 45 / 100;
-    g += (240 - g) * f / 4096 * 45 / 100;
-    b += (240 - b) * f / 4096 * 45 / 100;
+    r += (230 - r) * f / 4096 * 50 / 100;
+    g += (240 - g) * f / 4096 * 50 / 100;
+    b += (240 - b) * f / 4096 * 50 / 100;
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
@@ -246,8 +362,8 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
             uint8_t k = row[x], kind = kind_of[k];
             if (!kind) {
                 /* the sea's specks and the wet sand also get the surf */
-                int sd = shore ? shore[(size_t)y * w + x] : 255;
-                if (sd > 0 && sd < SHORE_FAR && terrain(x, y) == k)
+                int sd = shore ? map_at(shore, x, y) : 255;
+                if (sd > 0 && sd < SHORE_FAR && map_at(sea, x, y) <= 4 && terrain(x, y) == k)
                     out[x] = foam(lut[k], sd, (int)(x - fx_shift_x + world_x), wy, tq);
                 continue;
             }
@@ -274,10 +390,13 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
                 cq = cq * cq / 4096;
                 cq = cq * cq / 4096;
                 uint32_t p = scale_rgb(lut[ks], 4096 + cq * 7 / 100);
-                int sd = shore ? shore[(size_t)y * w + x] : 255;
+                int sd = shore ? map_at(shore, x, y) : 255;
                 out[x] = sd < SHORE_FAR ? foam(p, sd, wx, wy, tq) : p;
             } else {
-                /* GOOP: a slow soft highlight band with a gentle iridescent tint */
+                /* GOOP: a slow soft highlight band with a gentle iridescent tint;
+                 * not on the coast's own foam pixels (GOOP-like colours
+                 * within 3 px of the sea) */
+                if (sea && map_at(sea, x, y) <= 6) continue;
                 int s = S(wx * 9 + wy * 6 + tq);
                 if (s <= 0) continue;
                 s = s * s / 4096; s = s * s / 4096; s = s * s / 4096;   /* ^8: narrow */
