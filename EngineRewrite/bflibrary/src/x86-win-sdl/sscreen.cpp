@@ -85,6 +85,7 @@ void LbScreenLimitFrameRate(void)
             uint64_t left = at - now;
             if (left > 2000000) SDL_DelayNS(left - 1000000);
         }
+        SDL_PumpEvents();   /* the pointer for the cursor layer (events wait in the queue) */
         lbScreenTween((double)k / n);
     }
     while ((now = SDL_GetTicksNS()) < next) {

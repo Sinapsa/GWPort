@@ -377,7 +377,13 @@ static void zoom_tween(double a)
     int dx = -(map_fx_scroll_x - tw_sx), dy = -(map_fx_scroll_y - tw_sy);
     if (rw > 0) { if (dx > rw / 2) dx -= rw; else if (dx < -rw / 2) dx += rw; }
     if (dy > h / 2) dy -= h; else if (dy < -h / 2) dy += h;
-    if ((!dx && !dy) || abs(dx) > w / 4 || abs(dy) > h / 4) return;   /* still, or a jump */
+    if ((!dx && !dy) || abs(dx) > w / 4 || abs(dy) > h / 4) {
+        /* still, or a jump: the frame shown once more, so the cursor layer
+         * (at the live pointer) and the water move at the picture rate */
+        LbScreenPresentTween(tw_prev);
+        tw_count++;
+        return;
+    }
     if (a < 0) a = 0;
     if (a > 1) a = 1;
     int sx = (int)lround(-(1 - a) * dx), sy = (int)lround(-(1 - a) * dy);
