@@ -281,6 +281,10 @@ extern int lbScreenSwapping;
 /** Port addition: 0 while frames come and vsync is on (a palette change
  * waits for the next frame's picture). */
 int lbScreenPaletteNeedsPresent(void);
+/** Port addition: when the last picture's present returned (SDL ns; with
+ * vsync just after a refresh), and the display's refresh period (ns). */
+extern unsigned long long lbScreenPresentDone;
+unsigned long long lbScreenRefreshNs(void);
 /** Port addition: runs fn(ctx, item, thread) for items 0..items-1 on
  * several cores and returns when all are done (thread 0..15, 0 the
  * caller). NULL: LbScreenPresent does its work on one core. */

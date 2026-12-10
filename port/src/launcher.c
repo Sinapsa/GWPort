@@ -113,7 +113,6 @@ void launcher_load(GwSettings *s)
             int fps = atoi(v);
             s->speed = fps <= 30 ? SPEED_SLOW : fps <= 45 ? SPEED_NORMAL : SPEED_FAST;
         }
-        else if (!_stricmp(k, "fps")) s->smooth = atoi(v) >= 120;
         else if (!_stricmp(k, "vsync")) s->vsync = atoi(v) != 0;
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
@@ -140,8 +139,6 @@ static int save_settings(const GwSettings *s)
                "fullscreen = %d\n"
                "; game speed in turns per second: 30 slow, 45 normal, 60 fast\n"
                "speed = %d\n"
-               "; pictures per second: 60, or 120 with in-between pictures (Modern wide; at most the display's rate)\n"
-               "fps = %d\n"
                "; 1 = pictures wait for the display's refresh (no tearing)\n"
                "vsync = %d\n"
                "; all, nointro (skip the intro films), none (skip every film)\n"
@@ -156,7 +153,7 @@ static int save_settings(const GwSettings *s)
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n",
-            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, s->vsync, videos_ini[s->videos], s->show,
+            s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel]);
     fclose(f);
     return 1;
@@ -179,7 +176,6 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
-    put_env("GWPORT_PRESENT_FPS", s->smooth ? "120" : "");
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
@@ -787,10 +783,6 @@ static void draw_options(void)
     c = opt_row(L"Screen", L"Window: a window sized to fit your desktop. Fullscreen: borderless, at the desktop's "
                 L"size. Alt + Enter switches while playing.", scr, 2, s->fullscreen, 0);
     if (c >= 0) { s->fullscreen = c; changed(); }
-    static const wchar_t *const fps[2] = {L"60", L"120 smooth"};
-    c = opt_row(L"Frame rate", L"Pictures per second. 120 adds in-between pictures, so the map scrolls smoothly; "
-                L"the game speed stays. Modern wide only.", fps, 2, s->smooth, 0);
-    if (c >= 0) { s->smooth = c; changed(); }
     static const wchar_t *const vs[2] = {L"Off", L"On"};
     c = opt_row(L"VSync", L"On: each picture waits for the display's refresh, so a scrolling map does not tear. "
                 L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);

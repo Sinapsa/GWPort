@@ -331,7 +331,7 @@ static void wheel(float dy)
      * the content (zoom_after_present). */
 }
 
-/* 120 fps (lbScreenTween, GWPORT_PRESENT_FPS): while a frame waits for its
+/* In-between pictures (lbScreenTween, always on; GWPORT_PRESENT_FPS=0 off): while a frame waits for its
  * time (the game makes 30 to 60 a second), in-between pictures move the map
  * from the frame shown to the waiting one, as GWRecomp's camera
  * interpolation. The map moves by whole scroll steps (ScrollHandler); the
@@ -557,21 +557,18 @@ static void glide_step(const PathPt *pts, int n, double a)
     double lo = pts[0].c, end = pts[n - 1].c;
     double want = n >= 2 && pts[n - 1].img != hist[HIST - 1].img
                 ? pts[n - 2].c + a * (end - pts[n - 2].c) : end;
+    /* the time the picture will be shown: with vsync the refresh after the
+     * last present returned (the pictures are made at the game's times and
+     * right after presents, which are not when they are seen) */
     uint64_t now = SDL_GetTicksNS();
+    if (lbScreenVSync && lbScreenPresentDone && now >= lbScreenPresentDone) {
+        uint64_t rf = lbScreenRefreshNs(), k = (now - lbScreenPresentDone + rf - 1) / rf;
+        now = lbScreenPresentDone + (k ? k : 1) * rf;
+    }
+    if (now < gl_t) now = gl_t;
     double dt = gl_t ? (now - gl_t) / 1e9 : 0;
     gl_t = now;
     if (dt > 0.1) dt = 0.1;
-    /* with vsync the pictures reach the screen a whole number of refreshes
-     * apart, whatever the moment this runs */
-    if (lbScreenVSync && dt > 0) {
-        static double rf;
-        if (!rf) {
-            SDL_Window *win = SDL_GetMouseFocus();
-            const SDL_DisplayMode *dm = win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win)) : NULL;
-            rf = dm && dm->refresh_rate > 1.0f ? 1.0 / dm->refresh_rate : 0;
-        }
-        if (rf) dt = rf * (lround(dt / rf) > 0 ? lround(dt / rf) : 1);
-    }
     if (!glide_on) {
         gl_s = want;
         return;
@@ -597,7 +594,10 @@ static void glide_step(const PathPt *pts, int n, double a)
         if (target > end) target = end;
     }
     gl_s += v * dt;
-    gl_s += (target - gl_s) * (dt * 3 < 1 ? dt * 3 : 1);
+    /* gentle while it moves (the target goes on in steps), firm when it
+     * stops, so the ease out ends in about 0.3 s */
+    double gain = 3 + 15 * exp(-v / 150);
+    gl_s += (target - gl_s) * (dt * gain < 1 ? dt * gain : 1);
     if (gl_s < lo) gl_s = lo;
     if (gl_s > end) gl_s = end;
 }
@@ -1084,10 +1084,13 @@ void zoom_install(void)
         lbScreenAfterPresent = zoom_after_present;
         const char *g = getenv("GWPORT_GLIDE");   /* 0: plain in-between pictures */
         glide_on = !(g && g[0] == '0');
-        const char *e = getenv("GWPORT_PRESENT_FPS");   /* 120: in-between pictures */
-        if (e && atoi(e) > 0) {
+        /* in-between pictures, up to the display's refresh rate (the
+         * cursor and the scrolling at that rate whatever the game speed);
+         * GWPORT_PRESENT_FPS=N caps them at N, 0 = off */
+        const char *e = getenv("GWPORT_PRESENT_FPS");
+        if (!e || !*e || atoi(e) > 0) {
             lbScreenTween = zoom_tween;
-            lbScreenTweenRate = (unsigned)atoi(e);
+            lbScreenTweenRate = e && *e ? (unsigned)atoi(e) : 1000;
         }
         e = getenv("GWPORT_PANEL");
         panel_fit = e && !_stricmp(e, "fit");

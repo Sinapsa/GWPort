@@ -15,7 +15,6 @@ typedef struct {
     int view;         /* VIEW_* */
     int fullscreen;   /* start in borderless fullscreen */
     int speed;        /* SPEED_*: 30 / 45 / 60 turns (and frames) per second */
-    int smooth;       /* 120 fps with in-between pictures (GWPORT_PRESENT_FPS) */
     int vsync;        /* pictures wait for the display's refresh (GWPORT_VSYNC) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */

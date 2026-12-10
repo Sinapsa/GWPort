@@ -53,6 +53,8 @@ extern unsigned int lbScreenTweenRate;
 extern int lbScreenFilter;
 extern int lbScreenVSync;
 extern int lbScreenSwapping;
+extern unsigned long long lbScreenPresentDone;
+unsigned long long lbScreenRefreshNs(void);
 extern void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
 void LbScreenPresentTween(const unsigned char *src);
 /* the window pointer in message-layer pixels; 0 before the first present */

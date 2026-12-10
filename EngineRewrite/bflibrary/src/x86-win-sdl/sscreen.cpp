@@ -51,6 +51,7 @@ unsigned long lbFrameCount;
 
 int lbScreenVSync = 1;
 int lbScreenSwapping;
+uint64_t lbScreenPresentDone;
 static uint64_t last_frame;   /* when the last frame was paced (ns) */
 
 /* Port addition: with vsync every picture waits for a refresh, so palette
@@ -61,7 +62,13 @@ int lbScreenPaletteNeedsPresent(void)
     return !lbScreenVSync || SDL_GetTicksNS() - last_frame > 50000000ull;
 }
 
+static uint64_t refresh_ns(void);
 /* the display's refresh period (ns), 60 Hz when unknown */
+uint64_t lbScreenRefreshNs(void)
+{
+    return refresh_ns();
+}
+
 static uint64_t refresh_ns(void)
 {
     const SDL_DisplayMode *dm = lbSdlWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(lbSdlWindow)) : NULL;
@@ -600,6 +607,7 @@ void LbScreenPresent(void)
         draw_sharp(4, cap_tex, &cs, &cd, false);
     }
     SDL_RenderPresent(lbSdlRenderer);
+    lbScreenPresentDone = SDL_GetTicksNS();
     if (moved) lb_sdl_mouse_refresh();
     if (lbScreenAfterPresent) lbScreenAfterPresent();
 }
