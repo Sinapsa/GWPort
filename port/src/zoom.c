@@ -362,11 +362,28 @@ static void tween_row(uint8_t *dst, const uint8_t *src, int s, int w)
     if (x1 > x0) memcpy(dst + x0, src + x0 - s, (size_t)(x1 - x0));
 }
 
+/* The minimap (IsoMapBuffer's PixBuffer at MapDisplay+0x28: x, y, w, h
+ * words) sticks out past leftEdge over the map. Its whole box is panel: a
+ * minimap pixel the same colour as the map under it would otherwise count
+ * as map and show the map layer there (land in the minimap's sea). */
+static int rad_x0, rad_y0, rad_x1, rad_y1;
+static void radar_box(void)
+{
+    const uint8_t *pb = (const uint8_t *)(uintptr_t)D32(MAP_DISPLAY + 0x28);
+    rad_x0 = rad_y0 = rad_x1 = rad_y1 = 0;
+    if (!pb) return;
+    int16_t x = *(const int16_t *)pb, y = *(const int16_t *)(pb + 2);
+    int16_t w = *(const int16_t *)(pb + 4), h = *(const int16_t *)(pb + 6);
+    if (w <= 0 || h <= 0 || w > GUI_W || h > GUI_H) return;
+    rad_x0 = x; rad_y0 = y; rad_x1 = x + w; rad_y1 = y + h;
+}
+#define IN_RADAR(x, y) ((x) >= rad_x0 && (x) < rad_x1 && (y) >= rad_y0 && (y) < rad_y1)
+
 /* (x, y) of a frame is the panel (or a GUI pixel over the map, as the GUI
  * layer's mask): sn is the frame's map snapshot */
 static int tween_gui(const uint8_t *img, const uint8_t *sn, int w, int le, int x, int y)
 {
-    return y >= 0 && y < GUI_H && x >= 0 && x < GUI_W && (x < le || img[y * w + x] != sn[y * GUI_W + x]);
+    return y >= 0 && y < GUI_H && x >= 0 && x < GUI_W && (x < le || IN_RADAR(x, y) || img[y * w + x] != sn[y * GUI_W + x]);
 }
 
 static void zoom_tween(double a)
@@ -396,6 +413,7 @@ static void zoom_tween(double a)
     int px = sx + dx, py = sy + dy;   /* where the frame shown goes */
     if (w < GUI_W || h < GUI_H) return;
     int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    radar_box();
     for (int y = 0; y < h; y++) {
         uint8_t *d = tw_buf + (size_t)y * w;
         int qy = y - py, cy0 = y - sy;
@@ -419,7 +437,7 @@ static void zoom_tween(double a)
             const uint8_t *p = cur + (size_t)y * w, *s = snap + y * GUI_W;
             uint8_t *d = tw_buf + (size_t)y * w;
             for (int x = 0; x < GUI_W; x++)
-                if (x < le || p[x] != s[x]) d[x] = p[x];
+                if (x < le || IN_RADAR(x, y) || p[x] != s[x]) d[x] = p[x];
         }
     }
     fx_shift_x = sx;
@@ -578,11 +596,12 @@ void zoom_before_present(void)
         return;
     }
     int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    radar_box();
     for (int y = 0; y < GUI_H; y++) {
         const uint8_t *p = ps + y * w, *s = snap + y * GUI_W;
         uint8_t *m = mask + y * GUI_W;
         for (int x = 0; x < GUI_W; x++)
-            m[x] = x < le || p[x] != s[x];
+            m[x] = x < le || IN_RADAR(x, y) || p[x] != s[x];
     }
     v->gui_w = GUI_W;
     v->gui_h = GUI_H;
