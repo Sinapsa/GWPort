@@ -86,6 +86,7 @@ static int box_on, box_age = 99, box_x0, box_y0, box_x1, box_y1, box_colour;
 #define CURRENT_IFC   0x157e8   /* gw_currentIFC */
 #define IFC_LEVEL     0x85e9a   /* the level interface */
 #define DRAG_FLAGS    0x267     /* the drag object's state byte */
+#define DRAG_CORNERS  0x25c     /* its corners: start x, y, current x, y (SWORD) */
 #define LBD_GWIN_X    0x9ca80   /* lbDisplay.GraphicsWindowX, Y, Width, Height */
 static void *orig_cursor_draw;
 static float cursor_scale = 1.0f;
@@ -249,21 +250,9 @@ static void wheel(float dy)
     if (t < 0 || t >= NSTEPS) return;
     target = t;
     plan();
-    /* Quick fix: a drag-select during a zoom step changed shape too much (the
-     * game keeps its corners in screen pixels while the view moves under
-     * them), so a zoom cancels it. The drag object (see zoom_drag_draw) keeps
-     * its state at +0x267: bit 1 pressed, bit 0 box active (on release the
-     * box selects, 0xe1e0). With both clear the release only clears bit 1,
-     * so nothing is selected. */
-    if (drag_obj && D32(CURRENT_IFC) == g_data_base + IFC_LEVEL) {
-        uint8_t *flags = (uint8_t *)(uintptr_t)(drag_obj + DRAG_FLAGS);
-        if (*flags & 3) {
-            *flags &= (uint8_t)~3;
-            box_on = 0;
-            box_age = 99;
-            gw_log("zoom: drag-select cancelled");
-        }
-    }
+    /* A drag-select goes on through the zoom: its corners are canvas pixels,
+     * which a crop step does not move, and a canvas switch moves them with
+     * the content (zoom_after_present). */
 }
 
 /* lbScreenAfterPresent: a pending canvas switch, between two frames. The
@@ -308,6 +297,20 @@ static void zoom_after_present(void)
         my = my < 0 ? 0 : my >= h1 ? h1 - 1 : my;
         D32(LBD_MMOUSE_X) = D32(MOUSE_XY) = (uint32_t)mx;
         D32(LBD_MMOUSE_Y) = D32(MOUSE_XY + 4) = (uint32_t)my;
+    }
+    /* a drag-select box keeps covering the same part of the map: the drag
+     * object (zoom_drag_draw) holds the start corner at +0x25c/+0x25e (the
+     * pointer when pressed, 0x1df05) and the current one at +0x260/+0x262
+     * (set from the pointer on its moves, 0x1dec5), screen SWORDs; its state
+     * at +0x267: bit 1 pressed, bit 0 box active (released: 0xe1e0 selects) */
+    if (drag_obj && D32(CURRENT_IFC) == g_data_base + IFC_LEVEL &&
+        (*(uint8_t *)(uintptr_t)(drag_obj + DRAG_FLAGS) & 3)) {
+        int16_t *corner = (int16_t *)(uintptr_t)(drag_obj + DRAG_CORNERS);
+        for (int i = 0; i < 4; i += 2) {
+            corner[i] = (int16_t)(corner[i] - px);
+            corner[i + 1] = (int16_t)(corner[i + 1] - py);
+        }
+        gw_log("zoom: drag-select corners moved by (%d, %d)", -px, -py);
     }
     /* the crop now in the new canvas: old q is at q - p */
     cx -= px;
@@ -515,7 +518,7 @@ uint32_t zoom_help_draw(uint32_t a)
 #define DRAG_DRAW_CALL 0x12f92   /* call 0xe000 (eax = the drag object) in the level draw */
 
 /* 0x12f92: the level draw calls the drag object's draw (0xe000); its
- * address is kept for the zoom's cancel (wheel). */
+ * address is kept, so a canvas switch can move the box's corners. */
 uint32_t zoom_drag_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t zoom_drag_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
