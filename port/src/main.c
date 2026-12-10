@@ -21,18 +21,22 @@ static LeImage img;
 
 void gw_log(const char *fmt, ...)
 {
+    /* one write per line: stderr is unbuffered, and written piece by piece
+     * (vfprintf goes character by character) a long line took tens of ms */
+    char line[2048];
     va_list ap;
     va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
+    line[n++] = '\n';
+    line[n] = 0;
     if (logf) {
-        vfprintf(logf, fmt, ap);
-        fputc('\n', logf);
+        fwrite(line, 1, n, logf);
         fflush(logf);
     }
-    va_end(ap);
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    va_end(ap);
+    fwrite(line, 1, n, stderr);
 }
 
 void gw_fatal(const char *fmt, ...)
