@@ -11,8 +11,9 @@
  * in 960 x 600 units scaled to the window. The window closes (and SDL's
  * video subsystem with it) before the game opens its own.
  *
- * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp,
- * <prefix>_display.bmp and <prefix>_changes.bmp and quits; GWPORT_LAUNCHER_AUTO=1 presses START GAME
+ * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp, _options.bmp,
+ * _changes.bmp and _help.bmp and quits (GWPORT_LAUNCHER_POINT=x,y puts the
+ * pointer there in layout units, for the tooltips); GWPORT_LAUNCHER_AUTO=1 presses START GAME
  * on the first frame (when the folder is ready), GWPORT_LAUNCHER_AUTO=continue presses Continue. */
 #define COBJMACROS
 #include <windows.h>
@@ -37,6 +38,7 @@ int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
 static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
+static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
 
 static void exe_dir(char *out, size_t n)
 {
@@ -79,6 +81,7 @@ void launcher_load(GwSettings *s)
     s->videos = VIDEOS_ALL;
     s->show = 1;
     s->water_fx = 1;
+    s->scroll = SCROLL_FAST;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -111,6 +114,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
         else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
+        else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
     }
     fclose(f);
 }
@@ -137,9 +141,11 @@ static int save_settings(const GwSettings *s)
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
                "launcher = %d\n"
                "; 1 = animated water ripples and GOOP shine in levels (only the picture changes)\n"
-               "water_effects = %d\n",
+               "water_effects = %d\n"
+               "; map scroll speed: slow, medium, fast (+ and - change it while playing)\n"
+               "scroll_speed = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show,
-            s->water_fx);
+            s->water_fx, scroll_ini[s->scroll]);
     fclose(f);
     return 1;
 }
@@ -161,6 +167,8 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
+    snprintf(n, sizeof n, "%d", s->scroll);
+    put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
         snprintf(n, sizeof n, "%d", s->load_slot);
         put_env("GWPORT_LOAD", n);
@@ -454,9 +462,11 @@ static void text_in(HFONT f, float x, float y, float w, float h, uint32_t c, con
 static struct {
     float mx, my;       /* pointer in layout units */
     int click;          /* left button pressed this frame */
-    int page;           /* 0 play, 1 display, 2 changes, 3 effects */
+    int page;           /* 0 play, 1 options, 2 changes, 3 help */
     float wheel;        /* wheel steps this frame (up > 0) */
     float scroll, scroll_max;   /* changes page, layout units */
+    float oscroll, oscroll_max; /* options page */
+    const wchar_t *tip;         /* tooltip to draw this frame */
     GwSettings *s;
     FolderStatus st;
     wchar_t toast[160];
@@ -585,7 +595,7 @@ static void draw_sidebar(void)
 {
     text(cv.f_sub, 26, 70, C_TEAL, L"N A T I V E   P O R T", 0);
     text(cv.f_small, 214, 72, C_DIM, L"" GWPORT_VERSION, 2);
-    static const wchar_t *const items[4] = {L"Play", L"Display", L"Changes", L"Effects"};
+    static const wchar_t *const items[4] = {L"Play", L"Options", L"Changes", L"Help"};
     for (int i = 0; i < 4; i++) {
         float y = 112 + i * 44;
         int active = ui.page == i, hot = over(14, y, 204, 38);
@@ -599,7 +609,7 @@ static void draw_sidebar(void)
     if (button(24, 548, 184, 34, L"Quit", B_GHOST, cv.f_button)) ui.result = -1;
 }
 
-static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern"};
+static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern wide"};
 static const wchar_t *const speed_names[3] = {L"Slow 30", L"Normal 45", L"Fast 60"};
 
 static void chip(float *x, float y, const wchar_t *s)
@@ -611,137 +621,219 @@ static void chip(float *x, float y, const wchar_t *s)
     *x += w + 8;
 }
 
-/* Continue: loads the newest save, skipping the intro films */
-static int draw_continue(float x, float y, float w, float h)
+/* a big button in the START style: a pill h tall (a circle when w == h), the
+ * label in the start font and an optional small line under it; greyed out
+ * and inert when !on */
+static int big_button(float x, float y, float w, float h, const wchar_t *label, const wchar_t *sub, int on,
+                      float pulse)
 {
-    int hot = over(x, y, w, h);
-    rr_fill(x, y, w, h, 24, hot ? C_CARDHI : C_CARD, hot ? C_CARDHI : C_CARD, 1);
-    rr_line(x, y, w, h, 24, 1.2f, hot ? C_BTNHI0 : C_LINE, 1);
-    text(cv.f_button, x + w / 2, y + 18, hot ? C_HOVER : C_TEXT, L"Continue", 1);
-    const wchar_t *name = ui.st.save_name[0] ? ui.st.save_name : L"(no name)";
-    text(cv.f_small, x + w / 2, y + 44, C_TEAL, name, 1);
-    static const wchar_t *const mon[12] = {L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun",
-                                           L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"};
-    const SYSTEMTIME *t = &ui.st.save_time;
-    wchar_t when[40];
-    swprintf(when, 40, L"%d %ls  %02d:%02d", t->wDay, mon[(t->wMonth + 11) % 12], t->wHour, t->wMinute);
-    text(cv.f_small, x + w / 2, y + 64, C_DIM, when, 1);
+    int hot = on && over(x, y, w, h);
+    float r = h / 2;
+    if (on) {
+        rr_fill(x - 6, y - 6, w + 12, h + 12, r + 6, C_BTN0, C_BTN0, 0.06f + 0.06f * pulse);
+        if (hot) rr_fill(x - 3, y - 3, w + 6, h + 6, r + 3, C_BTN0, C_BTN0, 0.25f);
+        rr_fill(x, y, w, h, r, hot ? C_BTNHI0 : C_BTN0, hot ? C_BTNHI1 : C_BTN1, 1);
+    } else {
+        rr_fill(x, y, w, h, r, C_CARD, C_CARD, 1);
+        rr_line(x, y, w, h, r, 1.2f, C_LINE, 1);
+    }
+    SIZE z = extent(cv.f_start, label);
+    float lh = z.cy / cv.s, ly = y + (h - lh) / 2 - (sub ? 9 : 0);
+    text(cv.f_start, x + w / 2, ly, on ? C_BTNTXT : C_DIM, label, 1);
+    if (sub) text(cv.f_small, x + w / 2, ly + lh + 2, on ? C_BTNTXT : C_DIM, sub, 1);
     return hot && ui.click;
 }
 
 static void draw_play(void)
 {
     GwSettings *s = ui.s;
-    text(cv.f_head, 260, 24, C_TEXT, L"Ready for the planet", 0);
-    text(cv.f_small, 261, 58, C_DIM, L"Starts the original title menu with the settings below.", 0);
-
     float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 600.0f);
-    if (ui.st.ready) {
-        float sw = ui.st.save_slot ? 262 : 400;   /* room for Continue beside it */
-        rr_fill(254, 94, sw + 12, 108, 54, C_BTN0, C_BTN0, 0.06f + 0.06f * pulse);
-        if (button(260, 100, sw, 96, L"START GAME", B_PRIMARY, cv.f_start)) ui.result = 1;
-        if (ui.st.save_slot && draw_continue(534, 100, 126, 96)) {
-            s->load_slot = ui.st.save_slot;
-            ui.result = 1;
-        }
-    } else {
-        rr_fill(260, 100, 400, 96, 48, C_CARD, C_CARD, 1);
-        rr_line(260, 100, 400, 96, 48, 1.2f, C_LINE, 1);
-        text_in(cv.f_button, 260, 100, 400, 96, C_DIM, L"Choose your Gene Wars folder below");
+    /* START (round) and Continue (the newest save, without the intro films) */
+    if (big_button(266, 30, 128, 128, L"START", NULL, ui.st.ready, pulse)) ui.result = 1;
+    wchar_t sub[64];
+    int can_continue = ui.st.ready && ui.st.save_slot;
+    if (can_continue) {
+        static const wchar_t *const mon[12] = {L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun",
+                                               L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"};
+        const SYSTEMTIME *t = &ui.st.save_time;
+        swprintf(sub, 64, L"%ls  ·  %d %ls %02d:%02d", ui.st.save_name[0] ? ui.st.save_name : L"(no name)",
+                 t->wDay, mon[(t->wMonth + 11) % 12], t->wHour, t->wMinute);
+    } else
+        wcscpy(sub, ui.st.ready ? L"no saves yet" : L"");
+    if (big_button(418, 30, 300, 128, L"CONTINUE", sub[0] ? sub : NULL, can_continue, pulse)) {
+        s->load_slot = ui.st.save_slot;
+        ui.result = 1;
     }
-    float cx = 262;
-    chip(&cx, 212, view_names[s->view]);
-    chip(&cx, 212, speed_names[s->speed]);
-    chip(&cx, 212, s->fullscreen ? L"Fullscreen" : L"Window");
+    if (!ui.st.ready) text(cv.f_body, 266, 168, C_WARN, L"Choose your Gene Wars folder below.", 0);
 
-    text(cv.f_label, 260, 256, C_AMBER, L"FILMS", 0);
+    float cx = 268;
+    chip(&cx, 196, view_names[s->view]);
+    chip(&cx, 196, speed_names[s->speed]);
+    chip(&cx, 196, s->fullscreen ? L"Fullscreen" : L"Window");
+
+    text(cv.f_label, 266, 238, C_AMBER, L"FILMS", 0);
     static const wchar_t *const vids[3] = {L"Play all", L"Skip intro", L"Skip all"};
-    int c = segments(260, 278, 400, 38, vids, 3, s->videos, 0);
+    int c = segments(266, 260, 452, 28, vids, 3, s->videos, 0);
     if (c >= 0) { s->videos = c; changed(); }
     static const wchar_t *const vid_help[3] = {
         L"The Bullfrog logo, the intro and every film in the game.",
         L"Skips the logo, intro and title films; the others still play.",
         L"No films at all."};
-    text(cv.f_small, 262, 322, C_DIM, vid_help[s->videos], 0);
+    text(cv.f_small, 268, 294, C_DIM, vid_help[s->videos], 0);
 
-    text(cv.f_label, 260, 360, C_AMBER, L"THIS WINDOW", 0);
+    text(cv.f_label, 266, 338, C_AMBER, L"THIS WINDOW", 0);
     static const wchar_t *const show[2] = {L"Show at start", L"Start directly"};
-    c = segments(260, 382, 400, 38, show, 2, s->show ? 0 : 1, 0);
+    c = segments(266, 360, 452, 28, show, 2, s->show ? 0 : 1, 0);
     if (c >= 0) { s->show = c == 0; changed(); }
-    text(cv.f_small, 262, 426, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
+    text(cv.f_small, 268, 394, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
+}
 
-    /* keys card */
-    rr_fill(684, 100, 252, 242, 12, C_CARD, C_CARD2, 0.94f);
-    rr_line(684, 100, 252, 242, 12, 1.5f, C_LINE, 1);
-    text(cv.f_label, 704, 118, C_AMBER, L"WHILE PLAYING", 0);
-    static const wchar_t *const keys[][2] = {
-        {L"Mouse wheel", L"zoom the map (Modern)"},
-        {L"Alt + Enter", L"fullscreen or window"},
-        {L"Scroll Lock", L"free or catch the mouse"}};
-    for (int i = 0; i < 3; i++) {
-        float y = 150 + i * 64;
-        rr_fill(704, y, 6, 6, 3, C_PINK, C_PINK, 1);
-        text(cv.f_key, 718, y - 6, C_LIME, keys[i][0], 0);
-        text(cv.f_small, 718, y + 17, C_DIM, keys[i][1], 0);
+/* ---- options: a scrolling list; an option's explanation is a tooltip on its name */
+
+#define OPT_X 260
+#define OPT_Y 92
+#define OPT_W 676
+#define OPT_H 488
+
+static float opt_y;        /* next row, in list coordinates */
+static int opt_click;      /* clicks count only inside the list */
+
+static void opt_header(const wchar_t *name)
+{
+    float y = opt_y + OPT_Y - ui.oscroll;
+    if (opt_y > 0) y += 8, opt_y += 8;
+    text(cv.f_label, OPT_X + 6, y + 6, C_AMBER, name, 0);
+    rr_fill(OPT_X + 6, y + 26, OPT_W - 30, 1, 0, C_LINE, C_LINE, 1);
+    opt_y += 34;
+}
+
+/* one option row: the name with a "?" (hover: tip), and its switch */
+static int opt_row(const wchar_t *name, const wchar_t *tip, const wchar_t *const *labels, int n, int cur, unsigned dis)
+{
+    float y = opt_y + OPT_Y - ui.oscroll;
+    opt_y += 44;
+    float tw = text(cv.f_button, OPT_X + 6, y + 8, C_TEXT, name, 0);
+    disc(OPT_X + 6 + tw + 14, y + 19, 8, C_CARDHI, 1);
+    text_in(cv.f_small, OPT_X + 6 + tw + 6, y + 11, 16, 16, C_DIM, L"?");
+    if (over(OPT_X, y + 4, tw + 32, 32) && over(OPT_X, OPT_Y, OPT_W, OPT_H)) ui.tip = tip;
+    int saved = ui.click;
+    ui.click = opt_click;
+    int c = segments(OPT_X + 236, y + 6, OPT_W - 260, 28, labels, n, cur, dis);
+    ui.click = saved;
+    return c;
+}
+
+static float wrap(HFONT f, float x, float y, float w, float lh, uint32_t c, const wchar_t *s,
+                  float clip0, float clip1);
+
+static void draw_tip(void)
+{
+    if (!ui.tip) return;
+    const float w = 380;
+    float h = wrap(cv.f_small, 0, 0, w - 28, 19, 0, ui.tip, 1e9f, 1e9f) + 22;   /* measure only */
+    float x = ui.mx + 16, y = ui.my + 18;
+    if (x + w > UW - 8) x = UW - 8 - w;
+    if (y + h > UH - 8) y = ui.my - h - 8;
+    rr_fill(x + 3, y + 4, w, h, 10, 0x000000, 0x000000, 0.35f);
+    rr_fill(x, y, w, h, 10, C_CARDHI, C_CARD, 0.98f);
+    rr_line(x, y, w, h, 10, 1.2f, C_EDGE, 1);
+    wrap(cv.f_small, x + 14, y + 11, w - 28, 19, C_TEXT, ui.tip, -1e9f, 1e9f);
+}
+
+static void draw_options(void)
+{
+    GwSettings *s = ui.s;
+    text(cv.f_head, 260, 24, C_TEXT, L"Options", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Saved at once in gwport.ini. Point at an option's name to see what it does.", 0);
+
+    if (over(OPT_X, OPT_Y, OPT_W, OPT_H) && ui.wheel) ui.oscroll -= ui.wheel * 44;
+    if (ui.oscroll > ui.oscroll_max) ui.oscroll = ui.oscroll_max;
+    if (ui.oscroll < 0) ui.oscroll = 0;
+    opt_click = ui.click && over(OPT_X, OPT_Y, OPT_W, OPT_H);
+    IntersectClipRect(cv.dc, U(OPT_X), U(OPT_Y), U(OPT_X + OPT_W), U(OPT_Y + OPT_H));
+    /* the rounded fills ignore the GDI clip: draw into a saved copy and put
+     * back what lies outside the list afterwards */
+    static uint32_t *keep;
+    static size_t keep_n;
+    size_t n = (size_t)cv.w * cv.h;
+    if (keep_n < n) { free(keep); keep = (uint32_t *)malloc(n * 4); keep_n = keep ? n : 0; }
+    if (keep) memcpy(keep, cv.px, n * 4);
+    opt_y = 0;
+    int c;
+
+    opt_header(L"DISPLAY");
+    c = opt_row(L"View", L"How a level is shown. Classic: 640 × 480 as in 1996, scaled to the window. "
+                L"Classic wide: 480 rows at your screen's shape; the panel and the map scale together. "
+                L"Modern wide: the map at 540 rows and the mouse wheel zooms it 0.5×–2×; the panel stays sharp.",
+                view_names, 3, s->view, 0);
+    if (c >= 0) { s->view = c; changed(); }
+    static const wchar_t *const scr[2] = {L"Window", L"Fullscreen"};
+    c = opt_row(L"Screen", L"Window: a window sized to fit your desktop. Fullscreen: borderless, at the desktop's "
+                L"size. Alt + Enter switches while playing.", scr, 2, s->fullscreen, 0);
+    if (c >= 0) { s->fullscreen = c; changed(); }
+    static const wchar_t *const fps[2] = {L"60", L"120 smooth  ·  soon"};
+    c = opt_row(L"Frame rate", L"Pictures per second. 120 will add in-between pictures for smoother scrolling; "
+                L"the game speed stays. Not available yet.", fps, 2, s->smooth, 2u);
+    if (c >= 0) { s->smooth = c; changed(); }
+
+    opt_header(L"SPEED");
+    c = opt_row(L"Game speed", L"Turns per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
+                L"for a quicker one. F9 changes it while playing.", speed_names, 3, s->speed, 0);
+    if (c >= 0) { s->speed = c; changed(); }
+    static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
+    c = opt_row(L"Scroll speed", L"How fast the map scrolls at the screen edge and with the arrow keys. Fast is the "
+                L"original speed. + and − change it while playing.", scrolls, 3, s->scroll, 0);
+    if (c >= 0) { s->scroll = c; changed(); }
+
+    opt_header(L"EFFECTS");
+    static const wchar_t *const onoff[2] = {L"Off", L"On"};
+    c = opt_row(L"Water and GOOP", L"Ripples and drifting glints on the sea and a soft shine on GOOP, in levels. "
+                L"Only the picture changes; the game plays the same. F10 turns it on and off while playing.",
+                onoff, 2, s->water_fx, 0);
+    if (c >= 0) { s->water_fx = c; changed(); }
+
+    SelectClipRgn(cv.dc, NULL);
+    if (keep) {   /* restore everything outside the list rectangle */
+        int x0 = U(OPT_X), y0 = U(OPT_Y), x1 = U(OPT_X + OPT_W), y1 = U(OPT_Y + OPT_H);
+        for (int y = 0; y < cv.h; y++) {
+            if (y >= y0 && y < y1) {
+                if (x0 > 0) memcpy(cv.px + (size_t)y * cv.w, keep + (size_t)y * cv.w, (size_t)x0 * 4);
+                if (x1 < cv.w) memcpy(cv.px + (size_t)y * cv.w + x1, keep + (size_t)y * cv.w + x1, (size_t)(cv.w - x1) * 4);
+            } else
+                memcpy(cv.px + (size_t)y * cv.w, keep + (size_t)y * cv.w, (size_t)cv.w * 4);
+        }
+    }
+    float total = opt_y + 8;
+    ui.oscroll_max = total > OPT_H ? total - OPT_H : 0;
+    if (ui.oscroll_max > 0) {   /* scroll bar */
+        float th = OPT_H * OPT_H / total, ty = OPT_Y + (OPT_H - th) * ui.oscroll / ui.oscroll_max;
+        rr_fill(OPT_X + OPT_W - 6, OPT_Y, 4, OPT_H, 2, C_CARD2, C_CARD2, 1);
+        rr_fill(OPT_X + OPT_W - 6, ty, 4, th, 2, C_EDGE, C_EDGE, 1);
     }
 }
 
-static void row(float y, const wchar_t *name, const wchar_t *sub)
+/* the keys while playing */
+static void draw_help(void)
 {
-    text(cv.f_button, 260, y + 2, C_TEXT, name, 0);
-    text(cv.f_small, 260, y + 26, C_DIM, sub, 0);
-}
-
-static void draw_display(void)
-{
-    GwSettings *s = ui.s;
-    text(cv.f_head, 260, 24, C_TEXT, L"Display and speed", 0);
-    text(cv.f_small, 261, 58, C_DIM, L"Saved at once in gwport.ini next to gwport.exe.", 0);
-
-    row(104, L"View", L"How a level is shown");
-    int c = segments(470, 100, 466, 40, view_names, 3, s->view, 0);
-    if (c >= 0) { s->view = c; changed(); }
-    static const wchar_t *const view_help[3] = {
-        L"640 × 480 as in 1996, scaled to the window.",
-        L"480 rows at your screen's shape; panel and map scale together.",
-        L"Map at 540 rows, mouse wheel zooms 0.5×–2×; the panel stays sharp."};
-    text(cv.f_small, 474, 148, C_TEAL, view_help[s->view], 0);
-
-    row(204, L"Screen", L"Alt + Enter switches while playing");
-    static const wchar_t *const scr[2] = {L"Window", L"Fullscreen"};
-    c = segments(470, 200, 466, 40, scr, 2, s->fullscreen, 0);
-    if (c >= 0) { s->fullscreen = c; changed(); }
-    text(cv.f_small, 474, 248, C_TEAL, s->fullscreen ? L"Borderless, at the desktop's size." :
-                                                      L"A window sized to fit your desktop.", 0);
-
-    row(304, L"Game speed", L"Turns per second");
-    c = segments(470, 300, 466, 40, speed_names, 3, s->speed, 0);
-    if (c >= 0) { s->speed = c; changed(); }
-    static const wchar_t *const speed_help[3] = {
-        L"30 turns a second, for a calmer game.",
-        L"45 turns a second: the normal pace.",
-        L"60 turns a second, for a quicker game."};
-    text(cv.f_small, 474, 348, C_TEAL, speed_help[s->speed], 0);
-
-    row(394, L"Frame rate", L"Pictures per second");
-    static const wchar_t *const fps[2] = {L"60", L"120 smooth  ·  soon"};
-    c = segments(470, 390, 466, 40, fps, 2, s->smooth, 2u);
-    if (c >= 0) { s->smooth = c; changed(); }
-    text(cv.f_small, 474, 438, C_TEAL, L"120: in-between pictures for smoother scrolling; the game speed stays.", 0);
-}
-
-static void draw_effects(void)
-{
-    GwSettings *s = ui.s;
-    text(cv.f_head, 260, 24, C_TEXT, L"Effects", 0);
-    text(cv.f_small, 261, 58, C_DIM, L"They change only the picture; the game plays exactly the same.", 0);
-
-    row(104, L"Water and GOOP", L"In levels");
-    static const wchar_t *const onoff[2] = {L"Off", L"On"};
-    int c = segments(470, 100, 466, 40, onoff, 2, s->water_fx, 0);
-    if (c >= 0) { s->water_fx = c; changed(); }
-    text(cv.f_small, 474, 148, C_TEAL, s->water_fx ? L"Ripples and drifting glints on the sea, a soft shine on GOOP." :
-                                                    L"Water and GOOP as in 1996.", 0);
+    text(cv.f_head, 260, 24, C_TEXT, L"Help", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Keys while playing, besides the game's own.", 0);
+    rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
+    rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
+    static const wchar_t *const keys[][2] = {
+        {L"F9", L"game speed: slow, normal, fast"},
+        {L"F10", L"water and GOOP on or off"},
+        {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
+        {L"Mouse wheel", L"zoom the map (Modern wide)"},
+        {L"Alt + Enter", L"fullscreen or window"},
+        {L"Scroll Lock", L"free or catch the mouse"},
+        {L"Esc", L"closes the options screen"}};
+    for (int i = 0; i < 7; i++) {
+        float y = 120 + i * 54;
+        rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
+        text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
+        text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);
+    }
+    text(cv.f_small, 262, 528, C_DIM, L"Hold Shift while starting gwport.exe to open this window when it is set to start directly.", 0);
 }
 
 static void draw_folder(void)
@@ -812,7 +904,7 @@ static void draw_changes(void)
 {
     text(cv.f_head, 260, 24, C_TEXT, L"What's new", 0);
     text(cv.f_small, 261, 58, C_DIM, L"Changes by version, newest first. The mouse wheel scrolls.", 0);
-    const float X = 260, Y = 90, W = 660, H = 372, top = Y + 10, bot = Y + H - 10;
+    const float X = 260, Y = 90, W = 676, H = 490, top = Y + 10, bot = Y + H - 10;
     rr_fill(X, Y, W, H, 12, C_CARD, C_CARD2, 0.92f);
     rr_line(X, Y, W, H, 12, 1, C_LINE, 1);
 
@@ -861,12 +953,16 @@ static void draw(void)
     memcpy(cv.px, cv.bg, (size_t)cv.w * cv.h * 4);
     draw_helix(SDL_GetTicks() / 1000.0f);
     draw_sidebar();
-    if (ui.page == 1) draw_display();
+    ui.tip = NULL;
+    if (ui.page == 1) draw_options();
     else if (ui.page == 2) draw_changes();
-    else if (ui.page == 3) draw_effects();
-    else draw_play();
-    draw_folder();
+    else if (ui.page == 3) draw_help();
+    else {
+        draw_play();
+        draw_folder();   /* the game folder only on the Play page */
+    }
     draw_toast();
+    draw_tip();
     GdiFlush();
 }
 
@@ -989,6 +1085,8 @@ int launcher_run(GwSettings *s)
     draw_backdrop();
 
     const char *shot = getenv("GWPORT_LAUNCHER_SHOT");
+    const char *point = getenv("GWPORT_LAUNCHER_POINT");   /* QA: "x,y" pointer for the shots (tooltips) */
+    if (point) sscanf(point, "%f,%f", &ui.mx, &ui.my);
     int autostart = getenv("GWPORT_LAUNCHER_AUTO") != NULL;
     float density = SDL_GetWindowPixelDensity(win);
     if (density <= 0) density = 1;
@@ -1029,7 +1127,7 @@ int launcher_run(GwSettings *s)
         if (ui.result) break;
         draw();
         if (shot && shot[0]) {
-            static const char *const names[4] = {"play", "display", "changes", "effects"};
+            static const char *const names[4] = {"play", "options", "changes", "help"};
             save_shot(shot, names[ui.page]);
             if (ui.page == 3) ui.result = -1; else ui.page++;
             continue;

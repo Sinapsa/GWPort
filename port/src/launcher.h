@@ -8,6 +8,7 @@
 enum { VIEW_CLASSIC, VIEW_CLASSICWIDE, VIEW_MODERN };
 enum { SPEED_SLOW, SPEED_NORMAL, SPEED_FAST };
 enum { VIDEOS_ALL, VIDEOS_NOINTRO, VIDEOS_NONE };
+enum { SCROLL_SLOW, SCROLL_MEDIUM, SCROLL_FAST };
 
 typedef struct {
     char game_dir[MAX_PATH];
@@ -18,6 +19,7 @@ typedef struct {
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
     int water_fx;     /* animated water and GOOP (fx.c) */
+    int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;
 

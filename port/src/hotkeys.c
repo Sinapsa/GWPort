@@ -150,4 +150,6 @@ void hotkeys_install(void);
 void hotkeys_install(void)
 {
     lbKeyHook = key_hook;
+    const char *e = getenv("GWPORT_SCROLL_SPEED");   /* the launcher's setting */
+    if (e && *e >= '0' && *e <= '2') map_scroll_speed = *e - '0';
 }

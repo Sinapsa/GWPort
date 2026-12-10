@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.15, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.16, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -13,6 +13,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Animated water and GOOP: ripples and glints on the sea, a soft shine on GOOP (Effects page, on by default).
 - Keys while playing: F9 game speed, F10 water and GOOP on/off, + and - scroll speed (slow, medium, fast).
 - --debug starts with the game's cheat mode on and shows frame rate, game speed and zoom at the top right (also after typing SALMONAXE).
+- Launcher: a round START button and a CONTINUE button beside it; an Options page with the display, speed and effect settings (point at a name to see what it does), a scroll speed setting and a Help page with the keys. "Modern" is now "Modern wide".
 - Fixed: START did nothing when the launcher was opened with --launcher.
 - Fixed: in the wide views the light ring under the ship's beam (and the death ray's) was drawn away from the beam, to the right.
 
