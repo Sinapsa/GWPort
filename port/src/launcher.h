@@ -15,7 +15,7 @@ typedef struct {
     int view;         /* VIEW_* */
     int fullscreen;   /* start in borderless fullscreen */
     int speed;        /* SPEED_*: 30 / 45 / 60 turns (and frames) per second */
-    int smooth;       /* 120 fps with in-between pictures (not implemented yet) */
+    int smooth;       /* 120 fps with in-between pictures (GWPORT_PRESENT_FPS) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
     int water_fx;     /* animated water and GOOP (fx.c) */

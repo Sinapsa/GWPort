@@ -66,9 +66,15 @@ static void classify(const uint32_t *lut)
 static const uint8_t *ring;
 static const uint8_t *band;
 static int fw, fh, left, sx0, sy0;
+/* an in-between picture (zoom.c zoom_tween) is the frame moved by this: the
+ * frame's pixel (x, y) is shown at (x + fx_shift_x, y + fx_shift_y) */
+int fx_shift_x, fx_shift_y;
 
 static inline int terrain(int x, int y)
 {
+    x -= fx_shift_x;
+    y -= fx_shift_y;
+    if (x < 0 || x >= fw || y < 0 || y >= fh) return -1;
     if (x >= left) {
         int bx = x - left + sx0;
         if (bx >= fw) bx -= fw - left;
@@ -128,12 +134,12 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
     for (int y = 0; y < h; y++) {
         const uint8_t *row = src + (size_t)y * w;
         uint32_t *out = (uint32_t *)((uint8_t *)dst + (size_t)y * dst_pitch);
-        int wy = (int)(y + world_y);
+        int wy = (int)(y - fx_shift_y + world_y);
         int x0 = (band && y >= PANEL_ROWS) ? 0 : left;
         for (int x = x0; x < w; x++) {
             uint8_t k = row[x], kind = kind_of[k];
             if (!kind || terrain(x, y) != k) continue;
-            int wx = (int)(x + world_x);
+            int wx = (int)(x - fx_shift_x + world_x);
             if (kind == FX_WATER) {
                 /* ripples: two sine waves, ~1.2 px across and ~0.6 px down */
                 int dxq = (S(wy * 24 + tq * 5) * 13 + S((wx + wy) * 13 - tq * 7 / 2) * 7) / 20;

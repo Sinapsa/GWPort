@@ -248,6 +248,15 @@ typedef struct TbScreenView {
      * only what is shown (presentation effects). NULL = none. */
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
 } TbScreenView;
+/** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
+ * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
+ * times a second (at most the display's refresh rate; only when that is a
+ * multiple of lbFrameRateLimit or more), evenly at a = k / n of the way
+ * from the last frame to the waiting one. NULL / 0 = none. */
+extern void (*lbScreenTween)(double a);
+extern unsigned int lbScreenTweenRate;
+/** Present src (physical screen size) in place of the physical screen. */
+void LbScreenPresentTween(const unsigned char *src);
 extern TbScreenView lbScreenView;
 
 /** Mouse wheel (SDL units, positive = away from the user); NULL = ignored. */

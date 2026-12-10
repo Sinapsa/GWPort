@@ -44,6 +44,8 @@ static unsigned char *physical_buffer;
 void (*lbScreenBeforePresent)(void);
 void (*lbScreenAfterPresent)(void);
 unsigned int lbFrameRateLimit = 60;
+void (*lbScreenTween)(double a);
+unsigned int lbScreenTweenRate;
 TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
 
@@ -58,7 +60,33 @@ void LbScreenLimitFrameRate(void)
      * wait until it is caught up), so the game turns follow wall time exactly,
      * like GWRecomp's turn backlog. Only a long stall (a load, over 100 ms)
      * or a limit change starts over without catching up. */
-    if (next + 100000000ull < now || next > now + period) next = now;
+    bool fresh = next + 100000000ull < now || next > now + period;
+    if (fresh) next = now;
+    /* In-between pictures (lbScreenTween): while this frame waits for its
+     * time, n - 1 pictures at a = k / n of the way from the last frame (shown
+     * at next - period) to this one (shown at next), n = pictures per frame:
+     * lbScreenTweenRate, at most the display's refresh rate (above it the
+     * presents only queue up and block), over the frame rate. One that would
+     * come too late is skipped: the frame itself is never delayed. */
+    int n = 1;
+    if (lbScreenTween && lbScreenTweenRate > lbFrameRateLimit && !fresh) {
+        unsigned rate = lbScreenTweenRate;
+        const SDL_DisplayMode *dm = lbSdlWindow ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(lbSdlWindow)) : NULL;
+        if (dm && dm->refresh_rate > 1.0f && rate > (unsigned)(dm->refresh_rate + 0.5f))
+            rate = (unsigned)(dm->refresh_rate + 0.5f);
+        n = (int)(rate * 1.05 / lbFrameRateLimit);   /* 59.94 Hz over 30 is 2 */
+    }
+    uint64_t start = next - period;
+    for (int k = 1; k < n; k++) {
+        uint64_t at = start + period * (uint64_t)k / (uint64_t)n;
+        now = SDL_GetTicksNS();
+        if (now > at + period / (2 * (uint64_t)n)) continue;   /* its time has gone */
+        while ((now = SDL_GetTicksNS()) < at) {
+            uint64_t left = at - now;
+            if (left > 2000000) SDL_DelayNS(left - 1000000);
+        }
+        lbScreenTween((double)k / n);
+    }
     while ((now = SDL_GetTicksNS()) < next) {
         uint64_t left = next - now;
         if (left > 2000000) SDL_DelayNS(left - 1000000);
@@ -168,6 +196,22 @@ static int last_tex_w, last_tex_h, last_gui_w, last_gui_h;
 static const unsigned char *last_gui_mask;
 static SDL_Texture *gui_tex, *cursor_tex, *msg_tex;
 static int gui_tex_w, gui_tex_h, cursor_tex_w, cursor_tex_h, msg_tex_w, msg_tex_h;
+
+/* An in-between picture (lbScreenTween): src (the physical screen's size
+ * and pitch) is shown in place of the physical screen, through the same
+ * layers. lbScreenAfterPresent is not called: the next real frame is still
+ * waiting. */
+void LbScreenPresent(void);
+void LbScreenPresentTween(const unsigned char *src)
+{
+    unsigned char *keep = physical_buffer;
+    void (*after)(void) = lbScreenAfterPresent;
+    physical_buffer = (unsigned char *)src;
+    lbScreenAfterPresent = NULL;
+    LbScreenPresent();
+    lbScreenAfterPresent = after;
+    physical_buffer = keep;
+}
 
 void LbScreenPresent(void)
 {

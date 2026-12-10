@@ -46,6 +46,9 @@ typedef struct TbScreenView {
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
 } TbScreenView;
 extern TbScreenView lbScreenView;
+extern void (*lbScreenTween)(double a);
+extern unsigned int lbScreenTweenRate;
+void LbScreenPresentTween(const unsigned char *src);
 extern void (*lbMouseWheel)(float dy);
 void lb_sdl_mouse_refresh(void);
 extern unsigned char lbMouseScripted; /* TbBool */

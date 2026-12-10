@@ -167,6 +167,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
+    put_env("GWPORT_PRESENT_FPS", s->smooth ? "120" : "");
     snprintf(n, sizeof n, "%d", s->scroll);
     put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
@@ -771,9 +772,9 @@ static void draw_options(void)
     c = opt_row(L"Screen", L"Window: a window sized to fit your desktop. Fullscreen: borderless, at the desktop's "
                 L"size. Alt + Enter switches while playing.", scr, 2, s->fullscreen, 0);
     if (c >= 0) { s->fullscreen = c; changed(); }
-    static const wchar_t *const fps[2] = {L"60", L"120 smooth  ·  soon"};
-    c = opt_row(L"Frame rate", L"Pictures per second. 120 will add in-between pictures for smoother scrolling; "
-                L"the game speed stays. Not available yet.", fps, 2, s->smooth, 2u);
+    static const wchar_t *const fps[2] = {L"60", L"120 smooth"};
+    c = opt_row(L"Frame rate", L"Pictures per second. 120 adds in-between pictures, so the map scrolls smoothly; "
+                L"the game speed stays. Modern wide only.", fps, 2, s->smooth, 0);
     if (c >= 0) { s->smooth = c; changed(); }
 
     opt_header(L"SPEED");

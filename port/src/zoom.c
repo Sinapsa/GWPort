@@ -255,6 +255,122 @@ static void wheel(float dy)
      * the content (zoom_after_present). */
 }
 
+/* 120 fps (lbScreenTween, GWPORT_PRESENT_FPS): while a frame waits for its
+ * time (the game makes 30 to 60 a second), in-between pictures move the map
+ * from the frame shown to the waiting one, as GWRecomp's camera
+ * interpolation. The map moves by whole scroll steps (ScrollHandler); the
+ * view's scroll in the b_screen torus (map_fx_scroll_x/y, ER MapDisplay)
+ * gives the move d exactly, so nothing has to be measured from the pixels.
+ * At a fraction a of the way the waiting frame is shown moved back by
+ * (1 - a) d, and the gap it leaves is filled from the frame shown, moved by
+ * a d. The panel (the GUI layer's pixels) stays. Things that move on their
+ * own (units) are not interpolated: they step with the frames, as before.
+ * Only in a modern-mode level; nothing of the game's memory is changed. */
+extern int32_t map_fx_scroll_x, map_fx_scroll_y, map_fx_left;
+extern uint32_t map_fx_frame;
+extern int fx_shift_x, fx_shift_y;   /* fx.c: the picture is moved by this */
+static uint8_t *tw_prev, *tw_buf, tw_snap[GUI_W * GUI_H];
+static size_t tw_size;
+static int tw_valid, tw_w, tw_h, tw_left;
+static int32_t tw_sx, tw_sy;
+static uint32_t tw_frame;
+static unsigned long tw_count;
+
+static void tween_record(void)
+{
+    tw_valid = 0;
+    if (!level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return;
+    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
+    const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
+    if (!ps || w <= 0 || h <= 0) return;
+    size_t n = (size_t)w * h;
+    if (n > tw_size) {
+        free(tw_prev);
+        free(tw_buf);
+        tw_prev = malloc(n);
+        tw_buf = malloc(n);
+        tw_size = tw_prev && tw_buf ? n : 0;
+        if (!tw_size) return;
+    }
+    memcpy(tw_prev, ps, n);
+    memcpy(tw_snap, snap, sizeof tw_snap);
+    tw_w = w; tw_h = h;
+    tw_sx = map_fx_scroll_x; tw_sy = map_fx_scroll_y; tw_left = map_fx_left;
+    tw_frame = map_fx_frame;
+    tw_valid = 1;
+}
+
+/* dst row = src row moved by s (dst[x] = src[x - s]), the rest untouched */
+static void tween_row(uint8_t *dst, const uint8_t *src, int s, int w)
+{
+    int x0 = s > 0 ? s : 0, x1 = s < 0 ? w + s : w;
+    if (x1 > x0) memcpy(dst + x0, src + x0 - s, (size_t)(x1 - x0));
+}
+
+/* (x, y) of a frame is the panel (or a GUI pixel over the map, as the GUI
+ * layer's mask): sn is the frame's map snapshot */
+static int tween_gui(const uint8_t *img, const uint8_t *sn, int w, int le, int x, int y)
+{
+    return y >= 0 && y < GUI_H && x >= 0 && x < GUI_W && (x < le || img[y * w + x] != sn[y * GUI_W + x]);
+}
+
+static void zoom_tween(double a)
+{
+    if (!tw_valid || !level_active || mode != MODE_MODERN || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL ||
+        map_fx_frame == tw_frame || map_fx_left != tw_left)
+        return;
+    int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
+    const uint8_t *cur = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
+    if (!cur || w != tw_w || h != tw_h || w != canvas_w || h != canvas_h) return;
+    /* the content moves by -(scroll change), the scroll wrapping round the
+     * torus (w - left wide, h high) */
+    int rw = w - tw_left;
+    int dx = -(map_fx_scroll_x - tw_sx), dy = -(map_fx_scroll_y - tw_sy);
+    if (rw > 0) { if (dx > rw / 2) dx -= rw; else if (dx < -rw / 2) dx += rw; }
+    if (dy > h / 2) dy -= h; else if (dy < -h / 2) dy += h;
+    if ((!dx && !dy) || abs(dx) > w / 4 || abs(dy) > h / 4) return;   /* still, or a jump */
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    int sx = (int)lround(-(1 - a) * dx), sy = (int)lround(-(1 - a) * dy);
+    int px = sx + dx, py = sy + dy;   /* where the frame shown goes */
+    if (w < GUI_W || h < GUI_H) return;
+    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    for (int y = 0; y < h; y++) {
+        uint8_t *d = tw_buf + (size_t)y * w;
+        int qy = y - py, cy0 = y - sy;
+        if (qy >= 0 && qy < h) tween_row(d, tw_prev + (size_t)qy * w, px, w);
+        else memset(d, 0, (size_t)w);
+        if (cy0 >= 0 && cy0 < h) tween_row(d, cur + (size_t)cy0 * w, sx, w);
+        /* the panel is not map: where the waiting frame's part comes from
+         * its panel, the frame shown has the map (it went under the panel) */
+        if (cy0 < 0 || cy0 >= GUI_H) continue;
+        int x0 = sx > 0 ? sx : 0, x1 = GUI_W + sx < w ? GUI_W + sx : w;
+        for (int x = x0; x < x1; x++) {
+            if (!tween_gui(cur, snap, w, le, x - sx, cy0)) continue;
+            int xp = x - px;
+            if (xp >= 0 && xp < w && qy >= 0 && qy < h && !tween_gui(tw_prev, tw_snap, w, le, xp, qy))
+                d[x] = tw_prev[(size_t)qy * w + xp];
+        }
+    }
+    /* the panel stays: the GUI layer's pixels, as zoom_before_present's mask */
+    {
+        for (int y = 0; y < GUI_H; y++) {
+            const uint8_t *p = cur + (size_t)y * w, *s = snap + y * GUI_W;
+            uint8_t *d = tw_buf + (size_t)y * w;
+            for (int x = 0; x < GUI_W; x++)
+                if (x < le || p[x] != s[x]) d[x] = p[x];
+        }
+    }
+    fx_shift_x = sx;
+    fx_shift_y = sy;
+    LbScreenPresentTween(tw_buf);
+    fx_shift_x = fx_shift_y = 0;
+    tw_count++;
+}
+
+unsigned long zoom_tween_count(void);
+unsigned long zoom_tween_count(void) { return tw_count; }
+
 /* lbScreenAfterPresent: a pending canvas switch, between two frames. The
  * things' screen positions (MapDisplay::PutThingInBucket, called from the
  * game logic of the 18 thing types) are taken before the map is drawn, so a
@@ -264,6 +380,7 @@ static void wheel(float dy)
  * map draw a full redraw. */
 static void zoom_after_present(void)
 {
+    tween_record();
     msg_age = msg_used ? 0 : msg_age + 1;
     msg_used = 0;
     box_age = box_on ? 0 : box_age + 1;
@@ -556,7 +673,12 @@ void zoom_install(void)
     if (mode == MODE_MODERN) {
         lbMouseWheel = wheel;
         lbScreenAfterPresent = zoom_after_present;
-        const char *e = getenv("GWPORT_CURSOR_SCALE");   /* cursor size: 1, 2, ... x the GUI scale */
+        const char *e = getenv("GWPORT_PRESENT_FPS");   /* 120: in-between pictures */
+        if (e && atoi(e) > 0) {
+            lbScreenTween = zoom_tween;
+            lbScreenTweenRate = (unsigned)atoi(e);
+        }
+        e = getenv("GWPORT_CURSOR_SCALE");   /* cursor size: 1, 2, ... x the GUI scale */
         if (e && atof(e) > 0) cursor_scale = (float)atof(e);
         extern char wct_zoom_cursor_draw[];
         static const uint8_t draw[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x18};
