@@ -148,6 +148,7 @@ _wcs_\name:
         WC_THUNK zoom_menu_clip, 4
         WC_THUNK zoom_help_draw, 1
         WC_THUNK goophelp_set, 4
+        WC_THUNK zoom_tip, 4
         /* LbDrawBoxCoords call (0xe097): x1, y1, x2, y2 in registers and
          * the colour on the stack, which the callee pops (ret 4) */
         .globl  _wct_zoom_box_draw

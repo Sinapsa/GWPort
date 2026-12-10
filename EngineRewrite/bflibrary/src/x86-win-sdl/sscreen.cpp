@@ -255,6 +255,7 @@ static uint32_t *epx_buffer(size_t n)
 
 /* the last frame's layout, for mapping the mouse back (output pixels) */
 static SDL_FRect last_area, last_crop, last_gui;
+static float last_msg_scale;   /* the message layer's scale at the last present */
 static float last_gui_scale;
 static int last_tex_w, last_tex_h, last_gui_w, last_gui_h;
 static const unsigned char *last_gui_mask;
@@ -361,7 +362,7 @@ void LbScreenPresent(void)
             gui_tex_w = gw;
             gui_tex_h = gh;
         }
-        float gs = area.h / v->gui_rows;
+        float gs = area.h / (v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows);
         bool gepx = lbScreenFilter == 1 && gs >= 1.99f;
         uint32_t *gb = gepx ? epx_buffer((size_t)gw * gh) : NULL;
         if (gb) {
@@ -462,6 +463,7 @@ void LbScreenPresent(void)
         || last_tex_w != w || last_tex_h != h;
     last_area = area;
     last_crop = crop;
+    last_msg_scale = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f);
     last_tex_w = w;
     last_tex_h = h;
     SDL_RenderPresent(lbSdlRenderer);
@@ -476,6 +478,19 @@ void LbScreenPresent(void)
  * _GUI, e.g. while a button is held: a drag that starts on the map stays in
  * map coordinates over the panel) or is LB_SDL_LAYER_ANY. Returns the layer
  * used. */
+/* The window's pointer in message-layer pixels (lbScreenView.msg: from the
+ * area's top left at the GUI scale), unclamped; 0 before the first present. */
+extern "C" int LbScreenPointerToMsg(long *x, long *y)
+{
+    float wx, wy, px, py;
+    if (!lbSdlRenderer || last_msg_scale <= 0) return 0;
+    SDL_GetMouseState(&wx, &wy);
+    SDL_RenderCoordinatesFromWindow(lbSdlRenderer, wx, wy, &px, &py);
+    *x = (long)SDL_floorf((px - last_area.x) / last_msg_scale);
+    *y = (long)SDL_floorf((py - last_area.y) / last_msg_scale);
+    return 1;
+}
+
 int lb_sdl_window_to_screen(float wx, float wy, long *x, long *y, int layer)
 {
     float px, py;

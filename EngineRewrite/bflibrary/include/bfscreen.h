@@ -247,6 +247,10 @@ typedef struct TbScreenView {
      * screen's palette indices (pitch w), lut the palette as XRGB. Changes
      * only what is shown (presentation effects). NULL = none. */
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
+    /* > 0: the GUI layer alone at area height / gui_panel_rows (the panel
+     * fitted to the height); the message and cursor layers keep gui_rows.
+     * (Mirrored in the port's er.h: keep the order.) */
+    float gui_panel_rows;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
@@ -257,6 +261,8 @@ extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
 /** Present src (physical screen size) in place of the physical screen. */
 void LbScreenPresentTween(const unsigned char *src);
+/* the window pointer in message-layer pixels; 0 before the first present */
+int LbScreenPointerToMsg(long *x, long *y);
 extern TbScreenView lbScreenView;
 /** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
  * (Scale2x first, when the output is at least 2x). */

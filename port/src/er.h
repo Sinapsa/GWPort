@@ -44,12 +44,15 @@ typedef struct TbScreenView {
     unsigned char box_colour;
     /* presentation effects on the converted picture (bfscreen.h) */
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
+    float gui_panel_rows;   /* > 0: the GUI layer alone at output height / this */
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
 extern int lbScreenFilter;
 void LbScreenPresentTween(const unsigned char *src);
+/* the window pointer in message-layer pixels; 0 before the first present */
+int LbScreenPointerToMsg(long *x, long *y);
 extern void (*lbMouseWheel)(float dy);
 void lb_sdl_mouse_refresh(void);
 extern unsigned char lbMouseScripted; /* TbBool */

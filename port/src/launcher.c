@@ -40,6 +40,7 @@ static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
 static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
 static const char *const filter_ini[2] = {"sharp", "epx"};
+static const char *const panel_ini[2] = {"original", "fit"};
 
 static void exe_dir(char *out, size_t n)
 {
@@ -117,6 +118,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
+        else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
     }
     fclose(f);
 }
@@ -147,9 +149,11 @@ static int save_settings(const GwSettings *s)
                "; map scroll speed: slow, medium, fast (+ and - change it while playing)\n"
                "scroll_speed = %s\n"
                "; scaling filter: sharp, epx (F7 changes it while playing)\n"
-               "filter = %s\n",
+               "filter = %s\n"
+               "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
+               "panel = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->smooth ? 120 : 60, videos_ini[s->videos], s->show,
-            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter]);
+            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel]);
     fclose(f);
     return 1;
 }
@@ -173,6 +177,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "120" : "");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
+    put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     snprintf(n, sizeof n, "%d", s->scroll);
     put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
@@ -786,6 +791,11 @@ static void draw_options(void)
                 L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
                 L"F7 changes it while playing.", filters, 2, s->filter, 0);
     if (c >= 0) { s->filter = c; changed(); }
+    static const wchar_t *const panels[2] = {L"Original", L"Fit height"};
+    c = opt_row(L"Panel", L"The side panel in Modern wide. Original: its size next to the map, with a strip of map "
+                L"below it. Fit height: enlarged to the screen's height (it covers a little more of the map).",
+                panels, 2, s->panel, 0);
+    if (c >= 0) { s->panel = c; changed(); }
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Turns per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "

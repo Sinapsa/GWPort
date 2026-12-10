@@ -64,6 +64,12 @@ static uint64_t last_ns;
 
 static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
 static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
+/* GWPORT_PANEL=fit (launcher Options, Panel): the side panel's 480 rows fill
+ * the window's height (the GUI layer at area height / 480) instead of the
+ * base scale (/ 540, the panel's original size next to the map's 540 rows).
+ * It covers a little more of the map; the mouse follows the layer's scale
+ * (lb_sdl_window_to_screen). */
+static int panel_fit;
 static int msg_w, msg_used;     /* msg_used: drawn since the last present */
 static int msg_age = 99;          /* presents since the last draw */
 static uint32_t drag_obj;          /* the drag-select object, from its draw call */
@@ -565,7 +571,8 @@ void zoom_before_present(void)
     const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
     /* at 1x the panel is just part of the screen, unless a box is drawn
      * over the map: then the GUI layer is needed to cover it */
-    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h && !v->box;
+    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h && !v->box && !panel_fit;
+    v->gui_panel_rows = panel_fit ? (float)GUI_H : 0;
     if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
         v->gui_w = 0;
         return;
@@ -613,6 +620,8 @@ void zoom_before_present(void)
 #define HELP_ACTIVE   0x48        /* byte: the bubble is up */
 #define HELP_SPRITES  0x85900     /* -> sprite table; +0x5a: the bubble frame (+4 width) */
 #define HELP_PANEL_EDGE 128       /* the panel's right edge beside the bubble (1x canvas) */
+/* in the message layer's pixels: the fitted panel is BASE_ROWS / GUI_H larger */
+#define HELP_EDGE (panel_fit ? HELP_PANEL_EDGE * BASE_ROWS / GUI_H : HELP_PANEL_EDGE)
 #define HELP_GAP      5
 #define LBD_STRUCT    0x9ca58     /* lbDisplay, 118 bytes */
 #define SPRITE_CLIP   0x148e4     /* 0x5ee60's clip window (x, y, w, h as words) */
@@ -670,11 +679,38 @@ uint32_t zoom_help_draw(uint32_t a)
     uint32_t spr = *(uint32_t *)(uintptr_t)(D32(HELP_SPRITES) + 0x5a);
     int bw = spr ? *(int16_t *)(uintptr_t)(spr + 4) : 0;
     int bx = 320 - bw / 2;
-    int ox = HELP_PANEL_EDGE + HELP_GAP - bx;
+    int ox = HELP_EDGE + HELP_GAP - bx;
     if (ox + bx + bw > w) ox = w - bx - bw;
     if (bw <= 0 || ox + bx < 0 || !msg_redirect(ox, (BASE_ROWS - 480) / 2, 640, 480))
         return GAME_CALL(0x14c60, a, 0, 0, 0);
     uint32_t r = GAME_CALL(0x14c60, a, 0, 0, 0);
+    msg_restore();
+    return r;
+}
+
+/* The tooltip (0x518b0: the panel's gadget help, the names of things under
+ * the pointer). It sets and draws at once: a box (0x86a10, twice) and the
+ * text in the 9 px font (0x5f120, template 0x86b68) at the pointer
+ * (gw_pointer_xy, data 0x17465), kept inside the screen width (0x9ca78).
+ * Drawn into WScreen, a tooltip that reached over the panel's edge was cut
+ * in two: the part in the panel shown at the GUI scale, the rest at the
+ * map's. In a modern-mode level it goes to the message layer, at the window
+ * pointer's position there. */
+#define TIP_FUNC      0x518b0
+#define POINTER_XY    0x17465
+static void *orig_tip;
+uint32_t zoom_tip(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_tip(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    long mx, my;
+    if (!cursor_layer_on() || !LbScreenPointerToMsg(&mx, &my) ||
+        !msg_redirect(0, 0, width_for(BASE_ROWS), BASE_ROWS))
+        return wc_call(orig_tip, a, d, b, c);
+    uint32_t keep = D32(POINTER_XY);
+    D16(POINTER_XY) = (uint16_t)(mx < 0 ? 0 : mx);
+    D16(POINTER_XY + 2) = (uint16_t)(my < 0 ? 0 : my);
+    uint32_t r = wc_call(orig_tip, a, d, b, c);
+    D32(POINTER_XY) = keep;
     msg_restore();
     return r;
 }
@@ -736,6 +772,8 @@ void zoom_install(void)
             lbScreenTween = zoom_tween;
             lbScreenTweenRate = (unsigned)atoi(e);
         }
+        e = getenv("GWPORT_PANEL");
+        panel_fit = e && !_stricmp(e, "fit");
         e = getenv("GWPORT_CURSOR_SCALE");   /* cursor size: 1, 2, ... x the GUI scale */
         if (e && atof(e) > 0) cursor_scale = (float)atof(e);
         extern char wct_zoom_cursor_draw[];
@@ -744,6 +782,9 @@ void zoom_install(void)
         extern char wct_zoom_mouse_place[];
         static const uint8_t place[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec, 0x08};
         orig_mouse_place = hook_wrap(0x916f0, wct_zoom_mouse_place, sizeof place, place, sizeof place);
+        extern char wct_zoom_tip[];
+        static const uint8_t tip[] = {0x51, 0x56, 0x57, 0x55, 0x83, 0xec, 0x1c};
+        orig_tip = hook_wrap(TIP_FUNC, wct_zoom_tip, sizeof tip, tip, sizeof tip);
         extern char wct_zoom_msg_text[];
         hook_call(MSG_DRAW_CALL, wct_zoom_msg_text, 0x5f120);
         extern char wct_zoom_help_draw[];
