@@ -14,6 +14,7 @@
 #include <stdlib.h>
 
 #include "hook.h"
+#include "game.h"
 #include "ail_sdl.h"
 
 int irq_call_in_game(void (*fn)(void));
@@ -172,6 +173,42 @@ uint32_t snd_debug_print(const char *text)
     return 0;
 }
 
+/* Pitch variation (GOALS "Sound polish", as GWRecomp's enhanced_audio in
+ * gw_vsb16.c): each start of a sound effect plays at a random 0.955..1.045
+ * of its rate. Speech (SampleNumber 99, the SPEECH banks), samples without
+ * a name and streams keep their rate. The game's SampleInfo table (data
+ * 0xa03a4, 32 entries of 25 bytes: +0 HSAMPLE, +18 SampleNumber) says which
+ * sound a handle plays; the play code (0x9a1b0) writes SampleNumber just
+ * after AIL_start_sample (0x9a3db), so the mixer asks at the first mix.
+ * Names: 32-byte entries at the pointer in 0xa06cc. GWPORT_SFX_PITCH=0
+ * turns it off. */
+#define SAMPLE_INFO     0xa03a4
+#define SAMPLE_INFO_N   32
+#define SAMPLE_NAMES    0xa06cc
+#define SPEECH_SAMPLE   99
+
+static float pitch_for(HSAMPLE S)
+{
+    static uint32_t rng;
+    if (S->system_data[0]) return 1.0f;
+    for (int i = 0; i < SAMPLE_INFO_N; i++) {
+        uint32_t e = SAMPLE_INFO + (uint32_t)i * 25;
+        if (D32(e) != (uint32_t)(uintptr_t)S) continue;
+        int id = (int16_t)D16(e + 18);
+        uint32_t names = D32(SAMPLE_NAMES);
+        const char *name = names && id > 0 ? (const char *)(uintptr_t)(names + (uint32_t)id * 32) : "";
+        float f = 1.0f;
+        if (id > 0 && id != SPEECH_SAMPLE && name[0]) {
+            if (!rng) rng = (uint32_t)GetTickCount() | 1u;
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            f = 0.955f + (float)(rng % 1001u) * (0.09f / 1000.0f);
+        }
+        if (AILSDL_trace) gw_log("snd: pitch slot %d id %d '%.16s' x%.3f", i, id, name, f);
+        return f;
+    }
+    return 1.0f;
+}
+
 static DWORD WINAPI service_thread(LPVOID arg)
 {
     timeBeginPeriod(1);
@@ -190,6 +227,8 @@ void sound_hooks_install(void)
     AILSDL_log = ail_log;
     const char *tr = getenv("GWPORT_AILTRACE");
     AILSDL_trace = tr ? atoi(tr) : 0;
+    const char *pv = getenv("GWPORT_SFX_PITCH");
+    if (!(pv && pv[0] == '0')) AILSDL_pitch_for = pitch_for;
     for (unsigned i = 0; i < sizeof ail_hooks / sizeof ail_hooks[0]; i++)
         hook_jump(ail_hooks[i].off, ail_hooks[i].target, ail_hooks[i].expect, 4);
     /* Smacker's MSS sound clock (via pointer 0xc82c): ms from AIL timer ticks

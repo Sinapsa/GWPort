@@ -37,6 +37,19 @@ static AilSample samples[MAX_SAMPLES];
 static double sample_frac[MAX_SAMPLES];     /* position within the frame */
 static volatile int32_t eos_pending[MAX_SAMPLES];
 
+/* Against clicks: a sample fades in over RAMP output frames (~3 ms) when it
+ * starts or resumes and fades out over its last RAMP frames; one cut while
+ * playing (stop, end, a restart, init) leaves a RAMP-frame fade-out tail,
+ * rendered at the cut and mixed afterwards. */
+#define RAMP 128
+static uint32_t ramp_in[MAX_SAMPLES];        /* frames mixed since the (re)start, up to RAMP */
+static float tail[MAX_SAMPLES][2 * RAMP];
+static int tail_len[MAX_SAMPLES], tail_pos[MAX_SAMPLES];
+/* the playback rate factor (pitch variation), asked for at the first mix */
+float (*AILSDL_pitch_for)(HSAMPLE S);
+static float pitch[MAX_SAMPLES];
+static uint8_t pitch_pending[MAX_SAMPLES];
+
 static SDL_AudioStream *stream;
 static SDL_Mutex *mix_lock;
 static int master_volume = 127;
@@ -125,10 +138,16 @@ static void mix_sample(int n, float *out, int frames)
     int pan = S->pan;
     float gl = vol * (pan <= 64 ? 1.0f : (127 - pan) / 63.0f);
     float gr = vol * (pan >= 64 ? 1.0f : pan / 64.0f);
-    double step = (double)S->playback_rate / MIX_RATE;
+    if (pitch_pending[n]) {
+        pitch_pending[n] = 0;
+        pitch[n] = AILSDL_pitch_for ? AILSDL_pitch_for(S) : 1.0f;
+        if (!(pitch[n] > 0.5f && pitch[n] < 2.0f)) pitch[n] = 1.0f;
+    }
+    double step = (double)S->playback_rate / MIX_RATE * (pitch[n] > 0 ? pitch[n] : 1.0f);
     if (step <= 0) step = 1;
     int bpf = bytes_per_frame(S->format);
     double frac = sample_frac[n];
+    int fade_end = !S->system_data[0] && S->loop_count == 1;   /* a one-shot ends here */
 
     for (int i = 0; i < frames; i++) {
         int b = S->current_buffer;
@@ -145,15 +164,59 @@ static void mix_sample(int n, float *out, int frames)
         read_frame(S, b, idx, &l0, &r0);
         if (idx + 1 < nfr) read_frame(S, b, idx + 1, &l1, &r1);
         else { l1 = l0; r1 = r0; }
-        float f = (float)frac;
-        out[2 * i]     += (l0 + (l1 - l0) * f) * gl;
-        out[2 * i + 1] += (r0 + (r1 - r0) * f) * gr;
+        float f = (float)frac, g = 1.0f;
+        if (ramp_in[n] < RAMP) g = (float)ramp_in[n]++ / RAMP;
+        if (fade_end) {
+            double left = ((double)(nfr - idx) - frac) / step;
+            if (left < RAMP) g *= (float)(left > 0 ? left / RAMP : 0);
+        }
+        out[2 * i]     += (l0 + (l1 - l0) * f) * gl * g;
+        out[2 * i + 1] += (r0 + (r1 - r0) * f) * gr * g;
         frac += step;
         uint32_t adv = (uint32_t)frac;
         frac -= adv;
         S->pos[b] = (idx + adv) * bpf;
     }
     sample_frac[n] = frac;
+}
+
+/* a playing sample is cut: render its next RAMP frames, fading out, as a
+ * tail (mix_lock held). The sample's state is put back afterwards. */
+static void cut_locked(int n)
+{
+    if (samples[n].status != SMP_PLAYING) return;
+    AilSample keep = samples[n];
+    double frac = sample_frac[n];
+    int32_t eos = eos_pending[n];
+    uint32_t r = ramp_in[n];
+    float t[2 * RAMP];
+    memset(t, 0, sizeof t);
+    mix_sample(n, t, RAMP);
+    samples[n] = keep;
+    sample_frac[n] = frac;
+    eos_pending[n] = eos;
+    ramp_in[n] = r;
+    /* what is left of an older tail goes on under the new one */
+    int old = tail_len[n] - tail_pos[n];
+    for (int i = 0; i < RAMP; i++) {
+        float g = 1.0f - (float)i / RAMP;
+        t[2 * i] *= g;
+        t[2 * i + 1] *= g;
+        if (i < old) {
+            t[2 * i] += tail[n][2 * (tail_pos[n] + i)];
+            t[2 * i + 1] += tail[n][2 * (tail_pos[n] + i) + 1];
+        }
+    }
+    memcpy(tail[n], t, sizeof t);
+    tail_len[n] = RAMP;
+    tail_pos[n] = 0;
+}
+
+/* a sample (re)starts: fade in, choose the pitch again */
+static void restart_locked(int n)
+{
+    ramp_in[n] = 0;
+    pitch_pending[n] = 1;
 }
 
 static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *st, int additional, int total)
@@ -164,9 +227,17 @@ static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *st, int addi
         int n = frames > 1024 ? 1024 : frames;
         memset(buf, 0, sizeof(float) * 2 * n);
         lock();
-        for (int s = 0; s < MAX_SAMPLES; s++)
+        for (int s = 0; s < MAX_SAMPLES; s++) {
             if (samples[s].status == SMP_PLAYING)
                 mix_sample(s, buf, n);
+            if (tail_pos[s] < tail_len[s]) {
+                int k = tail_len[s] - tail_pos[s];
+                if (k > n) k = n;
+                for (int i = 0; i < 2 * k; i++)
+                    buf[i] += tail[s][2 * tail_pos[s] + i];
+                tail_pos[s] += k;
+            }
+        }
         unlock();
         cdmp3_mix(buf, n, MIX_RATE);
         for (int i = 0; i < 2 * n; i++) {
@@ -273,6 +344,7 @@ void AILSDL_uninstall_DIG_driver(HDIGDRIVER dig)
 
 static void init_locked(HSAMPLE S)
 {
+    cut_locked((int)(S - samples));
     void *drv = S->driver;
     memset(S, 0, sizeof *S);
     S->driver = drv;
@@ -307,6 +379,7 @@ void AILSDL_release_sample_handle(HSAMPLE S)
 {
     if (!valid(S)) return;
     lock();
+    cut_locked((int)(S - samples));
     S->status = SMP_FREE;
     eos_pending[S - samples] = 0;
     unlock();
@@ -401,6 +474,8 @@ void AILSDL_start_sample(HSAMPLE S)
     if (!valid(S)) return;
     lock();
     if (S->status != SMP_FREE && S->len[S->current_buffer]) {
+        cut_locked((int)(S - samples));
+        restart_locked((int)(S - samples));
         S->pos[S->current_buffer] = 0;
         sample_frac[S - samples] = 0;
         eos_pending[S - samples] = 0;
@@ -416,6 +491,7 @@ void AILSDL_stop_sample(HSAMPLE S)
 {
     if (!valid(S)) return;
     lock();
+    cut_locked((int)(S - samples));
     if (S->status == SMP_PLAYING)
         S->status = SMP_STOPPED;
     unlock();
@@ -425,8 +501,10 @@ void AILSDL_resume_sample(HSAMPLE S)
 {
     if (!valid(S)) return;
     lock();
-    if (S->status == SMP_STOPPED)
+    if (S->status == SMP_STOPPED) {
+        ramp_in[S - samples] = 0;
         S->status = SMP_PLAYING;
+    }
     unlock();
 }
 
@@ -436,6 +514,7 @@ void AILSDL_end_sample(HSAMPLE S)
     uint32_t cb = 0;
     lock();
     if (S->status == SMP_PLAYING || S->status == SMP_STOPPED) {
+        cut_locked((int)(S - samples));
         S->status = SMP_DONE;
         cb = S->EOS;
     }
@@ -525,6 +604,7 @@ void AILSDL_load_sample_buffer(HSAMPLE S, uint32_t buff_num, void *buffer, uint3
         S->current_buffer = (int32_t)buff_num;
         sample_frac[S - samples] = 0;
         eos_pending[S - samples] = 0;
+        restart_locked((int)(S - samples));
         S->status = SMP_PLAYING;
     }
     unlock();

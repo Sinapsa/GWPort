@@ -163,7 +163,11 @@ void AILSDL_service(void);
 
 /* Log sink, set by the platform (printf-style); may be NULL */
 extern void (*AILSDL_log)(const char *fmt, ...);
-extern int AILSDL_trace;          /* 1: log sample starts and files, 2: also stream buffers */
+extern int AILSDL_trace;
+/* the playback rate factor for a sample (pitch variation, 1 = none), asked
+ * from the audio thread with the mixer locked at its first mix after a
+ * start: quick, and no AILSDL calls */
+extern float (*AILSDL_pitch_for)(HSAMPLE S);          /* 1: log sample starts and files, 2: also stream buffers */
 
 /* CD music player (cd_mp3.c), mixed into the same output stream */
 int cdmp3_scan(const char *dir);                /* returns number of tracks */

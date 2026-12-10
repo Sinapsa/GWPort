@@ -240,6 +240,9 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 | 0xb4270 | code | Smacker MSS sound clock (ms) | hooked | Called through pointer 0xc82c. Counted AIL timer ticks (0xb974, callback 0xb42e0 at ≥ 200 Hz) and refined them with a PIT read (port 0x40, AIL_interrupt_divisor). Under emulation it drifted, and Smacker resynced every few seconds (sound drop-outs, video stutter). Now `AILSDL_ms_clock` (monotonic). |
 | 0x83bb0 | code | sound library debug print (eax = text; empty in release) | hooked | logged as `snd: …` |
 | 0x9e990 | code | InitAudio | verified | Reads DIG.INI via AIL_read_INI(0xa06f4, 0xa080c); AIL_INI at 0xa06f4 (driver name at 0xa0774); installs via AIL_install_DIG_INI(&0xa06dc); allocates the sample handles of the SampleInfo table 0xa03a4 (25-byte entries, end 0xa06c4); 0xa06c8 = initialised. |
+| 0xa03a4 | data | SampleInfo[32] (25 bytes: +0 HSAMPLE, +4 volume, +8 pitch, +10 pan, +14 SourceID, +18 SampleNumber, ...) | table | verified | GWRecomp 0x37A3A4 (its data = mine + 0x2DA000). SampleNumber 99 = speech (SPEECH banks, no name). Port `sound.c` pitch variation reads it to tell sound effects from speech. |
+| 0xa06cc | data | sample name table pointer (32-byte entries by SampleNumber, e.g. "STUNNED.WAV") | ptr | verified | GWRecomp 0x37A6CC. |
+| 0x9a3db | code | play code stores SampleNumber into the SampleInfo entry, just after AIL_start_sample (0x9a3d0) | inline | verified | So the number is not there yet when start_sample runs; the port asks at the first mix. |
 | 0x90fe0 | code | PlaySample | verified | Gated by 0xa06c8, SoundAble 0xb4e8 and 0xb4ea (sounds on). |
 | 0x4a90 / 0x4b50 / 0x4b00 | code | read / apply / write SOUND.INI | verified | 11 bytes: [0] sound volume, [4] CD volume (0..127), [8] sounds on, [9] music on (→ 0x17464 bit 0x10), [10] 0x28. Defaults when the file is missing: 127, 50, 1, 1. |
 
