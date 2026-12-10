@@ -329,6 +329,7 @@ void zoom_level_canvas(int *w, int *h);
 void zoom_level_set(int active, int w, int h);
 void zoom_before_present(void);
 void zoom_install(void);
+void goophelp_install(void);
 /* mapsprites.c: screen size for the inlined on-screen tests and the strip */
 extern int32_t map_os_w, map_os_h;
 #define LB_KEY_ON_ESC 0x9caf1   /* lbKeyOn[1] */
@@ -702,6 +703,7 @@ void video_hooks_install(void)
     void map_sprites_install(int width, int height);
     map_sprites_install(wide_screen ? ww : 640, wide_screen ? wh : 480);
     zoom_install();
+    goophelp_install();   /* goop capacity in the goop tooltip (goophelp.c) */
     void fx_install(void);
     fx_install();   /* water and GOOP (fx.c) */
     void hotkeys_install(void);
