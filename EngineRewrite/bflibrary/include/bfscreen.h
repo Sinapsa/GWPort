@@ -259,6 +259,15 @@ typedef struct TbScreenView {
      * the screen is larger than the view (a margin round it, for the crop to
      * move into); else the screen's own size. */
     float view_w, view_h;
+    /* Port addition: a layer under the GUI layer, at its scale: radar_w x
+     * radar_h palette indices with its top left at (radar_x + radar_dx,
+     * radar_y + radar_dy) GUI pixels (the minimap, moved smoothly). It
+     * shows where gui_mask is 3 (GUI for the pointer, see-through).
+     * radar == NULL: none. radar_alpha (same size): 0 = not drawn. */
+    const unsigned char *radar;
+    int radar_x, radar_y, radar_w, radar_h;
+    float radar_dx, radar_dy;
+    const unsigned char *radar_alpha;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
