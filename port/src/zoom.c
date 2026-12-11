@@ -436,6 +436,7 @@ extern int fx_shift_x, fx_shift_y;   /* fx.c: the picture is moved by this */
 extern float map_scroll_zoom, map_scroll_rate;   /* ER mapdisp.cpp */
 extern int32_t map_radar_dx, map_radar_dy;        /* ER mapdisp.cpp */
 static void radar_follow(int now);
+static void radar_shift(void);
 typedef struct {
     uint8_t *img;
     uint8_t snap[GUI_W * GUI_H];
@@ -918,6 +919,7 @@ static void panel_split(uint8_t *ps, int w)
         }
         memcpy(gui_px + y * GUI_W, p, GUI_W);
     }
+    radar_shift();   /* the minimap moved by the part of a tile its corner misses */
     if (shape_dirty) {
         shape_mask(le);
         shape_dirty = 0;
@@ -968,11 +970,14 @@ static void strip_fill(uint8_t *ps, int w, int h)
 #define MD_SCROLL_COUNT 0x11d5
 #define ISO_REDRAW 0x6cb80     /* IsoMapBuffer::ReDraw (eax = isoMap) */
 
-/* tiles from the v1.1 view's centre to the centre of the map shown */
+/* tiles from the v1.1 view's centre to the point the minimap centres on:
+ * the zoom's fixed point (the screen centre) plus half the panel's width,
+ * which at 1x is the centre of the map beside the panel. (The centre of the
+ * map beside the panel itself moves with the zoom: the minimap moved.) */
 static void radar_centre(double *ox, double *oy)
 {
-    double wg = width_for(BASE_ROWS), pw = panel_fit ? 128.0 * BASE_ROWS / GUI_H : 128.0;
-    double xc = cx + cw * (pw + wg) / (2 * wg), yc = cy + ch / 2;
+    double pw = panel_fit ? 128.0 * BASE_ROWS / GUI_H : 128.0;
+    double xc = cx + cw / 2 + pw / 2, yc = cy + ch / 2;
     double dx = xc - 384, dy = yc - 240;
     *ox = (dx / 32 + dy / 16) / 2;
     *oy = (dy / 16 - dx / 32) / 2;
@@ -999,6 +1004,102 @@ static void radar_follow(int now)
     D8(MAP_DISPLAY + MD_TOP_X + 1) = ty;
     GAME_CALL(ISO_REDRAW, g_data_base + MAP_DISPLAY + 0x27, 0, 0, 0);
     D8(MAP_DISPLAY + MD_SCROLL_COUNT) = 2;
+}
+
+/* The minimap's corner follows the view's centre in whole tiles only
+ * (radar_follow): up to half a tile is left over, about a minimap pixel,
+ * so the minimap still moved a little between zoom steps. ReDraw draws a
+ * hexagon (88 x 89 at (50, 19)) larger than the round window in the
+ * panel's frame, so the window's picture is moved by what is left, in
+ * whole pixels, within the GUI layer: from the window itself (with the
+ * unit dots) where it can, else from ReDraw's buffer (under the frame). */
+#define RAD_W 88
+#define RAD_H 89
+#define RAD_SHIFT_MAX 3
+static uint8_t rad_in[RAD_H * RAD_W];        /* written by ReDraw */
+static uint8_t rad_vis[RAD_H * RAD_W];       /* in the round window (not under its frame) */
+static int rad_ready, rad_known;
+
+static void rad_init(void)
+{
+    for (int mx = 0; mx < 100; mx++)
+        for (int my = 0; my < 100; my++) {
+            int d = mx - my;
+            if (d > 50 || d < -50) continue;
+            int px = d + 43, py = my + (d >> 1) - 6;
+            if (px >= 0 && px < RAD_W && py >= 0 && py < RAD_H) rad_in[py * RAD_W + px] = 1;
+        }
+    rad_ready = 1;
+}
+
+/* The round window: ReDraw's pixels minus the frame drawn over their edge.
+ * From outside ReDraw's hexagon a fill goes through the pixels that differ
+ * from ReDraw's buffer: the frame (unit dots inside are not reached). Only
+ * learnt from a frame that matches the buffer almost everywhere. */
+/* The round window: ReDraw's pixels minus the frame drawn over their edge.
+ * From outside ReDraw's hexagon a fill goes through the pixels that differ
+ * from ReDraw's buffer: the frame (unit dots inside are not reached). Only
+ * learnt from a frame that matches the buffer almost everywhere. */
+static void rad_learn(const uint8_t *data)
+{
+    static uint8_t ring[RAD_H * RAD_W];
+    static int16_t q[RAD_H * RAD_W];
+    int ndiff = 0, n = 0;
+    for (int i = 0; i < RAD_W * RAD_H; i++) {
+        ring[i] = 0;
+        if (rad_in[i] && gui_px[(rad_y0 + i / RAD_W) * GUI_W + rad_x0 + i % RAD_W] != data[i]) ndiff++;
+    }
+    if (ndiff > 1500) return;
+    for (int i = 0; i < RAD_W * RAD_H; i++) {
+        int x = i % RAD_W, y = i / RAD_W, edge = 0;
+        if (!rad_in[i] || gui_px[(rad_y0 + y) * GUI_W + rad_x0 + x] == data[i]) continue;
+        if (x == 0 || y == 0 || x == RAD_W - 1 || y == RAD_H - 1) edge = 1;
+        else edge = !rad_in[i - 1] || !rad_in[i + 1] || !rad_in[i - RAD_W] || !rad_in[i + RAD_W];
+        if (edge) { ring[i] = 1; q[n++] = (int16_t)i; }
+    }
+    for (int k = 0; k < n; k++) {
+        int i = q[k], x = i % RAD_W, y = i / RAD_W;
+        static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; d++) {
+            int xx = x + dx[d], yy = y + dy[d], j = yy * RAD_W + xx;
+            if (xx < 0 || yy < 0 || xx >= RAD_W || yy >= RAD_H || ring[j] || !rad_in[j]) continue;
+            if (gui_px[(rad_y0 + yy) * GUI_W + rad_x0 + xx] == data[j]) continue;
+            ring[j] = 1;
+            q[n++] = (int16_t)j;
+        }
+    }
+    for (int i = 0; i < RAD_W * RAD_H; i++) rad_vis[i] = rad_in[i] && !ring[i];
+    rad_known = 1;
+    gw_log("minimap: round window learnt (%d frame pixels over the hexagon)", n);
+}
+
+static void radar_shift(void)
+{
+    if (rad_x1 - rad_x0 != RAD_W || rad_y1 - rad_y0 != RAD_H) return;
+    const uint8_t *pb = (const uint8_t *)(uintptr_t)D32(MAP_DISPLAY + 0x28);
+    const uint8_t *data = pb ? (const uint8_t *)(uintptr_t)*(const uint32_t *)(pb + 0x28) : NULL;
+    if (!data || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return;
+    if (!rad_ready) rad_init();
+    if (!rad_known) {
+        rad_learn(data);
+        if (!rad_known) return;
+    }
+    double ox, oy;
+    radar_centre(&ox, &oy);
+    double rx = ox - map_radar_dx, ry = oy - map_radar_dy;   /* tiles left over */
+    int px = (int)lround(-(rx - ry)), py = (int)lround(-(rx + ry) / 2);
+    if (abs(px) > RAD_SHIFT_MAX || abs(py) > RAD_SHIFT_MAX || (!px && !py)) return;
+    static uint8_t win[RAD_H * RAD_W];
+    for (int y = 0; y < RAD_H; y++)
+        memcpy(win + y * RAD_W, gui_px + (rad_y0 + y) * GUI_W + rad_x0, RAD_W);
+    for (int i = 0; i < RAD_W * RAD_H; i++) {
+        if (!rad_vis[i]) continue;
+        int sx = i % RAD_W - px, sy = i / RAD_W - py;
+        if (sx < 0 || sy < 0 || sx >= RAD_W || sy >= RAD_H) continue;
+        int j = sy * RAD_W + sx;
+        if (rad_vis[j]) gui_px[(rad_y0 + i / RAD_W) * GUI_W + rad_x0 + i % RAD_W] = win[j];
+        else if (rad_in[j]) gui_px[(rad_y0 + i / RAD_W) * GUI_W + rad_x0 + i % RAD_W] = data[j];
+    }
 }
 
 /* lbScreenBeforePresent: animate the crop, build the GUI mask */
