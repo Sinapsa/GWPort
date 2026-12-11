@@ -14,6 +14,11 @@
  *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
  *   F8      turbo while held: 4 x the game speed (up to 240 turns a second;
  *           pictures still at most at the display's rate, LbScreenSwap)
+ *   W A S D scroll the map in a level, like the arrow keys (after
+ *           GWRecomp: they hold the extended arrows in lbKeyOn, which the
+ *           scroller, ER MapDisplay::ScrollHandler, polls). The game still
+ *           gets the letters (the SALMONAXE check reads them in a level),
+ *           except with the cheat mode on, where S is its level select.
  * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
@@ -39,6 +44,8 @@
 #define CURRENT_IFC   0x157e8
 #define PENDING_IFC   0x157ec
 #define IFC_LEVEL     0x85e9a
+#define SCROLL_GATE   0x85e1d   /* bit 0: no map scrolling (also while dragging a box) */
+#define LB_KEY_ON     0x9caf0   /* lbKeyOn[256], extended keys at 0x80 + scancode */
 
 extern int32_t map_scroll_speed;   /* ER mapdisp.cpp: 0 slow, 1 medium, 2 fast */
 int fx_enabled(void);
@@ -70,6 +77,38 @@ static int in_level(void)
     return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC);
 }
 
+/* WASD: held directions (bit 0 up, 1 down, 2 left, 3 right) and the
+ * lbKeyOn entries they hold */
+static unsigned pan_held, pan_set;
+static const unsigned pan_key[4] = { 0xc8, 0xd0, 0xcb, 0xcd };
+static const SDL_Scancode pan_arrow[4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
+
+static int pan_bit(int sc)
+{
+    switch (sc) {
+    case SDL_SCANCODE_W: return 1;
+    case SDL_SCANCODE_S: return 2;
+    case SDL_SCANCODE_A: return 4;
+    case SDL_SCANCODE_D: return 8;
+    }
+    return 0;
+}
+
+/* every poll: the held directions into lbKeyOn while the map scrolls */
+static void pan_update(void)
+{
+    unsigned want = in_level() && !(D8(SCROLL_GATE) & 1) ? pan_held : 0;
+    const bool *ks = SDL_GetKeyboardState(NULL);
+    for (int i = 0; i < 4; i++) {
+        unsigned b = 1u << i;
+        if (want & b)
+            D8(LB_KEY_ON + pan_key[i]) = 1;
+        else if ((pan_set & b) && !(ks && ks[pan_arrow[i]]))
+            D8(LB_KEY_ON + pan_key[i]) = 0;   /* unless the real arrow is held */
+    }
+    pan_set = want;
+}
+
 static unsigned turbo_base;   /* the speed under the turbo; 0 = no turbo */
 static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 #define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
@@ -84,6 +123,15 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         }
         return 1;
     }
+    int pb = pan_bit(sc);
+    if (pb && !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+        if (down) pan_held |= (unsigned)pb;
+        else pan_held &= ~(unsigned)pb;
+        if (down) pan_update();
+        /* with the cheat mode on, S / Shift+S would be the level select */
+        return in_level() && (D8(RUN_FLAGS_1) & CHEAT_BIT);
+    }
+    if (pb && !down) pan_held &= ~(unsigned)pb;
     switch (sc) {
     case SDL_SCANCODE_F8:
         if (down && !turbo_base) {
@@ -155,6 +203,7 @@ void hotkeys_poll(void)
         if (debug_mode) gw_log("debug mode: the cheat mode (SALMONAXE) is on from the start");
     }
     if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
+    pan_update();
 }
 
 /* before every present: the overlay text */
