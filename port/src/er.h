@@ -47,10 +47,6 @@ typedef struct TbScreenView {
     float gui_panel_rows;   /* > 0: the GUI layer alone at output height / this */
     const unsigned char *gui_src;   /* the GUI layer's pixels (gui_w pitch); NULL: the screen */
     float view_w, view_h;           /* > 0: the shape shown (the screen has a margin) */
-    const unsigned char *radar;     /* the minimap layer (bfscreen.h) */
-    int radar_x, radar_y, radar_w, radar_h;
-    float radar_dx, radar_dy;
-    const unsigned char *radar_alpha;
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
