@@ -83,6 +83,7 @@ static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
  * It covers a little more of the map; the mouse follows the layer's scale
  * (lb_sdl_window_to_screen). */
 static int panel_fit;
+static int snap_fresh;   /* the map snapshot was taken since the last panel split */
 static int msg_w, msg_used;     /* msg_used: drawn since the last present */
 static int msg_age = 99;          /* presents since the last draw */
 static uint32_t drag_obj;          /* the drag-select object, from its draw call */
@@ -489,6 +490,201 @@ static void radar_box(void)
 }
 #define IN_RADAR(x, y) ((x) >= rad_x0 && (x) < rad_x1 && (y) >= rad_y0 && (y) < rad_y1)
 
+/* The minimap (IsoMapBuffer, 88 x 89 at (50, 19)): it shows the map around
+ * its top corner, which v1.1 put at win - (0x26, 0x30) for a 640 x 480 view.
+ * 1. It stays on the map shown: whole tiles (map_radar_dx/dy, ER
+ *    ScrollHandler) move the corner by how far the centre of the map shown
+ *    (from the crop, beside the panel) is from that view's (384, 240).
+ * 2. It moves smoothly: its pixels (ReDraw's hexagon, with the unit dots)
+ *    are a layer of their own under the GUI layer (TbScreenView.radar, the
+ *    GUI mask 3 there), moved by what is left: the part of a tile, and the
+ *    glide's offset from the newest frame. RAD_M pixels round it repeat the
+ *    nearest minimap pixel (under the panel's frame). */
+#define RAD_W 88
+#define RAD_H 89
+#define RAD_M 10
+#define RL_W (RAD_W + 2 * RAD_M)
+#define RL_H (RAD_H + 2 * RAD_M)
+#define MD_TOP_X 0x30          /* MapDisplay isoMap (+0x27) topX, topY */
+#define MD_SCROLL_COUNT 0x11d5
+#define ISO_REDRAW 0x6cb80     /* IsoMapBuffer::ReDraw (eax = isoMap) */
+extern int32_t map_radar_dx, map_radar_dy;   /* ER mapdisp.cpp */
+static uint8_t rad_in[RAD_H * RAD_W];        /* written by ReDraw */
+static uint8_t rad_vis[RAD_H * RAD_W];       /* in the round window (not under its frame) */
+static int16_t rad_src[RL_W * RL_H];          /* the window pixel each layer pixel shows */
+static uint8_t rad_near[RL_W * RL_H];         /* within RAD_M of the window */
+static uint8_t rad_layer[RL_W * RL_H], rad_alpha[RL_W * RL_H];
+static int rad_ready, rad_known, rad_valid, rad_top_x, rad_top_y;
+#define RAD_S 7   /* the most the layer moves (pixels) */
+
+static void rad_init(void)
+{
+    for (int mx = 0; mx < 100; mx++)
+        for (int my = 0; my < 100; my++) {
+            int d = mx - my;
+            if (d > 50 || d < -50) continue;
+            int px = d + 43, py = my + (d >> 1) - 6;
+            if (px >= 0 && px < RAD_W && py >= 0 && py < RAD_H) rad_in[py * RAD_W + px] = 1;
+        }
+    rad_ready = 1;
+}
+
+/* The round window: ReDraw's pixels minus the frame drawn over their edge.
+ * From outside ReDraw's hexagon a fill goes through the pixels that differ
+ * from ReDraw's buffer: the frame (unit dots inside are not reached). Only
+ * learnt from a frame that matches the buffer almost everywhere. */
+static void rad_learn(const uint8_t *data)
+{
+    static uint8_t ring[RAD_H * RAD_W];
+    static int16_t q[RAD_H * RAD_W];
+    int ndiff = 0, n = 0;
+    for (int i = 0; i < RAD_W * RAD_H; i++) {
+        ring[i] = 0;
+        if (rad_in[i] && gui_px[(rad_y0 + i / RAD_W) * GUI_W + rad_x0 + i % RAD_W] != data[i]) ndiff++;
+    }
+    if (ndiff > 1500) return;
+    for (int i = 0; i < RAD_W * RAD_H; i++) {
+        int x = i % RAD_W, y = i / RAD_W, edge = 0;
+        if (!rad_in[i] || gui_px[(rad_y0 + y) * GUI_W + rad_x0 + x] == data[i]) continue;
+        if (x == 0 || y == 0 || x == RAD_W - 1 || y == RAD_H - 1) edge = 1;
+        else edge = !rad_in[i - 1] || !rad_in[i + 1] || !rad_in[i - RAD_W] || !rad_in[i + RAD_W];
+        if (edge) { ring[i] = 1; q[n++] = (int16_t)i; }
+    }
+    for (int k = 0; k < n; k++) {
+        int i = q[k], x = i % RAD_W, y = i / RAD_W;
+        static const int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; d++) {
+            int xx = x + dx[d], yy = y + dy[d], j = yy * RAD_W + xx;
+            if (xx < 0 || yy < 0 || xx >= RAD_W || yy >= RAD_H || ring[j] || !rad_in[j]) continue;
+            if (gui_px[(rad_y0 + yy) * GUI_W + rad_x0 + xx] == data[j]) continue;
+            ring[j] = 1;
+            q[n++] = (int16_t)j;
+        }
+    }
+    for (int i = 0; i < RAD_W * RAD_H; i++) rad_vis[i] = rad_in[i] && !ring[i];
+    for (int ey = 0; ey < RL_H; ey++)
+        for (int ex = 0; ex < RL_W; ex++) {
+            int bx = ex - RAD_M, by = ey - RAD_M, best = 0, bd = 1 << 30;
+            for (int i = 0; i < RAD_W * RAD_H; i++) {
+                if (!rad_vis[i]) continue;
+                int ddx = i % RAD_W - bx, ddy = i / RAD_W - by, dd = ddx * ddx + ddy * ddy;
+                if (dd < bd) { bd = dd; best = i; if (!dd) break; }
+            }
+            rad_src[ey * RL_W + ex] = (int16_t)best;
+            rad_near[ey * RL_W + ex] = bd <= RAD_M * RAD_M;
+        }
+    rad_known = 1;
+    gw_log("minimap: round window learnt (%d frame pixels over the hexagon)", n);
+}
+
+/* tiles from the v1.1 view's centre to the centre of the map shown */
+static void radar_centre(double *ox, double *oy)
+{
+    double wg = width_for(BASE_ROWS), pw = panel_fit ? 128.0 * BASE_ROWS / GUI_H : 128.0;
+    double xc = cx + cw * (pw + wg) / (2 * wg), yc = cy + ch / 2;
+    double dx = xc - 384, dy = yc - 240;
+    *ox = (dx / 32 + dy / 16) / 2;
+    *oy = (dy / 16 - dx / 32) / 2;
+}
+
+/* the corner follows the centre: on a change (or when other code put it
+ * back at v1.1's place) it is set and the minimap redrawn (ReDraw, and the
+ * panel draws it again: scrollCount 2, as after a scroll) */
+static void radar_follow(int now)
+{
+    /* the minimap is there: its PixBuffer and the FlatMap's data */
+    if (!D32(MAP_DISPLAY + 0x28) || !D32(MAP_DISPLAY + 0x21) || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return;
+    double ox, oy;
+    radar_centre(&ox, &oy);
+    int nx = (int)lround(ox), ny = (int)lround(oy);
+    int wx = (int16_t)D16(MAP_DISPLAY), wy = (int16_t)D16(MAP_DISPLAY + 2);
+    uint8_t tx = (uint8_t)((wx - 0x26 + nx) & 0x7f), ty = (uint8_t)((wy - 0x30 + ny) & 0x7f);
+    if (!now && nx == map_radar_dx && ny == map_radar_dy &&
+        D8(MAP_DISPLAY + MD_TOP_X) == tx && D8(MAP_DISPLAY + MD_TOP_X + 1) == ty) return;
+    map_radar_dx = nx;
+    map_radar_dy = ny;
+    D8(MAP_DISPLAY + MD_TOP_X) = tx;
+    D8(MAP_DISPLAY + MD_TOP_X + 1) = ty;
+    GAME_CALL(ISO_REDRAW, g_data_base + MAP_DISPLAY + 0x27, 0, 0, 0);
+    D8(MAP_DISPLAY + MD_SCROLL_COUNT) = 2;
+}
+
+/* a real frame's minimap pixels (from gui_px) into the layer, and the GUI
+ * mask 3 over the window. Pixels round the window (the frame moves over
+ * them) are drawn only where the GUI layer is opaque for RAD_S pixels all
+ * round, so they never show past the panel. */
+static void radar_take(void)
+{
+    rad_valid = 0;
+    if (rad_x1 - rad_x0 != RAD_W || rad_y1 - rad_y0 != RAD_H || rad_x0 - RAD_M - RAD_S < 0 ||
+        rad_y0 - RAD_M - RAD_S < 0 || rad_x1 + RAD_M + RAD_S > GUI_W || rad_y1 + RAD_M + RAD_S > GUI_H) return;
+    if (!rad_ready) rad_init();
+    if (!rad_known) {
+        const uint8_t *pb = (const uint8_t *)(uintptr_t)D32(MAP_DISPLAY + 0x28);
+        const uint8_t *data = pb ? (const uint8_t *)(uintptr_t)*(const uint32_t *)(pb + 0x28) : NULL;
+        if (!data) return;
+        rad_learn(data);
+        if (!rad_known) return;
+    }
+    /* opaque for RAD_S all round: a row then column minimum of the mask */
+    enum { OW = RL_W + 2 * RAD_S, OH = RL_H + 2 * RAD_S };
+    static uint8_t op[OH * OW], orow[OH * OW];
+    int ox0 = rad_x0 - RAD_M - RAD_S, oy0 = rad_y0 - RAD_M - RAD_S;
+    for (int y = 0; y < OH; y++)
+        for (int x = 0; x < OW; x++)
+            op[y * OW + x] = mask[(oy0 + y) * GUI_W + ox0 + x] != 0;
+    for (int y = 0; y < OH; y++)
+        for (int x = RAD_S; x < OW - RAD_S; x++) {
+            uint8_t a = 1;
+            for (int k = -RAD_S; k <= RAD_S && a; k++) a = op[y * OW + x + k];
+            orow[y * OW + x] = a;
+        }
+    for (int ey = 0; ey < RL_H; ey++)
+        for (int ex = 0; ex < RL_W; ex++) {
+            int e = ey * RL_W + ex, b = rad_src[e];
+            rad_layer[e] = gui_px[(rad_y0 + b / RAD_W) * GUI_W + rad_x0 + b % RAD_W];
+            int bx = ex - RAD_M, by = ey - RAD_M;
+            int vis = bx >= 0 && by >= 0 && bx < RAD_W && by < RAD_H && rad_vis[by * RAD_W + bx];
+            uint8_t a = 1;
+            if (!vis) {
+                a = rad_near[e];
+                for (int k = -RAD_S; k <= RAD_S && a; k++) a = orow[(ey + RAD_S + k) * OW + ex + RAD_S];
+            }
+            rad_alpha[e] = a;
+        }
+    for (int i = 0; i < RAD_W * RAD_H; i++)
+        if (rad_vis[i]) mask[(rad_y0 + i / RAD_W) * GUI_W + rad_x0 + i % RAD_W] = 3;
+    rad_top_x = D8(MAP_DISPLAY + MD_TOP_X);
+    rad_top_y = D8(MAP_DISPLAY + MD_TOP_X + 1);
+    rad_valid = 1;
+}
+
+/* the layer's place for this picture: the view shown (the newest frame's,
+ * moved back by the glide's fx_shift) against the corner it was drawn with */
+static void radar_place(TbScreenView *v)
+{
+    v->radar = NULL;
+    if (!rad_valid) return;
+    double ox, oy;
+    radar_centre(&ox, &oy);
+    double sx = -fx_shift_x, sy = -fx_shift_y;
+    double tx_ = (int16_t)D16(MAP_DISPLAY) - 0x26 + ox + (sx / 32 + sy / 16) / 2;
+    double ty_ = (int16_t)D16(MAP_DISPLAY + 2) - 0x30 + oy + (sy / 16 - sx / 32) / 2;
+    double rx = fmod(tx_ - rad_top_x, 128), ry = fmod(ty_ - rad_top_y, 128);
+    if (rx >= 64) rx -= 128; else if (rx < -64) rx += 128;
+    if (ry >= 64) ry -= 128; else if (ry < -64) ry += 128;
+    double px = -(rx - ry), py = -(rx + ry) / 2;
+    if (fabs(px) > RAD_S || fabs(py) > RAD_S) px = py = 0;   /* a jump: the minimap catches up */
+    v->radar = rad_layer;
+    v->radar_alpha = rad_alpha;
+    v->radar_x = rad_x0 - RAD_M;
+    v->radar_y = rad_y0 - RAD_M;
+    v->radar_w = RL_W;
+    v->radar_h = RL_H;
+    v->radar_dx = (float)px;
+    v->radar_dy = (float)py;
+}
+
 /* (x, y) of a frame is the panel (or a GUI pixel over the map, as the GUI
  * layer's mask): sn is the frame's map snapshot */
 static int tween_gui(const uint8_t *img, const uint8_t *sn, int w, int le, int x, int y)
@@ -729,6 +925,7 @@ static void zoom_after_present(void)
     canvas_w = w1;
     canvas_h = h1;
     plan();
+    radar_follow(1);   /* the switch put the minimap's corner at v1.1's place */
 }
 
 /* er_MapDraw, after the map: the snapshot for the GUI layer's mask */
@@ -740,6 +937,7 @@ void zoom_after_map(void)
     if (!ws || w < GUI_W || h < GUI_H) return;
     for (int y = 0; y < GUI_H; y++)
         memcpy(snap + y * GUI_W, ws + y * w, GUI_W);
+    snap_fresh = 1;
 }
 
 /* For the debug overlay (hotkeys.c): the zoom shown now (rows of the
@@ -807,11 +1005,25 @@ static void panel_split(uint8_t *ps, int w)
             if (sh[x]) { known++; drawn += p[x] != sn[x]; }
     }
     if (known > 64 && drawn == 0) return;
+    /* the shape is learnt only from a frame whose map was just snapshot
+     * (the first frames of a level come before one: everything would
+     * differ), and a frame that would add over half the strip is not
+     * believed */
+    int learn = snap_fresh;
+    snap_fresh = 0;
+    if (learn) {
+        int add = 0;
+        for (int y = 0; y < GUI_H; y++) {
+            const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W, *sh = shape + y * GUI_W;
+            for (int x = le; x < GUI_W; x++) add += !sh[x] && p[x] != sn[x];
+        }
+        if (add > (GUI_W - le) * GUI_H / 2) learn = 0;
+    }
     for (int y = 0; y < GUI_H; y++) {
         const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W;
         uint8_t *sh = shape + y * GUI_W;
         for (int x = le; x < GUI_W; x++)
-            if (!sh[x] && p[x] != sn[x]) { sh[x] = 1; shape_dirty = 1; }
+            if (learn && !sh[x] && p[x] != sn[x]) { sh[x] = 1; shape_dirty = 1; }
         memcpy(gui_px + y * GUI_W, p, GUI_W);
     }
     if (shape_dirty) {
@@ -827,14 +1039,23 @@ static void panel_split(uint8_t *ps, int w)
         for (int x = 0; x < GUI_W; x++)
             m[x] = !r[x] ? 0 : (x < le || IN_RADAR(x, y) || p[x] != sn[x]) ? 1 : 2;
     }
+    radar_take();
     /* the frame keeps the map where the panel sticks out (not the game's
      * WScreen: the physical screen is the port's copy of it) */
     if ((uintptr_t)ps == (uintptr_t)D32(LBD_WSCREEN)) return;
+    /* and under the panel's body the map beside it, mirrored: the game
+     * draws no map there, and zoomed in while the crop animates the map
+     * layer shows that part enlarged past the GUI layer's bottom (it showed
+     * the panel: a ghost) */
     for (int y = 0; y < GUI_H; y++) {
         uint8_t *p = ps + (size_t)y * w;
         const uint8_t *sn = snap + y * GUI_W, *m = mask + y * GUI_W;
         for (int x = le; x < GUI_W; x++)
             if (m[x]) p[x] = sn[x];
+        for (int x = 0; x < le; x++) {
+            int xm = 2 * le - 1 - x;
+            p[x] = xm < w ? p[xm] : 0;
+        }
     }
 }
 
@@ -893,17 +1114,22 @@ void zoom_before_present(void)
     const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);
     /* at 1x the panel is just part of the screen, unless a box is drawn
      * over the map: then the GUI layer is needed to cover it */
-    int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h && !v->box && !panel_fit;
+    /* (the GUI layer is used at 1x too: the minimap is a layer of its own) */
     v->gui_panel_rows = panel_fit ? (float)GUI_H : 0;
-    if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
+    if (!in_tween && !lbScreenSwapping) radar_follow(0);
+    if (!ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
         v->gui_w = 0;
+        v->radar = NULL;
         if (!in_tween && !lbScreenSwapping && ps && w == canvas_w && h == canvas_h) glide_frame((uint8_t *)ps, w, h);
         return;
     }
-    if (!in_tween) {
+    /* (LbScreenSwap's call comes before the new frame is copied out: the
+     * last present's layer is the same) */
+    if (!in_tween && !lbScreenSwapping) {
         panel_split((uint8_t *)ps, w);
-        if (!lbScreenSwapping) glide_frame((uint8_t *)ps, w, h);
+        glide_frame((uint8_t *)ps, w, h);
     }
+    radar_place(v);
     v->gui_src = gui_px;
     v->gui_w = GUI_W;
     v->gui_h = GUI_H;

@@ -493,13 +493,39 @@ void LbScreenPresent(void)
             gui_tex_h = gh;
         }
         float gs = area.h / (v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows);
+        /* the minimap layer, under the GUI layer */
+        if (v->radar && v->radar_w > 0 && v->radar_h > 0) {
+            static SDL_Texture *rt;
+            static int rtw, rth;
+            if (!rt || rtw != v->radar_w || rth != v->radar_h) {
+                if (rt) SDL_DestroyTexture(rt);
+                rt = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, v->radar_w, v->radar_h);
+                rtw = v->radar_w;
+                rth = v->radar_h;
+            }
+            if (rt && SDL_LockTexture(rt, NULL, &pixels, &pitch)) {
+                for (int y = 0; y < rth; y++) {
+                    uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+                    const unsigned char *src = v->radar + y * rtw, *al = v->radar_alpha ? v->radar_alpha + y * rtw : NULL;
+                    for (int x = 0; x < rtw; x++)
+                        dst[x] = al && !al[x] ? 0 : lbSdlPalette32[src[x]] | 0xff000000u;
+                }
+                SDL_UnlockTexture(rt);
+                SDL_FRect rs = { 0, 0, (float)rtw, (float)rth };
+                SDL_FRect rd = { area.x + SDL_roundf((v->radar_x + v->radar_dx) * gs), area.y + SDL_roundf((v->radar_y + v->radar_dy) * gs),
+                                 SDL_roundf(rtw * gs), SDL_roundf(rth * gs) };
+                SDL_SetTextureBlendMode(rt, SDL_BLENDMODE_BLEND);
+                SDL_SetTextureScaleMode(rt, SDL_SCALEMODE_NEAREST);
+                SDL_RenderTexture(lbSdlRenderer, rt, &rs, &rd);
+            }
+        }
         bool gepx = lbScreenFilter == 1 && gs >= 1.99f;
         uint32_t *gb = gepx ? epx_buffer((size_t)gw * gh) : NULL;
         if (gb) {
             for (int y = 0; y < gh; y++) {
                 const unsigned char *src = v->gui_src ? v->gui_src + y * gw : physical_buffer + y * w, *m = v->gui_mask + y * gw;
                 for (int x = 0; x < gw; x++)
-                    gb[(size_t)y * gw + x] = m[x] == 2 ? 0xff000000u : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                    gb[(size_t)y * gw + x] = m[x] == 2 ? 0xff000000u : m[x] == 3 ? 0 : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
             }
             gepx = epx_texture(&epx_gui_tex, &epx_gui_w, &epx_gui_h, gb, gw, gh, true);
         } else
@@ -510,7 +536,7 @@ void LbScreenPresent(void)
                     uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
                     const unsigned char *src = v->gui_src ? v->gui_src + y * gw : physical_buffer + y * w, *m = v->gui_mask + y * gw;
                     for (int x = 0; x < gw; x++)
-                        dst[x] = m[x] == 2 ? 0xff000000u : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
+                        dst[x] = m[x] == 2 ? 0xff000000u : m[x] == 3 ? 0 : m[x] ? (lbSdlPalette32[src[x]] | 0xff000000u) : 0;
                 }
                 SDL_UnlockTexture(gui_tex);
             }
