@@ -93,6 +93,13 @@ static int shape_warm;
 #define SHAPE_WARM 30   /* frames differing (not panel yet) or the same in a row (panel) */
 #define SHAPE_IN 4
 #define SHAPE_OUT 40
+/* After SHAPE_FREEZE learning frames nothing is added to the shape any more
+ * (it can still lose pixels). The panel's shape past leftEdge does not
+ * change during a level, and sprites are in the snapshot, but overlays drawn
+ * after the map are not: a building's ghost held next to the panel was
+ * learnt as panel, and the map inside its outline became holes (black). */
+#define SHAPE_FREEZE 120
+static int shape_age;
 static int shape_le = -1, shape_dirty, in_tween;
 static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
 /* GWPORT_PANEL=fit (launcher Options, Panel): the side panel's 480 rows fill
@@ -876,6 +883,7 @@ static void panel_split(uint8_t *ps, int w)
         memset(shape, 0, sizeof shape);
         memset(shape_n, 0, sizeof shape_n);
         shape_warm = 0;
+        shape_age = 0;
         shape_le = le;
         shape_dirty = 1;
     }
@@ -896,6 +904,8 @@ static void panel_split(uint8_t *ps, int w)
     int learn = snap_fresh;
     snap_fresh = 0;
     if (learn && shape_warm < SHAPE_WARM) shape_warm++;
+    if (learn && shape_age < SHAPE_FREEZE) shape_age++;
+    int grow = shape_age < SHAPE_FREEZE;
     int warm = shape_warm < SHAPE_WARM;
     if (learn) {
         int add = 0;
@@ -911,7 +921,7 @@ static void panel_split(uint8_t *ps, int w)
         for (int x = le; learn && x < GUI_W; x++) {
             int diff = p[x] != sn[x];
             if (!sh[x]) {
-                if (!diff) sc[x] = 0;
+                if (!diff || !grow) sc[x] = 0;
                 else if (++sc[x] >= SHAPE_IN) { sh[x] = 1; sc[x] = 0; shape_dirty = 1; }
             } else if (diff)
                 sc[x] = 0;
