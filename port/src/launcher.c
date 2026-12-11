@@ -41,6 +41,7 @@ static const char *const videos_ini[3] = {"all", "nointro", "none"};
 static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
 static const char *const filter_ini[2] = {"sharp", "epx"};
 static const char *const panel_ini[2] = {"original", "fit"};
+static const char *const controls_ini[2] = {"classic", "modern"};
 
 static void exe_dir(char *out, size_t n)
 {
@@ -85,6 +86,7 @@ void launcher_load(GwSettings *s)
     s->water_fx = 1;
     s->vsync = 1;
     s->scroll = SCROLL_FAST;
+    s->controls = 1;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -120,6 +122,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
+        else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
     }
     fclose(f);
 }
@@ -152,9 +155,12 @@ static int save_settings(const GwSettings *s)
                "; scaling filter: sharp, epx (F7 changes it while playing)\n"
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
-               "panel = %s\n",
+               "panel = %s\n"
+               "; mouse on the map: classic (v1.1), modern (right click moves, left click on the ground deselects)\n"
+               "controls = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
-            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel]);
+            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel],
+            controls_ini[s->controls]);
     fclose(f);
     return 1;
 }
@@ -179,6 +185,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
+    put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
     snprintf(n, sizeof n, "%d", s->scroll);
     put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
@@ -797,6 +804,14 @@ static void draw_options(void)
                 L"below it. Fit height: enlarged to the screen's height (it covers a little more of the map).",
                 panels, 2, s->panel, 0);
     if (c >= 0) { s->panel = c; changed(); }
+
+    opt_header(L"CONTROLS");
+    static const wchar_t *const ctl[2] = {L"Classic", L"Modern"};
+    c = opt_row(L"Mouse", L"The mouse buttons on the map. Classic: as in 1996 (left click selects and moves, right "
+                L"click deselects or gives an order on a thing). Modern: as in StarCraft (left click selects, "
+                L"drags a box and places buildings, a left click on the ground deselects; right click moves, "
+                L"or gives the order on a plant, a building or an enemy).", ctl, 2, s->controls, 0);
+    if (c >= 0) { s->controls = c; changed(); }
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Turns per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "

@@ -133,6 +133,7 @@ void LbInputMouseButton(int button, unsigned char pressed);
  *   cX.Y   move the mouse to screen pixel X,Y (decimal) and left-click
  *          (released 200 ms later);
  *   mX.Y   move the mouse to X,Y;
+ *   xX.Y   the same with the right button;
  *   pX.Y / rX.Y  press / release the left button at X,Y (drag with m between);
  *   gX.Y.ms  glide the pointer to X,Y over ms milliseconds (one step per poll);
  *   vX.Y.ms  the same with the real pointer, in window coordinates (warped);
@@ -156,7 +157,7 @@ static unsigned char debug_key_ascii(unsigned sc, int shift)
 static void debug_keys(void)
 {
     static const char *p;
-    static int init, held = -1;   /* scancode, or 0x100 = left button */
+    static int init, held = -1;   /* scancode, or 0x100 / 0x101 = left / right button */
     static int held_mod = -1;     /* first key of a chord (e.g. Shift) */
     static uint64_t release_at;
     static uint64_t time_base;    /* "iADDR": the script's clock starts there */
@@ -167,6 +168,7 @@ static void debug_keys(void)
     }
     if (held >= 0 && SDL_GetTicks() >= release_at) {
         if (held == 0x100) LbInputMouseButton(0, 0);
+        else if (held == 0x101) LbInputMouseButton(1, 0);
         else LbInputKey((unsigned)held, 0, 0);
         if (held_mod >= 0) LbInputKey((unsigned)held_mod, 0, 0);
         held = held_mod = -1;
@@ -281,6 +283,13 @@ static void debug_keys(void)
             gw_log("debug mouse %c %d,%d at %u ms", op, x, y, ms);
             LbInputMouseMove(x, y);
             LbInputMouseButton(0, op == 'p');
+        } else if (*q == 'x' && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
+            q += 1 + n;
+            gw_log("debug mouse x %d,%d at %u ms", x, y, ms);
+            LbInputMouseMove(x, y);
+            LbInputMouseButton(1, 1);
+            held = 0x101;
+            release_at = SDL_GetTicks() + 200;
         } else if ((*q == 'c' || *q == 'm') && sscanf(q + 1, "%d.%d%n", &x, &y, &n) == 2) {
             op = *q;
             q += 1 + n;
@@ -317,6 +326,7 @@ static void debug_keys(void)
         lbMouseScripted = 0;   /* script done: the real pointer again */
 }
 
+static void modern_poll(void);
 void LbInputPoll(void);
 void LbInputPoll(void)
 {
@@ -329,6 +339,7 @@ void LbInputPoll(void)
     vid_autoload_poll();
     extern void hotkeys_poll(void);
     hotkeys_poll();
+    modern_poll();
 }
 
 /* ---------------------------------------------------------------- mouse */
@@ -373,8 +384,21 @@ static void mouse_send(uint32_t mask, int dx_mickeys, int dy_mickeys)
                     D32(LBD_MMOUSE_Y), (uint32_t)(int16_t)dx_mickeys, (uint32_t)(int16_t)dy_mickeys);
 }
 
+static void mouse_move_raw(long x, long y);
+static void modern_move(void);
+
 void LbInputMouseMove(long x, long y)
 {
+    mouse_move_raw(x, y);
+    modern_move();
+}
+
+static int ptr_x, ptr_y;   /* the last position sent (the game applies it at its next poll) */
+
+static void mouse_move_raw(long x, long y)
+{
+    ptr_x = (int)x;
+    ptr_y = (int)y;
     /* The handler REPLACES the pending motion with each event's delta (it does
      * not add to it): it applies the motion at once unless the cursor is
      * locked (0x9ee5c or lbScreenDirectAccessActive), and then keeps only the
@@ -388,11 +412,102 @@ void LbInputMouseMove(long x, long y)
     if (dx || dy) mouse_send(1, dx, dy);
 }
 
-void LbInputMouseButton(int button, unsigned char pressed)
+static void mouse_button_raw(int button, unsigned char pressed)
 {
     if (button < 0 || button > 2) return;
     if (pressed) mouse_buttons |= 1 << button; else mouse_buttons &= ~(1 << button);
     mouse_send(pressed ? 2u << (button * 2) : 4u << (button * 2), 0, 0);
+}
+
+/* Modern controls (GWPORT_CONTROLS=modern, launcher Options), as in
+ * StarCraft, on the level's map only (the panel keeps v1.1's buttons). v1.1:
+ * left selects and moves (left on ground = move there), right gives a
+ * thing's order (collect a plant, enter a building) and right on ground
+ * deselects. Modern:
+ *   left on a thing      -> left  (select)
+ *   left drag            -> left  (box selection, from where it started)
+ *   left click on ground -> right (deselect)
+ *   right on ground      -> left  (move)
+ *   right on a thing     -> right (its order)
+ *   placing a building (MapDisplay flags bit 0x40): both as in v1.1 (left
+ *   places, right cancels).
+ * A press decides what its release sends. A left press on ground waits:
+ * moved more than DRAG_PX it becomes v1.1's left press where it started
+ * (a box), released before that it is a right click. */
+#define CUR_IFC        0x157e8
+#define PEND_IFC       0x157ec
+#define IFC_LEVEL      0x85e9a
+#define GADGET_HIT     0x15816   /* s16: the level's gadget under the pointer, 5 = the map */
+#define MD_FLAGS       0x6cd8c   /* MapDisplay +0x1c: bit 0x40 while a building is being placed */
+#define MD_HOVER       0x6cd88   /* MapDisplay +0x18: the thing under the pointer (DrawMapSprites
+                                    copies it there from +0x37, which PutThingInBucket fills) */
+#define DRAG_PX 4
+
+static int modern = -1;
+static int sent_as[3] = {-1, -1, -1};   /* per real button: what its press sent */
+static int left_wait, wait_x, wait_y;
+static int right_up_due;                 /* a synthetic right click's release, next poll */
+
+static int modern_on_map(void)
+{
+    if (modern < 0) {
+        const char *e = getenv("GWPORT_CONTROLS");
+        modern = e && !_stricmp(e, "modern");
+        if (modern) gw_log("controls: modern (right click moves, left click on ground deselects)");
+    }
+    return modern && D32(CUR_IFC) == g_data_base + IFC_LEVEL && !D32(PEND_IFC)
+        && (int16_t)D16(GADGET_HIT) == 5;
+}
+
+static void modern_move(void)
+{
+    if (!left_wait) return;
+    int x = ptr_x, y = ptr_y;
+    if (abs(x - wait_x) <= DRAG_PX && abs(y - wait_y) <= DRAG_PX) return;
+    left_wait = 0;
+    sent_as[0] = 0;   /* a box from where the press was */
+    mouse_move_raw(wait_x, wait_y);
+    mouse_button_raw(0, 1);
+    mouse_move_raw(x, y);
+}
+
+static void modern_poll(void)
+{
+    if (right_up_due) {
+        right_up_due = 0;
+        mouse_button_raw(1, 0);
+    }
+}
+
+void LbInputMouseButton(int button, unsigned char pressed)
+{
+    if (button < 0 || button > 2) return;
+    if (!pressed) {
+        if (button == 0 && left_wait) {   /* a click on the ground: deselect */
+            left_wait = 0;
+            sent_as[0] = -1;
+            mouse_button_raw(1, 1);
+            right_up_due = 1;
+            return;
+        }
+        int b = sent_as[button] >= 0 ? sent_as[button] : button;
+        sent_as[button] = -1;
+        mouse_button_raw(b, 0);
+        return;
+    }
+    int b = button;
+    if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40)) {
+        int thing = D32(MD_HOVER) != 0;
+        if (button == 0 && !thing) {
+            left_wait = 1;
+            wait_x = ptr_x;
+            wait_y = ptr_y;
+            return;
+        }
+        if (button == 1) b = thing ? 1 : 0;
+    }
+    sent_as[button] = b;
+    mouse_button_raw(b, 1);
 }
 
 void LbInputQuit(void)
