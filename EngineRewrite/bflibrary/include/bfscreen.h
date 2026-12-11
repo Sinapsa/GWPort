@@ -255,15 +255,6 @@ typedef struct TbScreenView {
      * when not NULL, else the screen's top left. gui_mask 2 = opaque black
      * (a hole inside the panel's shape). */
     const unsigned char *gui_src;
-    /* Port addition: a layer under the GUI layer, at its scale: radar_w x
-     * radar_h palette indices with its top left at (radar_x + radar_dx,
-     * radar_y + radar_dy) GUI pixels (the minimap, moved smoothly). It
-     * shows where gui_mask is 3 (GUI for the pointer, see-through).
-     * radar == NULL: none. radar_alpha (same size): 0 = not drawn. */
-    const unsigned char *radar;
-    int radar_x, radar_y, radar_w, radar_h;
-    float radar_dx, radar_dy;
-    const unsigned char *radar_alpha;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate

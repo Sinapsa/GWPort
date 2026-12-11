@@ -356,10 +356,6 @@ void MapDisplay::ForceRedraw()
  * gives along the scroll (0 when not scrolling), for the port's glide. */
 #define SCROLL_VERTICAL 1.25f
 extern "C" { SLONG map_scroll_speed = 2; float map_scroll_zoom = 1.0f; float map_scroll_rate; }
-/* Port addition: tiles added to the minimap's top corner (win - (0x26,
- * 0x30) in v1.1, for a 640 x 480 view), so the minimap stays centred on the
- * map shown at any canvas size and zoom (set by the port's zoom.c) */
-extern "C" { SLONG map_radar_dx, map_radar_dy; }
 
 BBOOL MapDisplay::ScrollHandler()
 {
@@ -441,8 +437,8 @@ BBOOL MapDisplay::ScrollHandler()
     }
     scrollCount = 2;
     /* isoMap.topX / topY (private in IsoMapBuffer) */
-    ((UBYTE *)&isoMap)[9] = (UBYTE)((UBYTE)win.x - 0x26 + map_radar_dx) & 0x7f;
-    ((UBYTE *)&isoMap)[10] = (UBYTE)((UBYTE)win.y - 0x30 + map_radar_dy) & 0x7f;
+    ((UBYTE *)&isoMap)[9] = (UBYTE)((UBYTE)win.x - 0x26) & 0x7f;
+    ((UBYTE *)&isoMap)[10] = (UBYTE)((UBYTE)win.y - 0x30) & 0x7f;
     return true;
 }
 
