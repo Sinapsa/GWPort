@@ -838,6 +838,22 @@ static void panel_split(uint8_t *ps, int w)
     }
 }
 
+/* Left of leftEdge the game draws no map: there the canvas holds the game's
+ * panel (beside the GUI layer's panel) and, below it, whatever was drawn
+ * there last (the end-of-level screen's panel). At rest the GUI layer or the
+ * crop hides it, but while the crop animates (1x to 1.5x) the map layer shows
+ * it enlarged below the panel: a ghost. It gets the map beside it, mirrored.
+ * Not in the game's WScreen (the physical screen is the port's copy). */
+static void strip_fill(uint8_t *ps, int w, int h)
+{
+    int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
+    if (le <= 0 || 2 * le > w || (uintptr_t)ps == (uintptr_t)D32(LBD_WSCREEN)) return;
+    for (int y = 0; y < h; y++) {
+        uint8_t *p = ps + (size_t)y * w;
+        for (int x = 0; x < le; x++) p[x] = p[2 * le - 1 - x];
+    }
+}
+
 /* lbScreenBeforePresent: animate the crop, build the GUI mask */
 void zoom_before_present(void)
 {
@@ -902,6 +918,7 @@ void zoom_before_present(void)
     }
     if (!in_tween) {
         panel_split((uint8_t *)ps, w);
+        strip_fill((uint8_t *)ps, w, h);
         if (!lbScreenSwapping) glide_frame((uint8_t *)ps, w, h);
     }
     v->gui_src = gui_px;
