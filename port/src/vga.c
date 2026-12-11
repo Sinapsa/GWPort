@@ -419,6 +419,8 @@ void vid_set_level_canvas(int w, int h)
     keep_layout = 0;
     map_os_w = w;
     map_os_h = h;
+    void map_sprites_resize(int width, int height);
+    map_sprites_resize(w, h);
 }
 
 static int ifc_wants_wide(uint32_t ifc)
@@ -475,6 +477,8 @@ uint32_t vid_interface_switch(void)
             set_screen_size(lw, lh);
             map_os_w = lw;
             map_os_h = lh;
+            void map_sprites_resize(int width, int height);
+            map_sprites_resize(lw, lh);
             zoom_level_set(1, lw, lh);
         } else {
             set_screen_size(640, 480);

@@ -282,6 +282,38 @@ static void refresh_hr_relocate(void)
     }
 }
 
+/* The values above that depend on the screen height, as last patched */
+static int sized_w, sized_h;
+
+/* The level canvas changed size (map zoom). A thing below the screen goes
+ * into the last bucket with yDev = sy - H (H = the current screen height)
+ * and is drawn at that bucket's row + yDev: with the bucket still at the
+ * install height - 1, a sprite drawn up from a base below the screen (the
+ * ship over its beam) was drawn at the wrong height, off the screen when
+ * the canvas was smaller. */
+void map_sprites_resize(int width, int height)
+{
+    if (!sized_h)
+        return;                              /* not installed (GWPORT_NO_ER) */
+    int buckets = height < 480 ? 480 : height;
+    if (buckets > MAX_BUCKETS)
+        buckets = MAX_BUCKETS;
+    if (buckets == sized_h && width == sized_w)
+        return;
+    uint32_t md = g_data_base + MAP_DISPLAY;
+    static const uint32_t end_sites[] = {0x691af, 0x6937e};
+    for (unsigned i = 0; i < sizeof end_sites / sizeof end_sites[0]; i++)
+        patch32(end_sites[i], (uint32_t)(uintptr_t)(map_buckets + sized_h) - md,
+                  (uint32_t)(uintptr_t)(map_buckets + buckets) - md);
+    patch32(0x68c3d, (uint32_t)(sized_h - 1), (uint32_t)(buckets - 1));
+    patch32(0x692f7, (uint32_t)sized_h, (uint32_t)buckets);
+    patch32(0x694e7, (uint32_t)sized_h, (uint32_t)buckets);
+    patch32(0x692fc, (uint32_t)sized_w, (uint32_t)width);
+    patch32(0x694ec, (uint32_t)sized_w, (uint32_t)width);
+    sized_w = width;
+    sized_h = buckets;
+}
+
 void map_sprites_install(int width, int height)
 {
     refresh_hr_relocate();
@@ -309,6 +341,8 @@ void map_sprites_install(int width, int height)
     patch32(0x692fc, 640, (uint32_t)width);
     patch32(0x694e7, 480, (uint32_t)height);
     patch32(0x694ec, 640, (uint32_t)width);
+    sized_w = width;
+    sized_h = buckets;
 
     for (unsigned i = 0; i < sizeof on_screen / sizeof on_screen[0]; i++) {
         patch32(on_screen[i][0], 640, (uint32_t)width);
