@@ -363,6 +363,8 @@ extern int fx_shift_x, fx_shift_y;   /* fx.c: the picture is moved by this */
 #define GLIDE_LAG 0.05    /* s */
 #define GLIDE_EASE 0.08   /* s: the speed follows ScrollHandler's this fast */
 extern float map_scroll_zoom, map_scroll_rate;   /* ER mapdisp.cpp */
+extern int32_t map_radar_dx, map_radar_dy;        /* ER mapdisp.cpp */
+static void radar_follow(int now);
 typedef struct {
     uint8_t *img;
     uint8_t snap[GUI_W * GUI_H];
@@ -729,6 +731,7 @@ static void zoom_after_present(void)
     canvas_w = w1;
     canvas_h = h1;
     plan();
+    radar_follow(1);   /* the switch put the minimap's corner at v1.1's place */
 }
 
 /* er_MapDraw, after the map: the snapshot for the GUI layer's mask */
@@ -854,6 +857,49 @@ static void strip_fill(uint8_t *ps, int w, int h)
     }
 }
 
+/* The minimap shows the map round its top corner (IsoMapBuffer topX/topY,
+ * MapDisplay +0x30/+0x31), which v1.1 puts at win - (0x26, 0x30): centred
+ * for a 640 x 480 view only. Zooming moves win (the camera keeps the
+ * centre), so the minimap moved. The corner also gets the whole tiles from
+ * that view's centre (384, 240) to the centre of the map shown, so the
+ * minimap stays where it is at any zoom (ScrollHandler adds them too). */
+#define MD_TOP_X 0x30          /* MapDisplay isoMap (+0x27) topX, topY */
+#define MD_SCROLL_COUNT 0x11d5
+#define ISO_REDRAW 0x6cb80     /* IsoMapBuffer::ReDraw (eax = isoMap) */
+
+/* tiles from the v1.1 view's centre to the centre of the map shown */
+static void radar_centre(double *ox, double *oy)
+{
+    double wg = width_for(BASE_ROWS), pw = panel_fit ? 128.0 * BASE_ROWS / GUI_H : 128.0;
+    double xc = cx + cw * (pw + wg) / (2 * wg), yc = cy + ch / 2;
+    double dx = xc - 384, dy = yc - 240;
+    *ox = (dx / 32 + dy / 16) / 2;
+    *oy = (dy / 16 - dx / 32) / 2;
+}
+
+/* the corner follows the centre: on a change (or when other code put it
+ * back at v1.1's place: the canvas switch, CenterOn) it is set and the
+ * minimap redrawn (ReDraw, and the panel draws it again: scrollCount 2, as
+ * after a scroll) */
+static void radar_follow(int now)
+{
+    /* the minimap is there: its PixBuffer and the FlatMap's data */
+    if (!D32(MAP_DISPLAY + 0x28) || !D32(MAP_DISPLAY + 0x21) || D32(CURRENT_IFC) != g_data_base + IFC_LEVEL) return;
+    double ox, oy;
+    radar_centre(&ox, &oy);
+    int nx = (int)lround(ox), ny = (int)lround(oy);
+    int wx = (int16_t)D16(MAP_DISPLAY), wy = (int16_t)D16(MAP_DISPLAY + 2);
+    uint8_t tx = (uint8_t)((wx - 0x26 + nx) & 0x7f), ty = (uint8_t)((wy - 0x30 + ny) & 0x7f);
+    if (!now && nx == map_radar_dx && ny == map_radar_dy &&
+        D8(MAP_DISPLAY + MD_TOP_X) == tx && D8(MAP_DISPLAY + MD_TOP_X + 1) == ty) return;
+    map_radar_dx = nx;
+    map_radar_dy = ny;
+    D8(MAP_DISPLAY + MD_TOP_X) = tx;
+    D8(MAP_DISPLAY + MD_TOP_X + 1) = ty;
+    GAME_CALL(ISO_REDRAW, g_data_base + MAP_DISPLAY + 0x27, 0, 0, 0);
+    D8(MAP_DISPLAY + MD_SCROLL_COUNT) = 2;
+}
+
 /* lbScreenBeforePresent: animate the crop, build the GUI mask */
 void zoom_before_present(void)
 {
@@ -911,6 +957,7 @@ void zoom_before_present(void)
      * over the map: then the GUI layer is needed to cover it */
     int base = h == BASE_ROWS && cx == 0 && cy == 0 && cw == w && ch == h && !v->box && !panel_fit;
     v->gui_panel_rows = panel_fit ? (float)GUI_H : 0;
+    if (!in_tween && !lbScreenSwapping) radar_follow(0);
     if (base || !ps || w < GUI_W || h < GUI_H || w != canvas_w || h != canvas_h) {
         v->gui_w = 0;
         if (!in_tween && !lbScreenSwapping && ps && w == canvas_w && h == canvas_h) glide_frame((uint8_t *)ps, w, h);
