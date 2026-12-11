@@ -949,12 +949,16 @@ static void panel_split(uint8_t *ps, int w)
  * there last (the end-of-level screen's panel). At rest the GUI layer or the
  * crop hides it, but while the crop animates (1x to 1.5x) the map layer shows
  * it enlarged below the panel: a ghost. It gets the map beside it, mirrored.
+ * Only the panel's rows: below them (the strip under the panel) the game
+ * draws the map (ER DrawUnderPanel), which the mirror covered with a copy
+ * of the map beside it (a second beam, terrain in the fog).
  * Not in the game's WScreen (the physical screen is the port's copy). */
 static void strip_fill(uint8_t *ps, int w, int h)
 {
     int le = (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE);
     if (le <= 0 || 2 * le > w || (uintptr_t)ps == (uintptr_t)D32(LBD_WSCREEN)) return;
-    for (int y = 0; y < h; y++) {
+    int rows = h < 480 ? h : 480;
+    for (int y = 0; y < rows; y++) {
         uint8_t *p = ps + (size_t)y * w;
         for (int x = 0; x < le; x++) p[x] = p[2 * le - 1 - x];
     }
