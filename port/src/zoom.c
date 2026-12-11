@@ -59,14 +59,24 @@ static int canvas_w, canvas_h;    /* the level canvas now */
 static int pending_rows;          /* canvas switch after the next present */
 static int shrink_rows;           /* switch once the crop reaches tgt */
 static double cx, cy, cw, ch;     /* crop now (canvas pixels) */
+/* The canvas has a margin of MARGIN_X / MARGIN_Y round the view, and the
+ * crop's centre sits off_x / off_y from the canvas centre: the camera moves
+ * in whole tiles (32 x 16 px), and a canvas switch keeps the screen's centre
+ * exact (to a screen pixel) by moving the crop by what the tiles miss. */
+#define MARGIN_X 32
+#define MARGIN_Y 16
+static double off_x, off_y;
 static double tx, ty, tw, th;     /* crop target */
 static uint64_t last_ns;
 
 static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
 /* The panel's shape past leftEdge (the minimap ring, the info box, the bars
- * stick out over the map), learnt during the level: a pixel that ever
- * differs from the map under it (snap) is panel from then on. A panel
- * pixel the same colour as the map under it in one frame is not lost, and
+ * stick out over the map), learnt during the level: a pixel that differs
+ * from the map under it (snap) in SHAPE_IN frames in a row is panel; one the same
+ * as the map for SHAPE_OUT frames in a row is not any more (what was drawn
+ * once over the map, e.g. the panel's first draw filling its box, is not
+ * learnt, and what was learnt by mistake goes). A panel pixel the same
+ * colour as the map under it for a moment is not lost, and
  * the holes the shape encloses (the insides of the bars and the info box,
  * where the game leaves the map showing) are found by a fill from the
  * strip's open edges: what it cannot reach is a hole, shown black (mask
@@ -75,6 +85,9 @@ static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
  * the map under them, so the map layer, at another scale when zoomed, never
  * shows pieces of the panel. In-between pictures keep the last frame's. */
 static uint8_t shape[GUI_W * GUI_H], region[GUI_W * GUI_H], gui_px[GUI_W * GUI_H];
+static uint8_t shape_n[GUI_W * GUI_H];   /* frames differing (not panel yet) or the same in a row (panel) */
+#define SHAPE_IN 4
+#define SHAPE_OUT 40
 static int shape_le = -1, shape_dirty, in_tween;
 static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
 /* GWPORT_PANEL=fit (launcher Options, Panel): the side panel's 480 rows fill
@@ -83,6 +96,7 @@ static uint8_t *msg_buf;           /* the message layer (see zoom_msg_text) */
  * It covers a little more of the map; the mouse follows the layer's scale
  * (lb_sdl_window_to_screen). */
 static int panel_fit;
+static int snap_fresh;   /* the map snapshot was taken since the last panel split */
 static int msg_w, msg_used;     /* msg_used: drawn since the last present */
 static int msg_age = 99;          /* presents since the last draw */
 static uint32_t drag_obj;          /* the drag-select object, from its draw call */
@@ -162,6 +176,23 @@ static int rows_for(float z)
     return z < 1.0f ? (int)lround(BASE_ROWS / z) : BASE_ROWS;
 }
 
+/* the view's shape (the screen's), and the canvas for a view of `rows` */
+static double view_aspect(void)
+{
+    return (double)width_for(BASE_ROWS) / BASE_ROWS;
+}
+
+static int canvas_w_for(int rows)
+{
+    int w = (int)ceil(rows * view_aspect() / 32.0) * 32;
+    return (w < 640 ? 640 : w) + 2 * MARGIN_X;
+}
+
+static int canvas_h_for(int rows)
+{
+    return rows + 2 * MARGIN_Y;
+}
+
 /* GWPORT_MODE: 0 = classic. Otherwise the largest canvas, for the buffers. */
 int zoom_config(int *max_w, int *max_h)
 {
@@ -176,22 +207,27 @@ int zoom_config(int *max_w, int *max_h)
     else if (m && !_stricmp(m, "modern")) mode = MODE_MODERN;
     else return 0;
     int rows = mode == MODE_MODERN ? rows_for(steps[0]) : 480;
-    *max_w = width_for(rows);
-    *max_h = rows;
+    *max_w = mode == MODE_MODERN ? canvas_w_for(rows) : width_for(rows);
+    *max_h = mode == MODE_MODERN ? canvas_h_for(rows) : rows;
     if (*max_w > 3840) { *max_w = 3840; }
     gw_log("display mode %s, aspect %.3f, largest canvas %dx%d", m, aspect, *max_w, *max_h);
     return 1;
 }
 
-static void rect_for(float z, int w, int h, double *x, double *y, double *rw, double *rh)
+/* the crop for zoom z in a w x h canvas, its centre (ox, oy) from the
+ * canvas centre */
+static void rect_for(float z, int w, int h, double ox, double oy, double *x, double *y, double *rw, double *rh)
 {
-    double vh = BASE_ROWS / z;
-    if (vh > h) vh = h;
-    double vw = vh * w / h;
+    double vh = BASE_ROWS / z, a = view_aspect();
+    if (vh > h - 2 * MARGIN_Y) vh = h - 2 * MARGIN_Y;
+    if (vh * a > w - 2 * MARGIN_X) vh = (w - 2 * MARGIN_X) / a;
+    double vw = vh * a;
+    ox = ox < -MARGIN_X ? -MARGIN_X : ox > MARGIN_X ? MARGIN_X : ox;
+    oy = oy < -MARGIN_Y ? -MARGIN_Y : oy > MARGIN_Y ? MARGIN_Y : oy;
     *rw = vw;
     *rh = vh;
-    *x = (w - vw) / 2;
-    *y = (h - vh) / 2;
+    *x = (w - vw) / 2 + ox;
+    *y = (h - vh) / 2 + oy;
 }
 
 /* The level canvas for the current zoom target (vga.c, entering the level). */
@@ -199,8 +235,8 @@ void zoom_level_canvas(int *w, int *h)
 {
     if (mode == MODE_MODERN) {
         int rows = rows_for(steps[target]);
-        *w = width_for(rows);
-        *h = rows;
+        *w = canvas_w_for(rows);
+        *h = canvas_h_for(rows);
     } else if (mode == MODE_CLASSICWIDE) {
         *w = width_for(480);
         *h = 480;
@@ -216,7 +252,8 @@ void zoom_level_set(int active, int w, int h)
     canvas_h = h;
     pending_rows = shrink_rows = 0;
     if (active && mode == MODE_MODERN) {
-        rect_for(steps[target], w, h, &cx, &cy, &cw, &ch);
+        off_x = off_y = 0;
+        rect_for(steps[target], w, h, 0, 0, &cx, &cy, &cw, &ch);
         tx = cx; ty = cy; tw = cw; th = ch;
     }
     if (!active || mode != MODE_MODERN) {   /* the effects hook (fx.c) stays */
@@ -230,9 +267,8 @@ void zoom_level_set(int active, int w, int h)
  * from w0 x h0 to w1 x h1, and the pixel shift it makes (content of the old
  * canvas at q is at q - p in the new one). win.x + 1 moves the view by
  * (+32, +16), win.y + 1 by (-32, +16) (ScrollHandler's tables). */
-static void camera_move(int w0, int h0, int w1, int h1, int *wx, int *wy, int *px, int *py)
+static void camera_move(double dx, double dy, int *wx, int *wy, int *px, int *py)
 {
-    double dx = -(w1 - w0) / 2.0, dy = -(h1 - h0) / 2.0;
     int a = (int)lround(dx / 32), b = (int)lround(dy / 16);
     if ((a + b) & 1) {   /* a = wx - wy and b = wx + wy have the same parity */
         int best_a = a + 1, best_b = b;
@@ -249,25 +285,48 @@ static void camera_move(int w0, int h0, int w1, int h1, int *wx, int *wy, int *p
     *py = 16 * b;
 }
 
+/* the switch to a w1 x h1 canvas: the camera move (whole tiles), the pixel
+ * shift it makes, and the crop's new offset from the canvas centre. The
+ * content at the crop's centre moves by -(w1 - w0) / 2 + off relative to the
+ * new canvas centre; the tiles take the nearest whole step of that and the
+ * crop the rest, rounded to whole output pixels at the zoom being reached
+ * (no picture between pixels) */
+static void switch_move(int w1, int h1, int *wx, int *wy, int *px, int *py, double *ox, double *oy)
+{
+    double dx = -(w1 - canvas_w) / 2.0 + off_x, dy = -(h1 - canvas_h) / 2.0 + off_y;
+    camera_move(dx, dy, wx, wy, px, py);
+    double rx = dx - *px, ry = dy - *py;
+    double vh = BASE_ROWS / steps[target];
+    if (vh > h1 - 2 * MARGIN_Y) vh = h1 - 2 * MARGIN_Y;
+    double k = lbScreenAreaH > 0 ? lbScreenAreaH / vh : 0;   /* output px per canvas px */
+    if (k > 0) {
+        rx = round(rx * k) / k;
+        ry = round(ry * k) / k;
+    }
+    *ox = rx < -MARGIN_X ? -MARGIN_X : rx > MARGIN_X ? MARGIN_X : rx;
+    *oy = ry < -MARGIN_Y ? -MARGIN_Y : ry > MARGIN_Y ? MARGIN_Y : ry;
+}
+
 static void plan(void)
 {
-    int need = rows_for(steps[target]);
+    int need = rows_for(steps[target]), nh = canvas_h_for(need);
     shrink_rows = 0;
     pending_rows = 0;
-    if (need > canvas_h) {
+    if (nh > canvas_h) {
         pending_rows = need;          /* grow after the next present */
         return;
     }
-    if (need < canvas_h) {
-        int w1 = width_for(need), wx, wy, px, py;
-        camera_move(canvas_w, canvas_h, w1, need, &wx, &wy, &px, &py);
-        rect_for(steps[target], w1, need, &tx, &ty, &tw, &th);
+    if (nh < canvas_h) {
+        int w1 = canvas_w_for(need), wx, wy, px, py;
+        double ox, oy;
+        switch_move(w1, nh, &wx, &wy, &px, &py, &ox, &oy);
+        rect_for(steps[target], w1, nh, ox, oy, &tx, &ty, &tw, &th);
         tx += px;                     /* in the current canvas */
         ty += py;
         shrink_rows = need;
         return;
     }
-    rect_for(steps[target], canvas_w, canvas_h, &tx, &ty, &tw, &th);
+    rect_for(steps[target], canvas_w, canvas_h, off_x, off_y, &tx, &ty, &tw, &th);
 }
 
 /* The mouse wheel over the side panel scrolls the specialist's list (the
@@ -682,9 +741,10 @@ static void zoom_after_present(void)
     box_age = box_on ? 0 : box_age + 1;
     box_on = 0;
     if (!pending_rows || !level_active || mode != MODE_MODERN) return;
-    int h1 = pending_rows, w1 = width_for(h1), wx, wy, px, py;
+    int h1 = canvas_h_for(pending_rows), w1 = canvas_w_for(pending_rows), wx, wy, px, py;
     pending_rows = 0;
-    camera_move(canvas_w, canvas_h, w1, h1, &wx, &wy, &px, &py);
+    double nox, noy;
+    switch_move(w1, h1, &wx, &wy, &px, &py, &nox, &noy);
     void *md = (void *)(uintptr_t)(g_data_base + MAP_DISPLAY);
     int16_t *win = (int16_t *)md;
     win[0] = (int16_t)((win[0] + wx + 128) & 127);
@@ -694,8 +754,8 @@ static void zoom_after_present(void)
     uint8_t *iso = (uint8_t *)md + 39;   /* isoMap.topX / topY, as ScrollHandler */
     iso[9] = (uint8_t)((uint8_t)win[0] - 0x26) & 0x7f;
     iso[10] = (uint8_t)((uint8_t)win[1] - 0x30) & 0x7f;
-    gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d) = (%d, %d), shift (%d, %d), crop %.1f,%.1f %.1fx%.1f",
-           canvas_w, canvas_h, w1, h1, wx, wy, win[0], win[1], px, py, cx, cy, cw, ch);
+    gw_log("zoom: canvas %dx%d -> %dx%d, win += (%d, %d) = (%d, %d), shift (%d, %d), offset (%.2f, %.2f) -> (%.2f, %.2f), crop %.1f,%.1f %.1fx%.1f",
+           canvas_w, canvas_h, w1, h1, wx, wy, win[0], win[1], px, py, off_x, off_y, nox, noy, cx, cy, cw, ch);
     /* the game's pointer, unless it is on the GUI layer (the panel does not
      * move), goes with the content: until the next present maps the real
      * pointer through the new layout, it would point at another spot of the
@@ -730,6 +790,8 @@ static void zoom_after_present(void)
     cy -= py;
     canvas_w = w1;
     canvas_h = h1;
+    off_x = nox;
+    off_y = noy;
     plan();
     radar_follow(1);   /* the switch put the minimap's corner at v1.1's place */
 }
@@ -743,6 +805,7 @@ void zoom_after_map(void)
     if (!ws || w < GUI_W || h < GUI_H) return;
     for (int y = 0; y < GUI_H; y++)
         memcpy(snap + y * GUI_W, ws + y * w, GUI_W);
+    snap_fresh = 1;
 }
 
 /* For the debug overlay (hotkeys.c): the zoom shown now (rows of the
@@ -798,6 +861,7 @@ static void panel_split(uint8_t *ps, int w)
     radar_box();
     if (le != shape_le) {
         memset(shape, 0, sizeof shape);
+        memset(shape_n, 0, sizeof shape_n);
         shape_le = le;
         shape_dirty = 1;
     }
@@ -810,11 +874,33 @@ static void panel_split(uint8_t *ps, int w)
             if (sh[x]) { known++; drawn += p[x] != sn[x]; }
     }
     if (known > 64 && drawn == 0) return;
+    /* the shape is learnt only from a frame whose map was just snapshot: an
+     * older frame (the first of a level, or a glided picture) differs from
+     * the snapshot all over the map, and what it taught stayed as panel
+     * (black where the map came back). Nor from a frame that would add over
+     * half the strip at once. */
+    int learn = snap_fresh;
+    snap_fresh = 0;
+    if (learn) {
+        int add = 0;
+        for (int y = 0; y < GUI_H; y++) {
+            const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W, *sh = shape + y * GUI_W;
+            for (int x = le; x < GUI_W; x++) add += !sh[x] && p[x] != sn[x];
+        }
+        if (add > (GUI_W - le) * GUI_H / 2) learn = 0;
+    }
     for (int y = 0; y < GUI_H; y++) {
         const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W;
-        uint8_t *sh = shape + y * GUI_W;
-        for (int x = le; x < GUI_W; x++)
-            if (!sh[x] && p[x] != sn[x]) { sh[x] = 1; shape_dirty = 1; }
+        uint8_t *sh = shape + y * GUI_W, *sc = shape_n + y * GUI_W;
+        for (int x = le; learn && x < GUI_W; x++) {
+            int diff = p[x] != sn[x];
+            if (!sh[x]) {
+                if (!diff) sc[x] = 0;
+                else if (++sc[x] >= SHAPE_IN) { sh[x] = 1; sc[x] = 0; shape_dirty = 1; }
+            } else if (diff)
+                sc[x] = 0;
+            else if (++sc[x] >= SHAPE_OUT) { sh[x] = 0; sc[x] = 0; shape_dirty = 1; }
+        }
         memcpy(gui_px + y * GUI_W, p, GUI_W);
     }
     if (shape_dirty) {
@@ -942,6 +1028,8 @@ void zoom_before_present(void)
     v->msg_w = msg_w;
     v->msg_h = BASE_ROWS;
     v->gui_rows = BASE_ROWS;
+    v->view_w = (float)width_for(BASE_ROWS);   /* the canvas has a margin round the view */
+    v->view_h = BASE_ROWS;
     v->crop_x = (float)cx;
     v->crop_y = (float)cy;
     v->crop_w = (float)cw;
@@ -963,10 +1051,12 @@ void zoom_before_present(void)
         if (!in_tween && !lbScreenSwapping && ps && w == canvas_w && h == canvas_h) glide_frame((uint8_t *)ps, w, h);
         return;
     }
-    if (!in_tween) {
+    /* not in LbScreenSwap's call: the physical screen still holds the last
+     * picture (maybe a glided one) */
+    if (!in_tween && !lbScreenSwapping) {
         panel_split((uint8_t *)ps, w);
         strip_fill((uint8_t *)ps, w, h);
-        if (!lbScreenSwapping) glide_frame((uint8_t *)ps, w, h);
+        glide_frame((uint8_t *)ps, w, h);
     }
     v->gui_src = gui_px;
     v->gui_w = GUI_W;

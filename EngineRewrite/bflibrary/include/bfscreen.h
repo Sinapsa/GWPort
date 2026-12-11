@@ -255,6 +255,10 @@ typedef struct TbScreenView {
      * when not NULL, else the screen's top left. gui_mask 2 = opaque black
      * (a hole inside the panel's shape). */
     const unsigned char *gui_src;
+    /* Port addition: > 0: the shape (logical w x h) of what is shown, when
+     * the screen is larger than the view (a margin round it, for the crop to
+     * move into); else the screen's own size. */
+    float view_w, view_h;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
@@ -284,6 +288,9 @@ int lbScreenPaletteNeedsPresent(void);
 /** Port addition: when the last picture's present returned (SDL ns; with
  * vsync just after a refresh), and the display's refresh period (ns). */
 extern unsigned long long lbScreenPresentDone;
+/* Port addition: the height in output pixels of the area the screen was
+ * last shown in (0 before the first present). */
+extern float lbScreenAreaH;
 unsigned long long lbScreenRefreshNs(void);
 /** Port addition: runs fn(ctx, item, thread) for items 0..items-1 on
  * several cores and returns when all are done (thread 0..15, 0 the

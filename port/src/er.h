@@ -46,6 +46,7 @@ typedef struct TbScreenView {
     void (*effects)(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut);
     float gui_panel_rows;   /* > 0: the GUI layer alone at output height / this */
     const unsigned char *gui_src;   /* the GUI layer's pixels (gui_w pitch); NULL: the screen */
+    float view_w, view_h;           /* > 0: the shape shown (the screen has a margin) */
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
@@ -54,6 +55,7 @@ extern int lbScreenFilter;
 extern int lbScreenVSync;
 extern int lbScreenSwapping;
 extern unsigned long long lbScreenPresentDone;
+extern float lbScreenAreaH;
 unsigned long long lbScreenRefreshNs(void);
 extern void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
 void LbScreenPresentTween(const unsigned char *src);

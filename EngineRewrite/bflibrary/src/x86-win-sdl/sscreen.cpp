@@ -52,6 +52,7 @@ unsigned long lbFrameCount;
 int lbScreenVSync = 1;
 int lbScreenSwapping;
 uint64_t lbScreenPresentDone;
+float lbScreenAreaH;
 static uint64_t last_frame;   /* when the last frame was paced (ns) */
 
 /* Port addition: with vsync every picture waits for a refresh, so palette
@@ -429,11 +430,13 @@ void LbScreenPresent(void)
             oh = ch;
         }
     }
+    const TbScreenView *v = &lbScreenView;
     float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
+    if (v->view_w > 0 && v->view_h > 0) { lw = v->view_w; lh = v->view_h; }
     float sc = SDL_min((float)ow / lw, (float)oh / lh);
     SDL_FRect area = { SDL_roundf((ow - lw * sc) / 2), SDL_roundf((oh - lh * sc) / 2),
                        SDL_roundf(lw * sc), SDL_roundf(lh * sc) };
-    const TbScreenView *v = &lbScreenView;
+    lbScreenAreaH = area.h;   /* the pixels the crop is drawn into (the cap texture's, when capped) */
     SDL_FRect crop = { 0, 0, (float)w, (float)h };
     if (v->crop_w > 0 && v->crop_h > 0)
         crop = (SDL_FRect){ v->crop_x, v->crop_y, v->crop_w, v->crop_h };
