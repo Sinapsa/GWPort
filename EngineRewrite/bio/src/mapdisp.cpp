@@ -16,6 +16,7 @@
  *     (at your option) any later version.
  */
 /******************************************************************************/
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "mapdisp.hpp"
@@ -345,9 +346,16 @@ void MapDisplay::ForceRedraw()
  * Moves win (wrapping at 128 tiles), moves the view in the b_screen torus
  * and draws the uncovered edge. Returns true when it scrolled. */
 /* Port addition: scroll speed. 2 = fast (one step every turn, as v1.1),
- * 1 = medium (two turns of three), 0 = slow (every second turn). A turn
- * that is skipped is handled like a turn without a scroll key. */
-extern "C" { SLONG map_scroll_speed = 2; }
+ * 1 = medium (two turns of three), 0 = slow (every second turn), times
+ * map_scroll_zoom (the port's zoom: 1 / zoom when zoomed in, so the map
+ * crosses the screen as fast as at 1x), times SCROLL_VERTICAL for straight
+ * up and down (a step there is 32 px of 540 rows, 5.9 % of the view, against
+ * 64 of about 832, 7.7 %, sideways). A counter gives any rate: a turn
+ * without a step is handled like a turn without a scroll key; up to two
+ * steps in one turn. map_scroll_rate: the canvas pixels per turn this
+ * gives along the scroll (0 when not scrolling), for the port's glide. */
+#define SCROLL_VERTICAL 1.25f
+extern "C" { SLONG map_scroll_speed = 2; float map_scroll_zoom = 1.0f; float map_scroll_rate; }
 
 BBOOL MapDisplay::ScrollHandler()
 {
@@ -368,52 +376,64 @@ BBOOL MapDisplay::ScrollHandler()
         if (dy < -1) dy = -1; else if (dy > 1) dy = 1;
     }
     int dir = 8;
-    static unsigned skip_count;
-    if ((dx != 0 || dy != 0) && map_scroll_speed < 2) {
-        unsigned n = skip_count++;
-        if (map_scroll_speed == 1 ? n % 3 == 2 : n % 2 == 1)
-            dx = dy = 0;
-    }
     if (dx != 0 || dy != 0) {
         for (dir = 0; dir < 8; dir++)
             if (dir_step[dir].x == dx && dir_step[dir].y == dy)
                 break;
     }
+    static float acc;
+    int steps = 0;
     if (dir == 8) {
+        acc = 0.999f;   /* the next press steps at once */
+        map_scroll_rate = 0;
+    } else {
+        static const float speed_f[3] = {0.5f, 2.0f / 3.0f, 1.0f};
+        int sp = map_scroll_speed < 0 ? 0 : map_scroll_speed > 2 ? 2 : (int)map_scroll_speed;
+        float f = speed_f[sp] * map_scroll_zoom;
+        if (dir == 3 || dir == 7) f *= SCROLL_VERTICAL;
+        if (f > 2.0f) f = 2.0f;
+        acc += f;
+        steps = (int)acc;
+        acc -= (float)steps;
+        float px = (float)pixel_step[dir].x, py = (float)pixel_step[dir].y;
+        map_scroll_rate = f * sqrtf(px * px + py * py);
+    }
+    if (steps == 0) {
         if (scrollCount > 0)
             scrollCount--;
         return false;
     }
+    for (int k = 0; k < steps; k++) {
+        win.x += dx;
+        win.y += dy;
+        if (win.x < 0) win.x += 128; else if (win.x >= 128) win.x -= 128;
+        if (win.y < 0) win.y += 128; else if (win.y >= 128) win.y -= 128;
+        Engine.BaseX = win.x;
+        Engine.BaseY = win.y;
 
-    win.x += dx;
-    win.y += dy;
-    if (win.x < 0) win.x += 128; else if (win.x >= 128) win.x -= 128;
-    if (win.y < 0) win.y += 128; else if (win.y >= 128) win.y -= 128;
-    Engine.BaseX = win.x;
-    Engine.BaseY = win.y;
+        scroll.x += pixel_step[dir].x;
+        scroll.y += pixel_step[dir].y;
+        if (scroll.x < (SLONG)leftEdge)
+            scroll.x += pitch - leftEdge;
+        else if (scroll.x >= pitch)
+            scroll.x -= pitch - leftEdge;
+        if (scroll.y < 0)
+            scroll.y += height;
+        else if (scroll.y >= height)
+            scroll.y -= height;
+        other.x = pitch - scroll.x;
+        other.y = height - scroll.y;
 
-    scroll.x += pixel_step[dir].x;
-    scroll.y += pixel_step[dir].y;
-    if (scroll.x < (SLONG)leftEdge)
-        scroll.x += pitch - leftEdge;
-    else if (scroll.x >= pitch)
-        scroll.x -= pitch - leftEdge;
-    if (scroll.y < 0)
-        scroll.y += height;
-    else if (scroll.y >= height)
-        scroll.y -= height;
-    other.x = pitch - scroll.x;
-    other.y = height - scroll.y;
-
-    switch (dir) {
-    case 0: DrawTopRow(16); DrawRightColumn(1); break;
-    case 1: DrawRightColumn(2); break;
-    case 2: DrawRightColumn(1); DrawBottomRow(16); break;
-    case 3: DrawBottomRow(32); break;
-    case 4: DrawLeftColumn(1); DrawBottomRow(16); break;
-    case 5: DrawLeftColumn(2); break;
-    case 6: DrawLeftColumn(1); DrawTopRow(16); break;
-    case 7: DrawTopRow(32); break;
+        switch (dir) {
+        case 0: DrawTopRow(16); DrawRightColumn(1); break;
+        case 1: DrawRightColumn(2); break;
+        case 2: DrawRightColumn(1); DrawBottomRow(16); break;
+        case 3: DrawBottomRow(32); break;
+        case 4: DrawLeftColumn(1); DrawBottomRow(16); break;
+        case 5: DrawLeftColumn(2); break;
+        case 6: DrawLeftColumn(1); DrawTopRow(16); break;
+        case 7: DrawTopRow(32); break;
+        }
     }
     scrollCount = 2;
     /* isoMap.topX / topY (private in IsoMapBuffer) */

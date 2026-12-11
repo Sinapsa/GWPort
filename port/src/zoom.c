@@ -360,7 +360,9 @@ extern int fx_shift_x, fx_shift_y;   /* fx.c: the picture is moved by this */
  * second. GWPORT_GLIDE=0: the plain in-between pictures (at the fraction a
  * between the last two frames). Presentation only. */
 #define HIST 8
-#define GLIDE_LAG 0.05   /* s */
+#define GLIDE_LAG 0.05    /* s */
+#define GLIDE_EASE 0.08   /* s: the speed follows ScrollHandler's this fast */
+extern float map_scroll_zoom, map_scroll_rate;   /* ER mapdisp.cpp */
 typedef struct {
     uint8_t *img;
     uint8_t snap[GUI_W * GUI_H];
@@ -573,19 +575,19 @@ static void glide_step(const PathPt *pts, int n, double a)
         gl_s = want;
         return;
     }
-    /* The speed is the average over the last 6 frame intervals, and the
-     * place the mean point of the last 6 frames moved on at it: 6 holds
-     * whole repeats of the slow and medium patterns (a step every other
-     * turn, two turns of three), so both go on evenly while the map moves
-     * in steps. The shown position goes at that speed, GLIDE_LAG behind
-     * that place, so there is always path ahead (it never waits for a
-     * frame); a gentle pull keeps it there. When the scroll starts or
-     * stops these change over the 6 frames: the ease. */
-    double v = 0, target = end;
+    /* The speed is the one ScrollHandler steps at (map_scroll_rate, canvas
+     * pixels per turn, times the turns a second), eased over GLIDE_EASE: it
+     * knows the rate, which a pattern of steps (0.44 a turn repeats every 9
+     * turns) only shows over many frames. The place is the mean point of
+     * the last 6 frames moved on at that speed. The shown position goes at
+     * the speed, GLIDE_LAG behind that place, so there is always path ahead
+     * (it never waits for a frame); a pull keeps it there. */
+    static double v_s;
+    double v_cmd = (double)map_scroll_rate * (lbFrameRateLimit ? lbFrameRateLimit : 60);
+    v_s += (v_cmd - v_s) * (dt / GLIDE_EASE < 1 ? dt / GLIDE_EASE : 1);
+    double v = v_s, target = end;
     if (arc_n >= 2) {
         int k = arc_n < 7 ? arc_n : 7;
-        double t = (double)(int64_t)(arc_t[7] - arc_t[8 - k]) / 1e9;
-        if (t > 0) v = (arc_c[7] - arc_c[8 - k]) / t;
         int m = k < 6 ? k : 6;
         double tm = 0, cm = 0;
         for (int q = 8 - m; q < 8; q++) { tm += (double)(int64_t)(arc_t[q] - arc_t[7]) / 1e9; cm += arc_c[q]; }
@@ -882,6 +884,10 @@ void zoom_before_present(void)
     v->crop_y = (float)cy;
     v->crop_w = (float)cw;
     v->crop_h = (float)ch;
+    {   /* zoomed in, the map scrolls as fast across the screen as at 1x */
+        double z = ch > 0 ? BASE_ROWS / ch : 1;
+        map_scroll_zoom = z > 1 ? (float)(1 / z) : 1.0f;
+    }
     /* the GUI layer, unless the canvas is shown 1:1 at the base scale */
     int w = (int)D32(LBD_PHYS_W), h = (int)D32(LBD_PHYS_H);
     const uint8_t *ps = (const uint8_t *)(uintptr_t)D32(LBD_PHYS_SCREEN);

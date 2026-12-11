@@ -804,7 +804,7 @@ static void draw_options(void)
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
     c = opt_row(L"Scroll speed", L"How fast the map scrolls at the screen edge and with the arrow keys. Fast is the "
-                L"original speed. + and − change it while playing.", scrolls, 3, s->scroll, 0);
+                L"original speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. + and − change it while playing.", scrolls, 3, s->scroll, 0);
     if (c >= 0) { s->scroll = c; changed(); }
 
     opt_header(L"EFFECTS");
