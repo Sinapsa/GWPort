@@ -327,6 +327,9 @@ static int wide_w = 640, wide_h = 480;   /* the largest level canvas (buffers) *
 /* zoom.c */
 int zoom_config(int *max_w, int *max_h);
 void zoom_level_canvas(int *w, int *h);
+void zoom_reset(void);
+#define IFC_OPTIONS      0x86034     /* the options screen's interface pointer */
+static int zoom_reset_pending;   /* a save was loaded: the level starts at 1x */
 void zoom_level_set(int active, int w, int h);
 int zoom_cursor_layer(void);
 void zoom_before_present(void);
@@ -463,6 +466,10 @@ uint32_t vid_interface_switch(void)
         gw_log("interface %06lx -> %06lx", (unsigned long)(D32(IFC_PULL_OUT) - g_data_base),
                (unsigned long)(in - g_data_base));
         if (ifc_wants_wide(in)) {
+            /* a level entered other than back from the options screen (a
+             * new game, the next level), or after a Load there: at 1x */
+            if (D32(IFC_PULL_OUT) != g_data_base + IFC_OPTIONS || zoom_reset_pending) zoom_reset();
+            zoom_reset_pending = 0;
             int lw = wide_w, lh = wide_h;
             zoom_level_canvas(&lw, &lh);
             set_screen_size(lw, lh);
@@ -488,7 +495,6 @@ uint32_t vid_interface_switch(void)
  * slot fields are relative to the object itself. */
 #define IFC_CURRENT      0x157e8
 #define IFC_MAIN_MENU    0x84ad8
-#define IFC_OPTIONS      0x86034     /* interface pointer */
 #define IFC_OPTIONS_THIS 0x85f04     /* the IFCOptions object (= pointer - 0x130) */
 static int autoload_slot = -1;   /* 0-based; -1 not read yet */
 static int autoload_state;       /* 0 off, 1 wait for the menu, 2 options requested, 3 done */
@@ -522,6 +528,9 @@ uint32_t vid_options_hit(uint32_t ifc);
 uint32_t vid_options_hit(uint32_t ifc)
 {
     uint32_t id = GAME_CALL(0x98ed0, ifc, ifc, 0, 0) & 0xffff;
+    /* Load on a used slot: the level comes back at 1x (vid_interface_switch) */
+    if (id == 4 && ifc == g_data_base + IFC_OPTIONS_THIS && D8(IFC_OPTIONS_THIS + 0x19 + D8(IFC_OPTIONS_THIS + 4)))
+        zoom_reset_pending = 1;
     if (autoload_state == 2 && ifc == g_data_base + IFC_OPTIONS_THIS) {
         autoload_state = 3;
         uint32_t o = IFC_OPTIONS_THIS;

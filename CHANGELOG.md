@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.46, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.47, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -39,6 +39,8 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - The minimap stays in place when you zoom.
 - Zooming keeps the centre of the screen exactly in place.
 - Fixed: a black block right of the panel.
+- Loading a save or starting a level puts the zoom back to 1×.
+- Fixed: the panel appeared only after the level had faded in.
 - Fixed: START did nothing when the launcher was opened with --launcher.
 - Fixed: zooming with the mouse wheel during a drag-select no longer cancels it; the box stays on the same part of the map.
 - Fixed: in the wide views the light ring under the ship's beam (and the death ray's) was drawn away from the beam, to the right.

@@ -85,7 +85,12 @@ static uint8_t snap[GUI_W * GUI_H], mask[GUI_W * GUI_H];
  * the map under them, so the map layer, at another scale when zoomed, never
  * shows pieces of the panel. In-between pictures keep the last frame's. */
 static uint8_t shape[GUI_W * GUI_H], region[GUI_W * GUI_H], gui_px[GUI_W * GUI_H];
-static uint8_t shape_n[GUI_W * GUI_H];   /* frames differing (not panel yet) or the same in a row (panel) */
+static uint8_t shape_n[GUI_W * GUI_H];
+/* learning frames since the shape was reset: until SHAPE_WARM, a pixel that
+ * differs from the map in this frame is panel in this frame too, so the
+ * panel is whole from a level's first frame (and fades in with it) */
+static int shape_warm;
+#define SHAPE_WARM 30   /* frames differing (not panel yet) or the same in a row (panel) */
 #define SHAPE_IN 4
 #define SHAPE_OUT 40
 static int shape_le = -1, shape_dirty, in_tween;
@@ -241,6 +246,13 @@ void zoom_level_canvas(int *w, int *h)
         *w = width_for(480);
         *h = 480;
     }
+}
+
+/* vga.c: a level is entered fresh (new game, next level, a save loaded):
+ * the zoom goes back to 1x */
+void zoom_reset(void)
+{
+    target = STEP_1X;
 }
 
 /* vga.c: the level interface is (de)activated with this canvas size */
@@ -862,6 +874,7 @@ static void panel_split(uint8_t *ps, int w)
     if (le != shape_le) {
         memset(shape, 0, sizeof shape);
         memset(shape_n, 0, sizeof shape_n);
+        shape_warm = 0;
         shape_le = le;
         shape_dirty = 1;
     }
@@ -881,6 +894,8 @@ static void panel_split(uint8_t *ps, int w)
      * half the strip at once. */
     int learn = snap_fresh;
     snap_fresh = 0;
+    if (learn && shape_warm < SHAPE_WARM) shape_warm++;
+    int warm = shape_warm < SHAPE_WARM;
     if (learn) {
         int add = 0;
         for (int y = 0; y < GUI_H; y++) {
@@ -914,7 +929,7 @@ static void panel_split(uint8_t *ps, int w)
         const uint8_t *p = ps + (size_t)y * w, *sn = snap + y * GUI_W, *r = region + y * GUI_W;
         uint8_t *m = mask + y * GUI_W;
         for (int x = 0; x < GUI_W; x++)
-            m[x] = !r[x] ? 0 : (x < le || IN_RADAR(x, y) || p[x] != sn[x]) ? 1 : 2;
+            m[x] = !r[x] ? (warm && x >= le && p[x] != sn[x]) : (x < le || IN_RADAR(x, y) || p[x] != sn[x]) ? 1 : 2;
     }
     /* the frame keeps the map where the panel sticks out (not the game's
      * WScreen: the physical screen is the port's copy of it) */
@@ -1052,10 +1067,16 @@ void zoom_before_present(void)
         return;
     }
     /* not in LbScreenSwap's call: the physical screen still holds the last
-     * picture (maybe a glided one) */
+     * picture (maybe a glided one). The panel is split only from a frame the
+     * game drew (its map was just snapshot): a present of the same frame
+     * again (the level's fade-in changes only the palette) would split the
+     * frame already split, its panel taken out, and the panel was gone until
+     * the fade ended. */
     if (!in_tween && !lbScreenSwapping) {
-        panel_split((uint8_t *)ps, w);
-        strip_fill((uint8_t *)ps, w, h);
+        if (snap_fresh) {
+            panel_split((uint8_t *)ps, w);
+            strip_fill((uint8_t *)ps, w, h);
+        }
         glide_frame((uint8_t *)ps, w, h);
     }
     v->gui_src = gui_px;
