@@ -144,7 +144,7 @@ static int save_settings(const GwSettings *s)
                "speed = %d\n"
                "; 1 = pictures wait for the display's refresh (no tearing)\n"
                "vsync = %d\n"
-               "; all, nointro (skip the intro films), none (skip every film)\n"
+               "; all, nointro (skip the intro movies), none (skip every film)\n"
                "videos = %s\n"
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
                "launcher = %d\n"
@@ -629,7 +629,7 @@ static void draw_sidebar(void)
 }
 
 static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern wide"};
-static const wchar_t *const speed_names[3] = {L"Slow 30", L"Normal 45", L"Fast 60"};
+static const wchar_t *const speed_names[3] = {L"Slow", L"Normal", L"Fast"};
 
 static void chip(float *x, float y, const wchar_t *s)
 {
@@ -667,7 +667,7 @@ static void draw_play(void)
 {
     GwSettings *s = ui.s;
     float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 600.0f);
-    /* START (round) and Continue (the newest save, without the intro films) */
+    /* START (round) and Continue (the newest save, without the intro movies) */
     if (big_button(266, 30, 128, 128, L"START", NULL, ui.st.ready, pulse)) ui.result = 1;
     wchar_t sub[64];
     int can_continue = ui.st.ready && ui.st.save_slot;
@@ -690,18 +690,18 @@ static void draw_play(void)
     chip(&cx, 196, speed_names[s->speed]);
     chip(&cx, 196, s->fullscreen ? L"Fullscreen" : L"Window");
 
-    text(cv.f_label, 266, 238, C_AMBER, L"FILMS", 0);
+    text(cv.f_label, 266, 238, C_AMBER, L"MOVIES", 0);
     static const wchar_t *const vids[3] = {L"Play all", L"Skip intro", L"Skip all"};
     int c = segments(266, 260, 452, 28, vids, 3, s->videos, 0);
     if (c >= 0) { s->videos = c; changed(); }
     static const wchar_t *const vid_help[3] = {
-        L"The Bullfrog logo, the intro and every film in the game.",
-        L"Skips the logo, intro and title films; the others still play.",
-        L"No films at all."};
+        L"The Bullfrog logo, the intro and every movie in the game.",
+        L"Skips the logo, intro and title movies; the others still play.",
+        L"No movies at all."};
     text(cv.f_small, 268, 294, C_DIM, vid_help[s->videos], 0);
 
-    text(cv.f_label, 266, 338, C_AMBER, L"THIS WINDOW", 0);
-    static const wchar_t *const show[2] = {L"Show at start", L"Start directly"};
+    text(cv.f_label, 266, 338, C_AMBER, L"LAUNCHER", 0);
+    static const wchar_t *const show[2] = {L"Show at start", L"Skip"};
     c = segments(266, 360, 452, 28, show, 2, s->show ? 0 : 1, 0);
     if (c >= 0) { s->show = c == 0; changed(); }
     text(cv.f_small, 268, 394, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
@@ -807,14 +807,14 @@ static void draw_options(void)
 
     opt_header(L"CONTROLS");
     static const wchar_t *const ctl[2] = {L"Classic", L"Modern"};
-    c = opt_row(L"Mouse", L"The mouse buttons on the map. Classic: as in 1996 (left click selects and moves, right "
+    c = opt_row(L"RTS Controls", L"The mouse buttons on the map. Classic: as in 1996 (left click selects and moves, right "
                 L"click deselects or gives an order on a thing). Modern: as in StarCraft (left click selects, "
                 L"drags a box and places buildings, a left click on the ground deselects; right click moves, "
                 L"or gives the order on a plant, a building or an enemy).", ctl, 2, s->controls, 0);
     if (c >= 0) { s->controls = c; changed(); }
 
     opt_header(L"SPEED");
-    c = opt_row(L"Game speed", L"Turns per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
+    c = opt_row(L"Game speed", L"Game ticks per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
                 L"for a quicker one. F9 changes it while playing.", speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
