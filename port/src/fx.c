@@ -519,8 +519,13 @@ static struct {
     int reuse, ox, oy;
     uint32_t *c_old, *c_new;
     uint8_t *s_old, *s_new;
+    /* each row's animation step (rt_old: of the last picture). A pass
+     * moves every second row to the new step (parity), alternating, and
+     * copies the rest: the work of a new step is spread over two pictures */
+    int *rt_old, *rt_new, parity;
 } job;
 static void effects_rows(int y0, int y1, int16_t *trow);
+#define FX_PIECE 64
 #define BAND 16
 static int16_t *worker_row[POOL_MAX];
 static int worker_row_n;
@@ -557,6 +562,7 @@ static int pool_run(int kind, int items)
 /* the picture cache (two of each: last and new) */
 static uint32_t *cache_c[2];
 static uint8_t *cache_s[2];
+static int *cache_t[2];   /* each row's animation step */
 static size_t cache_n;
 static int cache_cur, cache_valid, cache_key[8], cache_org_x, cache_org_y;
 
@@ -565,10 +571,11 @@ static int cache_alloc(int w, int h)
     size_t n = (size_t)w * h;
     if (n <= cache_n) return 1;
     for (int i = 0; i < 2; i++) {
-        free(cache_c[i]); free(cache_s[i]);
+        free(cache_c[i]); free(cache_s[i]); free(cache_t[i]);
         cache_c[i] = malloc(n * 4);
         cache_s[i] = malloc(n);
-        if (!cache_c[i] || !cache_s[i]) { cache_n = 0; cache_valid = 0; return 0; }
+        cache_t[i] = malloc((size_t)h * sizeof(int));
+        if (!cache_c[i] || !cache_s[i] || !cache_t[i]) { cache_n = 0; cache_valid = 0; return 0; }
     }
     cache_n = n;
     cache_valid = 0;
@@ -612,18 +619,22 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     /* 64 steps a second, shown 32 times a second: pictures in between can
      * be copied from the last one */
     job.tq = (int)((SDL_GetPerformanceCounter() % (freq * 4096u)) * 64u / freq) & ~1;
+    static int parity;
+    job.parity = parity ^= 1;
     if (!cache_alloc(w, h)) return;
     int org_x = base_x - fx_shift_x, org_y = base_y - fx_shift_y;
-    int key[8] = { w, h, left, (int)(uintptr_t)band, (int)lut_gen, (int)maps_gen, fx_layers | job.maps << 8, job.tq };
+    /* not in the key: the step (per row, rt_*) and the world maps' changes
+     * (newly seen coast: its rows take it up within two pictures) */
+    int key[8] = { w, h, left, (int)(uintptr_t)band, (int)lut_gen, 0, fx_layers | job.maps << 8, 0 };
     job.ox = org_x - cache_org_x;
     job.oy = org_y - cache_org_y;
     job.reuse = was_valid && !memcmp(key, cache_key, sizeof key) && abs(job.ox) < w && abs(job.oy) < h;
     memcpy(cache_key, key, sizeof key);
     cache_org_x = org_x;
     cache_org_y = org_y;
-    job.c_old = cache_c[cache_cur]; job.s_old = cache_s[cache_cur];
+    job.c_old = cache_c[cache_cur]; job.s_old = cache_s[cache_cur]; job.rt_old = cache_t[cache_cur];
     cache_cur ^= 1;
-    job.c_new = cache_c[cache_cur]; job.s_new = cache_s[cache_cur];
+    job.c_new = cache_c[cache_cur]; job.s_new = cache_s[cache_cur]; job.rt_new = cache_t[cache_cur];
     cache_valid = pool_run(JOB_ROWS, (h + BAND - 1) / BAND);
 }
 
@@ -698,9 +709,9 @@ static inline int goop_tile_at(int x, int y)
 /* rows y0..y1-1 of the job; trow is this thread's terrain row */
 /* the effects on picture row y, columns xa..xb-1 (all in the map part),
  * into crow (already lut[] of the source) */
-static void effects_span(int y, int xa, int xb, uint32_t *crow, const int16_t *trow, const MapRow *mrp)
+static void effects_span(int y, int xa, int xb, uint32_t *crow, const int16_t *trow, const MapRow *mrp, int tq)
 {
-    int w = job.w, h = job.h, maps = job.maps, tq = job.tq;
+    int w = job.w, h = job.h, maps = job.maps;
     const unsigned char *src = job.src;
     const uint32_t *lut = job.lut;
     const uint8_t *row = src + (size_t)y * w;
@@ -778,28 +789,52 @@ static void effects_rows(int y0, int y1, int16_t *trow)
         uint32_t *crow = job.c_new + (size_t)y * w;
         int x0 = (band && y >= PANEL_ROWS) ? 0 : left;
         for (int x = 0; x < w; x++) crow[x] = lut[row[x]];
-        /* the part copied from the last picture: a .. b-1 */
-        int a = x0, b = x0;
-        if (job.reuse) {
-            int sy = y + job.oy;
-            if (sy >= 0 && sy < h) {
-                int px0 = (band && sy >= PANEL_ROWS) ? 0 : left;
-                int aa = x0 > px0 - job.ox ? x0 : px0 - job.ox, bb = w - job.ox < w ? w - job.ox : w;
-                if (aa < 0) aa = 0;
-                if (bb - aa >= 32 && !memcmp(row + aa, job.s_old + (size_t)sy * w + aa + job.ox, (size_t)(bb - aa))) {
-                    memcpy(crow + aa, job.c_old + (size_t)sy * w + aa + job.ox, (size_t)(bb - aa) * 4);
-                    a = aa;
-                    b = bb;
-                }
-            }
+        /* pieces of FX_PIECE pixels that are unchanged since the last
+         * picture (with the scroll offset) are copied from it; the rest is
+         * worked out. A moving unit only costs its own pieces. */
+        int sy = y + job.oy, px0 = 0, can = 0, tq = job.tq;
+        if (job.reuse && sy >= 0 && sy < h && ((y ^ job.parity) & 1) && job.rt_old[sy] != job.tq) {
+            /* this row's turn is next picture: it keeps its step */
+            tq = job.rt_old[sy];
         }
-        if (a > x0 || b < w) {
-            MapRow mr = { 0 };
-            int wyp = base_y + y - fx_shift_y;
-            if (job.maps) maprow_set(&mr, wyp);
-            terrain_row(y, trow, w);
-            if (a > x0) effects_span(y, x0, a, crow, trow, &mr);
-            if (b < w) effects_span(y, b > x0 ? b : x0, w, crow, trow, &mr);
+        if (job.reuse && sy >= 0 && sy < h && job.rt_old[sy] == tq) {
+            px0 = (band && sy >= PANEL_ROWS) ? 0 : left;
+            can = 1;
+        }
+        job.rt_new[y] = tq;
+        int lo = x0, hi = w;   /* the copyable window in this row */
+        if (can) {
+            if (lo < px0 - job.ox) lo = px0 - job.ox;
+            if (hi > w - job.ox) hi = w - job.ox;
+            if (lo < 0) lo = 0;
+            if (hi - lo < 32) can = 0;
+        }
+        MapRow mr = { 0 };
+        int prepared = 0, run = x0;   /* run: start of the span still to work out */
+        const uint8_t *orow = can ? job.s_old + (size_t)sy * w + job.ox : NULL;
+        const uint32_t *ocrow = can ? job.c_old + (size_t)sy * w + job.ox : NULL;
+        for (int xa = can ? lo : w; xa < hi; xa += FX_PIECE) {
+            int xb = xa + FX_PIECE < hi ? xa + FX_PIECE : hi;
+            if (memcmp(row + xa, orow + xa, (size_t)(xb - xa))) continue;
+            if (xa > run) {
+                if (!prepared) {
+                    int wyp = base_y + y - fx_shift_y;
+                    if (job.maps) maprow_set(&mr, wyp);
+                    terrain_row(y, trow, w);
+                    prepared = 1;
+                }
+                effects_span(y, run, xa, crow, trow, &mr, tq);
+            }
+            memcpy(crow + xa, ocrow + xa, (size_t)(xb - xa) * 4);
+            run = xb;
+        }
+        if (run < w) {
+            if (!prepared) {
+                int wyp = base_y + y - fx_shift_y;
+                if (job.maps) maprow_set(&mr, wyp);
+                terrain_row(y, trow, w);
+            }
+            effects_span(y, run, w, crow, trow, &mr, tq);
         }
         memcpy(out, crow, (size_t)w * 4);
         memcpy(job.s_new + (size_t)y * w, row, (size_t)w);
@@ -813,6 +848,7 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
     effects_run(dst, dst_pitch, src, w, h, lut);
     double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     fx_cost_ms += (ms - fx_cost_ms) * 0.05;
+
     if (ms > fx_max_ms) fx_max_ms = ms;
     if (ms > 8.0) fx_slow_n++;
     fx_n++;
@@ -823,6 +859,7 @@ double fx_max_take(void);
 double fx_max_take(void) { double m = fx_max_ms; fx_max_ms = 0; return m; }
 int fx_slow_take(int *all);
 int fx_slow_take(int *all) { int n = fx_slow_n; *all = fx_n; fx_slow_n = fx_n = 0; return n; }
+
 
 /* The three groups the launcher and the numpad keys switch: water ripples
  * (ripples and glints), shore waves (foam and its noise), GOOP shine.
