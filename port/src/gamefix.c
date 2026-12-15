@@ -141,6 +141,35 @@ int gamefix_own_row(uint32_t list)
     return spec && spec[0x16] == 1;
 }
 
+/* TopoMorpher (data 0x198ef: 25 TopoGrids of 176 bytes, the terrain morphs
+ * of craters and flattening; timer +0xc = -1 when free) keeps their count
+ * in a byte at +0x1130 (data 0x1aa1f). The job aborts (0x2f227, 0x3083c)
+ * and AbortTopoGrid (0x35aa0) free a grid and count it down without
+ * checking that it was still running: one that had already finished (its
+ * update, 0x53baa, counted it down) is counted twice. The byte wraps to
+ * 255; Create then refuses every new grid, and the update (0x53b60) walks
+ * that many records - past the 25, through the map grid (data 0x1af86),
+ * whose bytes it takes for running morphs: the heights are rewritten
+ * every turn into spikes, and the game slows down (a user's save, slot 3,
+ * count 215). Wrapped 0x53b60 (eax = the morpher): recount the running
+ * grids first. That also stops it in a save that already has it. */
+#define TOPO_COUNT 25
+#define TOPO_SIZE 176
+static void *orig_topo_update;
+uint32_t gamefix_topo_update(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t gamefix_topo_update(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint8_t *m = (uint8_t *)(uintptr_t)a;
+    int n = 0;
+    for (int i = 0; i < TOPO_COUNT; i++) n += *(int16_t *)(m + TOPO_SIZE * i + 0xc) != -1;
+    if (m[0x1130] != n) {
+        static int told;
+        if (told++ < 5) gw_log("gamefix: terrain morph count was %d, %d running", m[0x1130], n);
+        m[0x1130] = (uint8_t)n;
+    }
+    return wc_call(orig_topo_update, a, d, b, c);
+}
+
 void gamefix_install(void);
 void gamefix_install(void)
 {
@@ -178,4 +207,7 @@ void gamefix_install(void)
     static const uint8_t lb[] = {0x53, 0x51, 0x52, 0x8b, 0x10};   /* push ebx, ecx, edx; mov (eax), edx */
     orig_list_setup = hook_wrap(0xf660, wct_gamefix_list_setup, sizeof ls, ls, sizeof ls);
     orig_list_busy = hook_wrap(0xfb10, wct_gamefix_list_busy, sizeof lb, lb, sizeof lb);
+    extern char wct_gamefix_topo_update[];
+    static const uint8_t tu[] = {0x53, 0x51, 0x52, 0x83, 0xec, 0x04};   /* push ebx, ecx, edx; sub $4, esp */
+    orig_topo_update = hook_wrap(0x53b60, wct_gamefix_topo_update, sizeof tu, tu, sizeof tu);
 }

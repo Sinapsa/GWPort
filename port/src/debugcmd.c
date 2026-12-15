@@ -579,6 +579,57 @@ static void cmd_clear(const char *owner)
         n[T_BLD], pl >= 0 ? " (that player's)" : " (your specialists spared)");
 }
 
+/* gridwatch: the map's heights (GridTile +2, s16; gw_grid at data 0x1af86,
+ * 14 bytes x 128 x 128). Good maps stay under 10000; slot 3's broken map
+ * reaches 30000. Checked every poll; logs the first turn over the limit. */
+static int gridwatch, gridwatch_hit;
+static uint32_t gridwatch_turn;
+static void grid_scan(int *mx, int *at)
+{
+    *mx = -32768; *at = -1;
+    for (int i = 0; i < 16384; i++) {
+        int a = (int16_t)D16(0x1af86 + 14 * (uint32_t)i + 2);
+        if (a > *mx) { *mx = a; *at = i; }
+    }
+}
+/* gridspy: which code writes the map grid (trap.c write sampling: the
+ * grid's pages are made read-only at every poll; the first write to a page
+ * records the writer and its call chain). `gridspy off` logs them. */
+static int gridspy;
+void trap_watch_arm(void *base, uint32_t len);
+void trap_watch_stop(void);
+static void gridwatch_poll(void)
+{
+    if (gridspy && in_level()) trap_watch_arm(DPTR(0x1af86), 14 * 16384);
+    if (!gridwatch || !in_level()) return;
+    int mx, at;
+    grid_scan(&mx, &at);
+    uint32_t t = D32(TURN);
+    if (!gridwatch_hit && mx > 12000) {
+        gridwatch_hit = 1;
+        uint8_t *p = (uint8_t *)DPTR(0x1af86 + 14 * (uint32_t)at);
+        out("gridwatch: height %d at tile %d,%d on turn %lu (last good check turn %lu); tile %02x %02x %02x %02x %02x %02x",
+            mx, at % 128, at / 128, (unsigned long)t, (unsigned long)gridwatch_turn, p[0], p[1], p[2], p[3], p[4], p[5]);
+    }
+    if (!gridwatch_hit) gridwatch_turn = t;
+    static uint32_t last;
+    if (t / 1000 != last / 1000) out("gridwatch: turn %lu, highest %d", (unsigned long)t, mx);
+    last = t;
+}
+
+static void cmd_turbo(int on)
+{
+    extern unsigned int lbFrameRateLimit;
+    static unsigned base; static uint8_t target;
+    if (on && !base) {
+        base = lbFrameRateLimit ? lbFrameRateLimit : 60; target = D8(0x174a3);
+        lbFrameRateLimit = 1000; D8(0x174a3) = 250;
+    } else if (!on && base) {
+        lbFrameRateLimit = base; D8(0x174a3) = target; base = 0;
+    }
+    out("turbo %s", on ? "on (as fast as it goes)" : "off");
+}
+
 static void help(void)
 {
     out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options");
@@ -670,6 +721,16 @@ static void run(char *line)
         out("pclick: %s at %s,%s", r ? "right" : "left", a[1], a[2]);
     } else if (!_stricmp(a[0], "kill") && k >= 0 && n >= 3) {
         cmd_kill(k, a[2], n > 3 ? a[3] : NULL);
+    } else if (!_stricmp(a[0], "gridwatch")) {
+        gridwatch = 1; gridwatch_hit = 0;
+        int mx, at; grid_scan(&mx, &at);
+        out("gridwatch: on; highest height now %d", mx);
+    } else if (!_stricmp(a[0], "gridspy")) {
+        gridspy = n < 2 || _stricmp(a[1], "off");
+        if (!gridspy) trap_watch_stop();
+        out("gridspy %s", gridspy ? "on" : "off (writers logged as watch:)");
+    } else if (!_stricmp(a[0], "turbo")) {
+        cmd_turbo(n < 2 || _stricmp(a[1], "off"));
     } else if (!_stricmp(a[0], "clear")) {
         cmd_clear(n > 1 ? a[1] : NULL);
     } else if (!_stricmp(a[0], "select") && k == T_SPEC && n >= 3) {
@@ -810,6 +871,7 @@ void debugcmd_poll(void)
         rel_at = 0;
     }
     watch_screen();
+    gridwatch_poll();
     if (zoom_left && SDL_GetTicks() >= zoom_at) {
         int d = zoom_left > 0 ? 1 : -1;
         if (lbMouseWheel) lbMouseWheel((float)d);

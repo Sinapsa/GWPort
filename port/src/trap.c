@@ -258,7 +258,9 @@ static int emulate_bda_read(CONTEXT *c, uint32_t addr)
  * every frame samples which code writes the buffer. */
 #define WATCH_MAX 256
 static uintptr_t watch_lo, watch_hi;
-static struct { uint32_t eip, ret, count, chain[8]; } watch_hits[WATCH_MAX];
+static uintptr_t watch_exact_lo, watch_exact_hi;   /* 0 = count every write in the pages */
+static struct { uint32_t eip, ret, count, chain[8], fields; } watch_hits[WATCH_MAX];
+static uint32_t watch_stride;   /* >0: also record (address - base) % stride per writer */
 static int watch_nhits;
 
 void trap_watch_arm(void *base, uint32_t len)
@@ -267,6 +269,9 @@ void trap_watch_arm(void *base, uint32_t len)
     DWORD old;
     watch_lo = lo;
     watch_hi = hi;
+    watch_exact_lo = (uintptr_t)base;
+    watch_exact_hi = (uintptr_t)base + len;
+    watch_stride = 14;
     if (!VirtualProtect((void *)lo, hi - lo, PAGE_READONLY, &old))
         gw_log("watch: protect %08lx-%08lx failed (%lu)", (unsigned long)lo, (unsigned long)hi, GetLastError());
 }
@@ -277,8 +282,8 @@ void trap_watch_stop(void)
     if (watch_hi) VirtualProtect((void *)watch_lo, watch_hi - watch_lo, PAGE_READWRITE, &old);
     watch_lo = watch_hi = 0;
     for (int i = 0; i < watch_nhits; i++)
-        gw_log("watch: writer %06lx x%lu, stack %06lx %06lx %06lx %06lx %06lx %06lx %06lx %06lx",
-               (unsigned long)watch_hits[i].eip, (unsigned long)watch_hits[i].count,
+        gw_log("watch: writer %06lx fields %04lx x%lu, stack %06lx %06lx %06lx %06lx %06lx %06lx %06lx %06lx",
+               (unsigned long)watch_hits[i].eip, (unsigned long)watch_hits[i].fields, (unsigned long)watch_hits[i].count,
                (unsigned long)watch_hits[i].chain[0], (unsigned long)watch_hits[i].chain[1],
                (unsigned long)watch_hits[i].chain[2], (unsigned long)watch_hits[i].chain[3],
                (unsigned long)watch_hits[i].chain[4], (unsigned long)watch_hits[i].chain[5],
@@ -290,6 +295,12 @@ extern uint8_t gw_image[];
 static int watch_fault(CONTEXT *c, uintptr_t addr)
 {
     if (addr < watch_lo || addr >= watch_hi) return 0;
+    if (addr < watch_exact_lo || addr >= watch_exact_hi) {
+        /* a neighbour on the same page: let it through, unwatched until re-armed */
+        DWORD o;
+        VirtualProtect((void *)(addr & ~(uintptr_t)4095), 4096, PAGE_READWRITE, &o);
+        return 1;
+    }
     uint32_t eip = c->Eip - (uint32_t)(uintptr_t)gw_image;
     uint32_t ret = *(uint32_t *)(uintptr_t)c->Esp - (uint32_t)(uintptr_t)gw_image;
     int i;
@@ -316,7 +327,10 @@ static int watch_fault(CONTEXT *c, uintptr_t addr)
             watch_hits[i].chain[found++] = off;
         }
     }
-    if (i < watch_nhits) watch_hits[i].count++;
+    if (i < watch_nhits) {
+        watch_hits[i].count++;
+        if (watch_stride) watch_hits[i].fields |= 1u << ((addr - watch_exact_lo) % watch_stride);
+    }
     DWORD old;
     BOOL ok = VirtualProtect((void *)(addr & ~(uintptr_t)4095), 4096, PAGE_READWRITE, &old);
     (void)ok;
