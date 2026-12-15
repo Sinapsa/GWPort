@@ -258,6 +258,35 @@ _map_stub_draw_sel:                     /* StaticSetZones, md+0x37 thing */
         movswl  0x11d1(%ebp), %edx
         add     _map_strip_dx, %edx
         jmp     *0x24(%ecx)
+
+/* The map sprite pool (MapDisplay::bucketThings, 256 x 10 bytes at md+0x3b)
+ * moved to map_pool (mapsprites.c). The md-relative base is a short
+ * displacement in each place, so these replace it together with the
+ * instructions around it (called; esp is 4 lower than in the original). */
+        .globl  _map_pool_a
+_map_pool_a:                            /* lea 0x3b(edx),esi; mov bx,0x11bb(edx) */
+        mov     %bx, 0x11bb(%edx)
+        mov     _map_pool, %esi
+        ret
+        .globl  _map_pool_b
+_map_pool_b:                            /* mov 8(esp),ecx; mov 0x14(esp),eax; add $0x3b,ecx */
+        mov     0x18(%esp), %eax
+        mov     _map_pool, %ecx
+        ret
+        .globl  _map_pool_c
+_map_pool_c:                            /* mov 8(esp),eax; add $0x3b,eax */
+        mov     _map_pool, %eax
+        ret
+        .globl  _map_pool_d
+_map_pool_d:                            /* lea 0x3b(ebp),eax; mov eax,0xc(esp) */
+        mov     _map_pool, %eax
+        mov     %eax, 0x10(%esp)
+        ret
+        .globl  _map_pool_e
+_map_pool_e:                            /* mov esi,eax; add $0x3b,eax; mov eax,(esp) */
+        mov     _map_pool, %eax
+        mov     %eax, 4(%esp)
+        ret
         WC_THUNK vid_blit0, 4
         WC_THUNK vid_blit1, 4
         WC_THUNK vid_blit2, 4

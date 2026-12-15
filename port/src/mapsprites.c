@@ -314,6 +314,34 @@ void map_sprites_resize(int width, int height)
     sized_h = buckets;
 }
 
+/* MapDisplay::bucketThings: PutThingInBucket takes one 10-byte entry per
+ * thing in view from a pool of 256 at md+0x3b (count at +0x11bb, limit
+ * 0x100 at 0x68b55) and drops the rest. On a big canvas (0.5x zoom) there
+ * are more plants than that, so about half of them were not drawn, and
+ * which ones changed as the view scrolled. The pool moves here: the
+ * entries link by 16-bit index (-1 = none), so only its base and the limit
+ * change. Same sites as GWRecomp's draw-list pool. */
+#define MAP_POOL_MAX 8192
+static uint8_t map_pool_mem[MAP_POOL_MAX * 10];
+uint32_t map_pool;
+
+static void map_pool_install(void)
+{
+    extern char map_pool_a[], map_pool_b[], map_pool_c[], map_pool_d[], map_pool_e[];
+    map_pool = (uint32_t)(uintptr_t)map_pool_mem;
+    patch32(0x68b56, 0x100, MAP_POOL_MAX);
+    static const uint8_t a[] = {0x8d, 0x72, 0x3b, 0x66, 0x89, 0x9a, 0xbb, 0x11, 0x00, 0x00};
+    patch_call(0x68bfc, map_pool_a, a, sizeof a);
+    static const uint8_t b[] = {0x8b, 0x4c, 0x24, 0x08, 0x8b, 0x44, 0x24, 0x14, 0x83, 0xc1, 0x3b};
+    patch_call(0x68c5c, map_pool_b, b, sizeof b);
+    static const uint8_t c[] = {0x8b, 0x44, 0x24, 0x08, 0x83, 0xc0, 0x3b};
+    patch_call(0x68ccc, map_pool_c, c, sizeof c);
+    static const uint8_t d[] = {0x8d, 0x45, 0x3b, 0x89, 0x44, 0x24, 0x0c};
+    patch_call(0x691a6, map_pool_d, d, sizeof d);
+    static const uint8_t e[] = {0x89, 0xf0, 0x83, 0xc0, 0x3b, 0x89, 0x04, 0x24};
+    patch_call(0x69373, map_pool_e, e, sizeof e);
+}
+
 void map_sprites_install(int width, int height)
 {
     refresh_hr_relocate();
@@ -324,6 +352,7 @@ void map_sprites_install(int width, int height)
     if (buckets > MAX_BUCKETS)
         gw_fatal("map sprites: screen height %d over %d", height, MAX_BUCKETS);
     uint32_t md = g_data_base + MAP_DISPLAY;
+    map_pool_install();
 
     /* md-relative displacements of buckets[]: PutThingInBucket (5),
      * StaticSetZones and DrawMapSprites (start of their walk) */
