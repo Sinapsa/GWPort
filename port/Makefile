@@ -104,8 +104,11 @@ DISTDIR := ../dist/GWPort
 
 dist:
 	$(MAKE) DIST=1 all
+	# keep the settings (gwport.ini) of the dist folder across the rebuild
+	-cp $(DISTDIR)/gwport.ini ../build-dist/gwport.ini.keep 2>/dev/null
 	rm -rf $(DISTDIR)
 	mkdir -p $(DISTDIR)
+	-mv ../build-dist/gwport.ini.keep $(DISTDIR)/gwport.ini 2>/dev/null
 	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
 	cp dist-README.txt $(DISTDIR)/README.txt
 	cp ../CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
