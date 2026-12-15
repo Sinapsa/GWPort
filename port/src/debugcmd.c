@@ -514,6 +514,25 @@ static void cmd_list(void)
         (int16_t)D16(PLANT_NUM), (int16_t)D16(0x19685), (int16_t)D16(0x1af7c));
 }
 
+/* panel: the side panel's order list (data 0x8595f): +0 PlSpec, +4 mode
+ * (0 buildings, 1 plants, 2 ranger), +6 + mode scroll (first row shown, 4
+ * rows), +9 + mode picked row, +0xc + i item, +0x2c + i disabled, +0x4c
+ * count, +0x4e slide position, +0x50 bit 0 placement armed; the list
+ * gadget's flags (0x69f0) bit 0 = locked (busy specialist) */
+static void cmd_panel(void)
+{
+    if (!in_level()) { out("panel: not in a level"); return; }
+    const uint8_t *l = (const uint8_t *)DPTR(0x8595f);
+    int mode = (int8_t)l[4], cnt = l[0x4c];
+    uint32_t pls = *(const uint32_t *)l;
+    out("panel list: mode %d, count %d, scroll %d, picked %d, armed %d, locked %d, slide %d/%d, specialist %s",
+        mode, cnt, mode >= 0 && mode < 3 ? l[6 + mode] : -1, mode >= 0 && mode < 3 ? (int8_t)l[9 + mode] : -1,
+        l[0x50] & 1, D8(0x69f0) & 1, (int8_t)l[0x4e], (int8_t)l[0x4f], pls ? "set" : "none");
+    for (int i = 0; i < cnt && i < 32; i++)
+        out("  row %d: item %d %s%s", i, l[0xc + i], mode == 0 ? txt(TXT_BUILDING, l[0xc + i], 42) : "",
+            l[0x2c + i] ? " (disabled)" : "");
+}
+
 /* kill: through the game's own death paths, so it runs its normal death
  * (animation, references, counters):
  *  specialist: Damage, vtable +0x23 slot +0x34 (eax thing, edx amount, ebx 0)
@@ -665,6 +684,7 @@ static void run(char *line)
     if (!_stricmp(a[0], "help")) help();
     else if (!_stricmp(a[0], "settings")) debugcmd_settings();
     else if (!_stricmp(a[0], "list")) cmd_list();
+    else if (!_stricmp(a[0], "panel")) cmd_panel();
     else if (!_stricmp(a[0], "wait")) out("wait: %s reached", n > 1 ? a[1] : "?");
     else if (!_stricmp(a[0], "save") && n >= 2) cmd_save(atoi(a[1]), rest);
     else if (!_stricmp(a[0], "load") && n >= 2) {

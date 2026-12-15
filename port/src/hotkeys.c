@@ -120,8 +120,11 @@ static unsigned turbo_base;   /* the speed under the turbo; 0 = no turbo */
 static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 #define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
 
+int buildkeys_key(int sc, int down);
+void buildkeys_poll(void);
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
+    if (!repeat && buildkeys_key(sc, down)) return 1;   /* building shortcuts (buildkeys.c) */
     int pb = wasd_on ? pan_bit(sc) : 0;
     if (pb && !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
         if (down) pan_held |= (unsigned)pb;
@@ -208,6 +211,7 @@ void hotkeys_poll(void)
     }
     if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
     if (wasd_on) pan_update();
+    buildkeys_poll();
 }
 
 /* before every present: the overlay text */
