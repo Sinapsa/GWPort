@@ -285,6 +285,36 @@ static void refresh_hr_relocate(void)
 /* The values above that depend on the screen height, as last patched */
 static int sized_w, sized_h;
 
+/* MapDisplay::CentreOn (0x68810), used by the specialist keys (a number
+ * twice), the radar and the messages: the camera tile (win) becomes the
+ * target tile minus (12 + h, 2 + h), h = the ground height in tiles. One
+ * win.x step moves the view by (32, 16) px and one win.y step by (-32, 16),
+ * so (12, 2) puts the target at pixel (320, 224) of the view: the middle of
+ * 640 x 480. On a bigger canvas the target ended up above and to the left of
+ * the middle. The two constants (imm8 at 0x6883d and 0x6884b) become the
+ * whole-tile steps that come nearest to the canvas middle. */
+static uint8_t centre_a = 12, centre_b = 2;
+
+static void centre_patch(int width, int height)
+{
+    double dx = width / 2.0 - 320, dy = height / 2.0 - 240;
+    int best_a = 12, best_b = 2;
+    double best = 1e30;
+    double fa = 12 + (dx / 32 + dy / 16) / 2, fb = 2 + (dy / 16 - dx / 32) / 2;
+    for (int a = (int)fa - 1; a <= (int)fa + 2; a++)
+        for (int b = (int)fb - 2; b <= (int)fb + 2; b++) {
+            double ex = (a - 12) * 32.0 - (b - 2) * 32.0 - dx;
+            double ey = (a - 12) * 16.0 + (b - 2) * 16.0 - dy;
+            double e = ex * ex + ey * ey;
+            if (e < best) { best = e; best_a = a; best_b = b; }
+        }
+    uint8_t *pa = (uint8_t *)CODE(0x6883d), *pb = (uint8_t *)CODE(0x6884b);
+    if (*pa != centre_a || *pb != centre_b || pa[-2] != 0x80 || pb[-1] != 0x04)
+        gw_fatal("map sprites: CentreOn code at 0x6883b differs - wrong GW.EXE version?");
+    *pa = centre_a = (uint8_t)best_a;
+    *pb = centre_b = (uint8_t)best_b;
+}
+
 /* The level canvas changed size (map zoom). A thing below the screen goes
  * into the last bucket with yDev = sy - H (H = the current screen height)
  * and is drawn at that bucket's row + yDev: with the bucket still at the
@@ -300,6 +330,7 @@ void map_sprites_resize(int width, int height)
         buckets = MAX_BUCKETS;
     if (buckets == sized_h && width == sized_w)
         return;
+    centre_patch(width, height);
     uint32_t md = g_data_base + MAP_DISPLAY;
     static const uint32_t end_sites[] = {0x691af, 0x6937e};
     for (unsigned i = 0; i < sizeof end_sites / sizeof end_sites[0]; i++)
@@ -353,6 +384,7 @@ void map_sprites_install(int width, int height)
         gw_fatal("map sprites: screen height %d over %d", height, MAX_BUCKETS);
     uint32_t md = g_data_base + MAP_DISPLAY;
     map_pool_install();
+    centre_patch(width, height);
 
     /* md-relative displacements of buckets[]: PutThingInBucket (5),
      * StaticSetZones and DrawMapSprites (start of their walk) */
