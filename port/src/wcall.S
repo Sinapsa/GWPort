@@ -23,3 +23,26 @@ _wc_call:
         pop     %ebx
         pop     %ebp
         ret
+
+/* uint32_t wc_call5(void *fn, eax, edx, ebx, ecx, uint32_t stack1);
+ * As wc_call with a fifth argument on the stack; the Watcom callee pops it
+ * (ret $4). */
+        .globl  _wc_call5
+_wc_call5:
+        push    %ebp
+        push    %ebx
+        push    %esi
+        push    %edi
+        mov     20(%esp), %esi      /* fn  */
+        mov     24(%esp), %eax
+        mov     28(%esp), %edx
+        mov     32(%esp), %ebx
+        mov     36(%esp), %ecx
+        pushl   40(%esp)
+        cld
+        call    *%esi
+        pop     %edi
+        pop     %esi
+        pop     %ebx
+        pop     %ebp
+        ret

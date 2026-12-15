@@ -339,6 +339,8 @@ void LbInputPoll(void)
     vid_autoload_poll();
     extern void hotkeys_poll(void);
     hotkeys_poll();
+    extern void debugcmd_poll(void);
+    debugcmd_poll();
     modern_poll();
 }
 

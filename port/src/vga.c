@@ -522,6 +522,17 @@ uint32_t vid_interface_switch(void)
 static int autoload_slot = -1;   /* 0-based; -1 not read yet */
 static int autoload_state;       /* 0 off, 1 wait for the menu, 2 options requested, 3 done */
 
+#define IFC_LEVEL_PTR    0x85e9a
+
+/* The debug command `load N` (debugcmd.c): the same path, from the main
+ * menu or from a level. */
+void vid_autoload_request(int slot);
+void vid_autoload_request(int slot)
+{
+    autoload_slot = slot;
+    autoload_state = 1;
+}
+
 void vid_autoload_poll(void);
 void vid_autoload_poll(void)
 {
@@ -533,12 +544,13 @@ void vid_autoload_poll(void)
         if (e && !autoload_state) gw_log("autoload: GWPORT_LOAD=%s is not a slot 1..8", e);
         if (autoload_slot < 0) autoload_slot = -2;
     }
-    if (autoload_state != 1 || D32(IFC_CURRENT) != g_data_base + IFC_MAIN_MENU || D32(IFC_PLUG_IN))
+    if (autoload_state != 1 || D32(IFC_PLUG_IN) ||
+        (D32(IFC_CURRENT) != g_data_base + IFC_MAIN_MENU && D32(IFC_CURRENT) != g_data_base + IFC_LEVEL_PTR))
         return;
     D32(IFC_PULL_OUT) = D32(IFC_CURRENT);
     D32(IFC_PLUG_IN) = g_data_base + IFC_OPTIONS;
     autoload_state = 2;
-    gw_log("autoload: main menu up, opening options for slot %d", autoload_slot + 1);
+    gw_log("autoload: menu or level up, opening options for slot %d", autoload_slot + 1);
 }
 
 /* ESC closes the options screen like its OK button (gadget 9, which goes
@@ -561,6 +573,7 @@ uint32_t vid_options_hit(uint32_t ifc)
             gw_log("autoload: save slot %d is empty", autoload_slot + 1);
         } else {
             D8(o + 4) = (uint8_t)autoload_slot;
+            zoom_reset_pending = 1;   /* as the Load button: the level comes back at 1x */
             gw_log("autoload: loading save slot %d", autoload_slot + 1);
             return 4;   /* the Load button */
         }

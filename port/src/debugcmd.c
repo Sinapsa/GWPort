@@ -1,0 +1,777 @@
+/* Debug commands for testing without the mouse.
+ *
+ * Sources (both may be used at once):
+ *   GWPORT_CMDS="ms:command;+ms:command;..."  run each command once the game
+ *       has run ms milliseconds (the clock of GWPORT_KEYS and GWPORT_SHOTS;
+ *       separator ';'); "+ms" = ms after the previous step, and the step
+ *       "wait level|menu|options" holds the script until that screen is up
+ *       (level: until its turns run). E.g. GWPORT_LOAD=4 with
+ *       "0:wait level;+500:centre spec 3;+1000:save 7 TEST".
+ * Screen changes are logged ("screen: menu -> options at 5123 ms", "screen:
+ * level running at ...") on the same clock.
+ *   gwcmd.txt in the game folder: read and deleted every 200 ms; one command
+ *       per line, run at once. Lets a running game be driven from outside.
+ * Every command and its result goes to gwport.log with the prefix "cmd".
+ * The settings the game runs with are logged at startup (debugcmd_settings).
+ *
+ * Commands (indices as in `dump`; X Y are map tiles, fractions allowed):
+ *   help                         list the commands
+ *   settings                     log the effective options again
+ *   save N [name]                save to slot N (1..8) at once (in a level)
+ *   load N                       load slot N (from the main menu or a level)
+ *   level N                      on the mission screen: pick level N (1..)
+ *   dump spec|creature|plant     list the things with their fields
+ *   set spec|creature|plant I FIELD V   change one field (see `fields`)
+ *   fill spec|creature I         strength / health / energy / seeds to max
+ *   spawn plant|creature SPECIES X Y [OWNER]   create one at a map tile
+ *   list                         the specialists of every player (yours with
+ *                                their number key and panel circle), counts
+ *                                and names of creatures, plants, buildings,
+ *                                events, drones, ethereals; the selection
+ *   select spec I                select a specialist (key, or a click)
+ *   pclick X Y [r]               click the side panel or a menu at its own
+ *                                640x480 coordinates (no map margin)
+ *   peek ADDR [N] / strs ADDR N  data bytes / a table of string pointers
+ *   centre X Y | centre spec|creature|plant I   move the view there
+ *   click X Y [r] | click spec|creature|plant I [r]   click a map tile or a
+ *                                thing on screen (r = right button)
+ *   scroll DX DY | scroll left|right|up|down [N]   move the view by whole
+ *                                tiles (left/right: 64 px a step, up/down 32)
+ *   zoom N                       turn the mouse wheel N notches (+ = in;
+ *                                from 1x, -5 = 0.5x)
+ *   key HEX [ms]                 press a set-1 scancode (held ms, def. 120)
+ *   wait level|menu|options      (scripts) hold until that screen is up
+ *   cheat on|off                 the game's cheat mode (SALMONAXE)
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+
+#include "game.h"
+#include "trap.h"
+
+void LbInputKey(unsigned int set1_code, unsigned char pressed, unsigned char ascii);
+void LbInputMouseMove(long x, long y);
+void LbInputMouseButton(int button, unsigned char pressed);
+uint32_t wc_call5(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s1);
+void vid_autoload_request(int slot);
+uint64_t SDL_GetTicks(void);
+extern void (*lbMouseWheel)(float dy);
+
+/* game data (data object offsets) */
+#define IFC_CURRENT   0x157e8
+#define IFC_LEVEL     0x85e9a
+#define IFC_MAIN_MENU 0x84ad8
+#define IFC_OPTIONS   0x86034
+#define OPTIONS_OBJ   0x85f04     /* IFCOptions: +0x19 slot used, +0x21 + 32 * slot names */
+#define GAME_OBJ      0x17a28     /* BioGame; +4 = the game's name */
+#define PATH_BUF_PTR  0x14ca8     /* -> path buffer */
+#define HD_PATH       0x174b1
+#define TURN          0x17472
+#define CUR_PLAYER    0x17431
+#define PLAYERS       0x17a3c
+#define PLAYER_SIZE   0x70d
+#define PLAYER_LEVEL  0x6e7       /* s8: level - 1 */
+#define RUN_FLAGS_1   0x17661     /* bit 0x10: cheat mode */
+#define SELECTED      0x17434     /* Thing *: the selection (0 = none) */
+#define PLS_GADGETS   0x65b8      /* planetside gadget table (MyGadget, 40 bytes) */
+#define MAP_DISPLAY   0x6cd70
+#define MD_LEFT_EDGE  0x6cd8d
+
+#define SPEC_TABLE    0x622d6
+#define SPEC_SIZE     200
+#define SPEC_COUNT    20
+#define CRE_TABLE     0x52f86
+#define CRE_SIZE      124
+#define CRE_COUNT     300
+#define PLANT_TABLE   0x5c0d6
+#define PLANT_SIZE    49
+#define PLANT_COUNT   512
+#define PLANT_NUM     0x1af7a     /* s16: plants alive; Plant::Create refuses at 512 */
+
+#define F_SAVE        0x4c350     /* BioGame save (eax = game, edx = path, bl = 0) */
+#define F_PATH        0x944d0     /* put the folder (edx) in front of the name (eax) */
+#define F_PLANT_NEW   0x46b60     /* Plant::Create(owner, species, XY) */
+#define F_CRE_NEW     0x36c90     /* Creature::Create(owner, species, XY, cl, parent) */
+#define F_CENTRE      0x68810     /* MapDisplay::CentreOn(md, XY) */
+#define F_PROJECT     0x55630     /* map XY -> view-relative screen x, y */
+#define F_FORCE_REDRAW 0x69d00    /* MapDisplay::ForceRedraw(md) */
+#define ENGINE_BASE_X 0x84aac
+#define ENGINE_BASE_Y 0x84ab0
+
+enum { T_SPEC, T_CRE, T_PLANT };
+/* ttype (Thing +6): 1 creature, 2 plant, 3 specialist, 4 building, 5 effect,
+ * 6 event, 7 drone, 8 ethereal; 0 = a free entry */
+static const struct { const char *name; uint32_t table, size; int count, ttype; } kinds[] = {
+    {"spec", SPEC_TABLE, SPEC_SIZE, SPEC_COUNT, 3},
+    {"creature", CRE_TABLE, CRE_SIZE, CRE_COUNT, 1},
+    {"plant", PLANT_TABLE, PLANT_SIZE, PLANT_COUNT, 2},
+};
+
+/* settable fields: kind, name, offset (spec: < 0x100 = PlSpec, >= 0x100 = its
+ * Specialist + offset - 0x100), size (1 / 2 / -1 signed byte) */
+static const struct { int kind; const char *name; int off, size; } fields[] = {
+    {T_SPEC, "seeds", 0x72, 1},      {T_SPEC, "mode", 0x55, -1},
+    {T_SPEC, "ability", 0x117, -1},  {T_SPEC, "resolve", 0x118, -1},
+    {T_SPEC, "maxstr", 0x119, -1},   {T_SPEC, "str", 0x11a, -1},
+    {T_SPEC, "curres", 0x11b, -1},
+    {T_CRE, "maxenergy", 98, 2},     {T_CRE, "maxhealth", 100, 2},
+    {T_CRE, "life", 102, 2},         {T_CRE, "energy", 104, 2},
+    {T_CRE, "health", 106, 2},       {T_CRE, "state", 94, 1},
+    {T_CRE, "mode", 95, 1},          {T_CRE, "species", 122, 1},
+    {T_PLANT, "health", 44, 2},      {T_PLANT, "age", 47, 1},
+    {T_PLANT, "wood", 48, 1},        {T_PLANT, "species", 43, 1},
+};
+
+static void out(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    gw_log("cmd: %s", buf);
+}
+
+static uint8_t *thing(int kind, int i)
+{
+    if (i < 0 || i >= kinds[kind].count) return NULL;
+    uint8_t *p = (uint8_t *)DPTR(kinds[kind].table + (uint32_t)i * kinds[kind].size);
+    return p[6] == kinds[kind].ttype ? p : NULL;
+}
+
+static int kind_of(const char *s)
+{
+    for (int k = 0; k < 3; k++)
+        if (!_stricmp(s, kinds[k].name) || (s[0] && !_strnicmp(s, kinds[k].name, strlen(s)) && strlen(s) >= 2))
+            return k;
+    return -1;
+}
+
+static uint8_t *spec_of(uint8_t *p)
+{
+    uint32_t sp = *(uint32_t *)(p + 0xc0);
+    if (sp < g_data_base || sp >= g_data_base + 0xa8c50) return NULL;
+    return (uint8_t *)(uintptr_t)sp;
+}
+
+static int in_level(void) { return D32(IFC_CURRENT) == g_data_base + IFC_LEVEL; }
+
+static uint32_t xy_pack(double x, double y)
+{
+    int16_t ix = (int16_t)(x * 256.0), iy = (int16_t)(y * 256.0);
+    return (uint16_t)ix | ((uint32_t)(uint16_t)iy << 16);
+}
+
+static const char *txt(uint32_t table, int i, int max);
+#define TXT_CLASS     0x14eac     /* 4 classes, then 4 races at +4 */
+
+static void dump_one(int kind, int i, uint8_t *p)
+{
+    double x = (*(uint16_t *)(p + 7) & 0x7fff) / 256.0, y = (*(uint16_t *)(p + 9) & 0x7fff) / 256.0;
+    if (kind == T_SPEC) {
+        uint8_t *s = spec_of(p);
+        int c = s ? s[22] : -1;
+        out("spec %d: player %d %s %.20s at %.2f,%.2f mode %d seeds %d str %d/%d resolve %d/%d ability %d",
+            i, p[24], c >= 0 ? txt(TXT_CLASS, c, 4) : "?", s ? (char *)s : "?", x, y, (int8_t)p[0x55], p[0x72],
+            s ? (int8_t)s[26] : 0, s ? (int8_t)s[25] : 0, s ? (int8_t)s[27] : 0, s ? (int8_t)s[24] : 0,
+            s ? (int8_t)s[23] : 0);
+    } else if (kind == T_CRE) {
+        out("creature %d: player %d species %d at %.2f,%.2f state %d mode %d health %d/%d energy %d/%d life %d",
+            i, p[24], p[122], x, y, p[94], p[95], *(int16_t *)(p + 106), *(int16_t *)(p + 100),
+            *(int16_t *)(p + 104), *(int16_t *)(p + 98), *(int16_t *)(p + 102));
+    } else {
+        out("plant %d: player %d species %d at %.2f,%.2f health %d age %d wood %d", i, p[24], p[43], x, y,
+            *(int16_t *)(p + 44), p[47], p[48]);
+    }
+}
+
+static void cmd_dump(int kind, int all)
+{
+    int n = 0;
+    for (int i = 0; i < kinds[kind].count; i++) {
+        uint8_t *p = thing(kind, i);
+        if (!p) continue;
+        n++;
+        if (kind == T_PLANT && !all && n > 60) continue;
+        dump_one(kind, i, p);
+    }
+    if (kind == T_PLANT) out("plant count (game) %d of 512", (int16_t)D16(PLANT_NUM));
+    out("%d %s%s%s", n, kinds[kind].name, n == 1 ? "" : "s",
+        kind == T_PLANT && !all && n > 60 ? " (first 60 listed; `dump plant all`)" : "");
+}
+
+static void field_write(uint8_t *base, int size, int v)
+{
+    if (size == 2) *(int16_t *)base = (int16_t)v;
+    else *base = (uint8_t)v;
+}
+
+static int cmd_set(int kind, int i, const char *name, int v)
+{
+    uint8_t *p = thing(kind, i);
+    if (!p) { out("no %s %d", kinds[kind].name, i); return 0; }
+    for (unsigned f = 0; f < sizeof fields / sizeof fields[0]; f++) {
+        if (fields[f].kind != kind || _stricmp(fields[f].name, name)) continue;
+        uint8_t *b = p;
+        int off = fields[f].off;
+        if (kind == T_SPEC && off >= 0x100) {
+            b = spec_of(p);
+            if (!b) { out("spec %d has no specialist record", i); return 0; }
+            off -= 0x100;
+        }
+        field_write(b + off, fields[f].size, v);
+        dump_one(kind, i, p);
+        return 1;
+    }
+    out("no field %s for %s; fields:", name, kinds[kind].name);
+    for (unsigned f = 0; f < sizeof fields / sizeof fields[0]; f++)
+        if (fields[f].kind == kind) out("  %s", fields[f].name);
+    return 0;
+}
+
+static void cmd_fill(int kind, int i)
+{
+    uint8_t *p = thing(kind, i);
+    if (!p) { out("no %s %d", kinds[kind].name, i); return; }
+    if (kind == T_SPEC) {
+        uint8_t *s = spec_of(p);
+        if (s) { s[26] = s[25]; s[27] = s[24]; }
+        p[0x72] = 99;
+    } else if (kind == T_CRE) {
+        *(int16_t *)(p + 106) = *(int16_t *)(p + 100);
+        *(int16_t *)(p + 104) = *(int16_t *)(p + 98);
+    } else {
+        *(int16_t *)(p + 44) = 0x7fff;
+    }
+    dump_one(kind, i, p);
+}
+
+static void cmd_save(int slot, const char *name)
+{
+    if (!in_level()) { out("save: not in a level"); return; }
+    if (slot < 1 || slot > 8) { out("save: slot 1..8"); return; }
+    int s = slot - 1;
+    char nm[16];
+    snprintf(nm, sizeof nm, "%s", name && *name ? name : "");
+    if (!nm[0]) snprintf(nm, sizeof nm, "Save %d", slot);
+    strcpy((char *)DPTR(OPTIONS_OBJ + 0x21 + 32 * s), nm);
+    strcpy((char *)DPTR(GAME_OBJ + 4), nm);
+    D8(OPTIONS_OBJ + 0x19 + s) = 1;
+    char *path = (char *)(uintptr_t)D32(PATH_BUF_PTR);
+    sprintf(path, "save\\save%d.sav", s);
+    GAME_CALL(F_PATH, (uint32_t)(uintptr_t)path, g_data_base + HD_PATH, 0, 0);
+    char shown[260];
+    snprintf(shown, sizeof shown, "%s", path);
+    uint32_t r = GAME_CALL(F_SAVE, g_data_base + GAME_OBJ, (uint32_t)(uintptr_t)path, 0, 0) & 0xff;
+    out("save: slot %d \"%s\" -> %s (%s)", slot, nm, shown, r ? "ok" : "failed");
+}
+
+static void cmd_level(int n)
+{
+    if (n < 1) { out("level: 1.."); return; }
+    uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+    /* the cheat's S raises the level by one and refreshes the mission screen */
+    D8(pl + PLAYER_LEVEL) = (uint8_t)(n - 2);
+    D8(RUN_FLAGS_1) |= 0x10;
+    LbInputKey(0x1f, 1, 's');
+    out("level: %d (S pressed; the mission screen shows it)", n);
+}
+
+/* pending button / key releases */
+static int zoom_left;          /* wheel notches still to turn (one per 150 ms: one call = one step) */
+static uint64_t zoom_at;
+static int switch_pending;   /* `load` ran and the screen has not changed yet (watch_screen) */
+static int rel_button = -1, rel_key = -1;
+static DWORD rel_at;
+
+static int screen_of(double x, double y, long *cx, long *cy)
+{
+    if (!in_level()) return 0;
+    int32_t sx = 0, sy = 0;
+    uint32_t xy = xy_pack(x, y);
+    GAME_CALL(F_PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, xy & 0xffff, xy >> 16);
+    *cx = sx + (int16_t)D16(MD_LEFT_EDGE);
+    *cy = sy;
+    return 1;
+}
+
+static void cmd_click(double x, double y, int right)
+{
+    long cx, cy;
+    if (!screen_of(x, y, &cx, &cy)) { out("click: not in a level"); return; }
+    LbInputMouseMove(cx, cy);
+    LbInputMouseButton(right, 1);
+    rel_button = right;
+    rel_at = GetTickCount() + 150;
+    out("click: %s at tile %.2f,%.2f = canvas %ld,%ld", right ? "right" : "left", x, y, cx, cy);
+}
+
+static int thing_xy(int kind, int i, double *x, double *y)
+{
+    uint8_t *p = thing(kind, i);
+    if (!p) { out("no %s %d", kinds[kind].name, i); return 0; }
+    *x = (*(uint16_t *)(p + 7) & 0x7fff) / 256.0;
+    *y = (*(uint16_t *)(p + 9) & 0x7fff) / 256.0;
+    return 1;
+}
+
+/* Move the camera by whole tiles, as ScrollHandler does (win, Engine.BaseX/Y,
+ * isoMap topX/topY), then redraw the whole map (ForceRedraw). win.x + 1 moves
+ * the view (+32, +16) px, win.y + 1 (-32, +16). */
+static void cmd_scroll(int wx, int wy)
+{
+    if (!in_level()) { out("scroll: not in a level"); return; }
+    uint8_t *md = (uint8_t *)DPTR(MAP_DISPLAY);
+    int16_t *win = (int16_t *)md;
+    win[0] = (int16_t)((win[0] + wx + 128) & 127);
+    win[1] = (int16_t)((win[1] + wy + 128) & 127);
+    D32(ENGINE_BASE_X) = (uint32_t)(int32_t)win[0];
+    D32(ENGINE_BASE_Y) = (uint32_t)(int32_t)win[1];
+    md[0x30] = (uint8_t)((uint8_t)win[0] - 0x26) & 0x7f;
+    md[0x31] = (uint8_t)((uint8_t)win[1] - 0x30) & 0x7f;
+    GAME_CALL(F_FORCE_REDRAW, g_data_base + MAP_DISPLAY, 0, 0, 0);
+    out("scroll: win += (%d, %d) = (%d, %d)", wx, wy, win[0], win[1]);
+}
+
+/* peek ADDR [N]: hex dump of N bytes at data offset ADDR */
+static void cmd_peek(uint32_t off, int n)
+{
+    if (n < 1) n = 64;
+    if (n > 1024) n = 1024;
+    for (int i = 0; i < n; i += 16) {
+        char line[100];
+        int k = snprintf(line, sizeof line, "%06lx:", (unsigned long)(off + i));
+        for (int j = 0; j < 16 && i + j < n; j++) k += snprintf(line + k, sizeof line - k, " %02x", D8(off + i + j));
+        out("%s", line);
+    }
+}
+
+/* strs ADDR N: N string pointers at data offset ADDR (text tables) */
+static void cmd_strs(uint32_t off, int n)
+{
+    if (n < 1) n = 16;
+    if (n > 256) n = 256;
+    for (int i = 0; i < n; i++) {
+        uint32_t p = D32(off + 4 * i);
+        if (p && !IsBadReadPtr((void *)(uintptr_t)p, 1)) out("%06lx[%d] = \"%.60s\"", (unsigned long)off, i, (char *)(uintptr_t)p);
+        else out("%06lx[%d] = %08lx", (unsigned long)off, i, (unsigned long)p);
+    }
+}
+
+/* the game's own name tables (text.dat strings, filled at load) */
+#define TXT_BUILDING  0x14ed8     /* BuildingType, 42 */
+#define TXT_CREATURE  0x14f80     /* creature species, 25 */
+#define BLD_TABLE     0x63276     /* Building, 67 bytes x 256; type +45 */
+#define EFF_TABLE     0x67576     /* Effect, 81 x 200 */
+#define EVT_TABLE     0x6b4be     /* Event, 49 x 32; type +39 */
+#define DRN_TABLE     0x6bade     /* Drone, 97 x 32; type +85 */
+#define ETH_TABLE     0x6c6fe     /* Ethereal, 102 x 16; type +85 */
+
+static const char *txt(uint32_t table, int i, int max)
+{
+    if (i < 0 || i >= max) return "?";
+    uint32_t p = D32(table + 4 * (uint32_t)i);
+    return p && !IsBadReadPtr((void *)(uintptr_t)p, 1) ? (const char *)(uintptr_t)p : "?";
+}
+
+static const char *const plant_names[12] = {"Bulb", "Root", "Waxleaf", "Bloom", "Bralm", "Palm",
+                                            "Snowdrop", "Kelpie", "Spikey", "Fungus", "Spiral", "Cone"};
+
+/* the player's specialist number (keys 1..5, the planetside key handler
+ * 0x117c2 -> 0x12d60..): player +3 = how many, +4 + k - 1 = the PlSpec index
+ * for key k; the panel lists them in this order */
+static int spec_key(int idx, int player)
+{
+    uint32_t pl = PLAYERS + PLAYER_SIZE * (uint32_t)player;
+    int n = (int8_t)D8(pl + 3);
+    for (int k = 0; k < n && k < 8; k++)
+        if ((int8_t)D8(pl + 4 + (uint32_t)k) == idx) return k + 1;
+    return 0;
+}
+
+/* count things of one table by (player, type) and log "name x N" per player */
+static void count_table(const char *what, uint32_t table, uint32_t size, int count, int ttype, int type_off,
+                        uint32_t names, int nnames, const char *const *cnames)
+{
+    static int c[8][64];
+    memset(c, 0, sizeof c);
+    int total = 0;
+    for (int i = 0; i < count; i++) {
+        uint8_t *p = (uint8_t *)DPTR(table + (uint32_t)i * size);
+        if (p[6] != ttype) continue;
+        int t = type_off >= 0 ? (int8_t)p[type_off] : 0;
+        c[p[24] & 7][t & 63]++;
+        total++;
+    }
+    out("%s: %d", what, total);
+    for (int pl = 0; pl < 8; pl++) {
+        char line[600];
+        int k = 0;
+        for (int t = 0; t < 64; t++)
+            if (c[pl][t]) {
+                const char *nm = cnames ? (t < nnames ? cnames[t] : "?") : names ? txt(names, t, nnames) : "";
+                k += snprintf(line + k, sizeof line - k, "%s%s(%d) x%d", k ? ", " : "", nm, t, c[pl][t]);
+                if (k >= (int)sizeof line - 40) break;
+            }
+        if (k) out("  player %d: %s", pl, line);
+    }
+}
+
+/* the selected thing (data 0x17434, Thing*; 0 = none) as "spec 3" etc. */
+static const char *sel_name(uint32_t t)
+{
+    static char buf[40];
+    static const struct { const char *n; uint32_t table, size, count; } tb[] = {
+        {"creature", CRE_TABLE, CRE_SIZE, CRE_COUNT}, {"plant", PLANT_TABLE, PLANT_SIZE, PLANT_COUNT},
+        {"spec", SPEC_TABLE, SPEC_SIZE, SPEC_COUNT}, {"building", BLD_TABLE, 67, 256},
+    };
+    if (!t) return "nothing";
+    for (unsigned i = 0; i < 4; i++) {
+        uint32_t b = g_data_base + tb[i].table;
+        if (t >= b && t < b + tb[i].size * tb[i].count && (t - b) % tb[i].size == 0) {
+            snprintf(buf, sizeof buf, "%s %lu", tb[i].n, (unsigned long)((t - b) / tb[i].size));
+            return buf;
+        }
+    }
+    snprintf(buf, sizeof buf, "%08lx", (unsigned long)t);
+    return buf;
+}
+
+static void cmd_list(void)
+{
+    if (!in_level()) { out("list: not in a level"); return; }
+    int me = D8(CUR_PLAYER);
+    uint32_t pl = PLAYERS + PLAYER_SIZE * (uint32_t)me;
+    uint32_t sel = D32(SELECTED);
+    out("level byte %d, turn %lu, you are player %d, camera %d,%d, pointer at %.2f,%.2f, selected %s", (int8_t)D8(pl + PLAYER_LEVEL),
+        (unsigned long)D32(TURN), me, (int16_t)D16(MAP_DISPLAY), (int16_t)D16(MAP_DISPLAY + 2),
+        (D16(MAP_DISPLAY + 0xc) & 0x7fff) / 256.0, (D16(MAP_DISPLAY + 0xe) & 0x7fff) / 256.0, sel_name(sel));
+    out("specialists (key = number key, press twice to centre; `click spec I` / `centre spec I`):");
+    for (int i = 0; i < SPEC_COUNT; i++) {
+        uint8_t *p = thing(T_SPEC, i);
+        if (!p) continue;
+        uint8_t *s = spec_of(p);
+        int k = p[24] == me ? spec_key(i, me) : 0;
+        char key[64] = "";
+        /* the panel's specialist circles: planetside gadgets 2..6 (table
+         * 0x65b8, 40 bytes each, x +4, y +6). The panel takes the pointer
+         * in these 640x480 GUI coordinates as they are (no map margin);
+         * +17 is the circle's middle. Tested: pclick on the third selected
+         * the third specialist. */
+        if (k) snprintf(key, sizeof key, "key %d (panel circle: pclick %d %d) ", k,
+                        (int16_t)D16(PLS_GADGETS + 40 * (uint32_t)(k + 1) + 4) + 17,
+                        (int16_t)D16(PLS_GADGETS + 40 * (uint32_t)(k + 1) + 6) + 17);
+        out("  spec %d: player %d %s%.20s, %s %s, at %.2f,%.2f mode %d", i, p[24], key, s ? (char *)s : "?",
+            s ? txt(TXT_CLASS, s[22], 4) : "?", s ? txt(TXT_CLASS, 4 + s[21], 8) : "?",
+            (*(uint16_t *)(p + 7) & 0x7fff) / 256.0, (*(uint16_t *)(p + 9) & 0x7fff) / 256.0, (int8_t)p[0x55]);
+    }
+    count_table("creatures", CRE_TABLE, CRE_SIZE, CRE_COUNT, 1, 122, TXT_CREATURE, 25, NULL);
+    count_table("plants", PLANT_TABLE, PLANT_SIZE, PLANT_COUNT, 2, 43, 0, 12, plant_names);
+    count_table("buildings", BLD_TABLE, 67, 256, 4, 45, TXT_BUILDING, 42, NULL);
+    static const char *const ev[] = {"drop lab", "ethereal", "meteor storm", "big bang", "shield arc up",
+                                     "shield arc down", "ethereal scout", "laser blast", "smuggler"};
+    static const char *const dr[] = {"chop", "chop drag", "farm"};
+    static const char *const et[] = {"saucer", "putt"};
+    count_table("events", EVT_TABLE, 49, 32, 6, 39, 0, 9, ev);
+    count_table("drones", DRN_TABLE, 97, 32, 7, 85, 0, 3, dr);
+    count_table("ethereals", ETH_TABLE, 102, 16, 8, 85, 0, 2, et);
+    int ne = 0;
+    for (int i = 0; i < 200; i++) ne += D8(EFF_TABLE + (uint32_t)i * 81 + 6) == 5;
+    out("effects: %d; game counters: plants %d (limit 512), g %d, e %d (the cheat's D line)", ne,
+        (int16_t)D16(PLANT_NUM), (int16_t)D16(0x19685), (int16_t)D16(0x1af7c));
+}
+
+static void help(void)
+{
+    out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options");
+    out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | strs ADDR N");
+    out("help | settings | save N [name] | load N | level N | dump spec|creature|plant [all]");
+    out("set KIND I FIELD V | fill spec|creature I | spawn plant|creature SPECIES X Y [OWNER]");
+    out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
+    out("pclick X Y [r] (panel / menus, 640x480 GUI coordinates)");
+    out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
+    out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
+}
+
+void debugcmd_settings(void);
+
+static void run(char *line)
+{
+    char *a[8] = {0};
+    int n = 0;
+    {
+        char echo[512];
+        snprintf(echo, sizeof echo, "%s", line);
+        echo[strcspn(echo, "\r\n")] = 0;
+        if (echo[0]) out("> %s", echo);
+    }
+    char *rest = NULL;
+    for (char *t = strtok(line, " \t\r\n"); t && n < 8; t = strtok(NULL, " \t\r\n")) {
+        a[n++] = t;
+        if (n == 2 && !_stricmp(a[0], "save")) { rest = strtok(NULL, "\r\n"); break; }
+    }
+    if (!n) return;
+    int k = n > 1 ? kind_of(a[1]) : -1;
+    if (!_stricmp(a[0], "help")) help();
+    else if (!_stricmp(a[0], "settings")) debugcmd_settings();
+    else if (!_stricmp(a[0], "list")) cmd_list();
+    else if (!_stricmp(a[0], "wait")) out("wait: %s reached", n > 1 ? a[1] : "?");
+    else if (!_stricmp(a[0], "save") && n >= 2) cmd_save(atoi(a[1]), rest);
+    else if (!_stricmp(a[0], "load") && n >= 2) {
+        int s = atoi(a[1]);
+        if (s < 1 || s > 8) out("load: slot 1..8");
+        else { vid_autoload_request(s - 1); switch_pending = 1; out("load: slot %d requested", s); }
+    } else if (!_stricmp(a[0], "level") && n >= 2) cmd_level(atoi(a[1]));
+    else if (!_stricmp(a[0], "dump") && k >= 0) cmd_dump(k, n > 2 && !_stricmp(a[2], "all"));
+    else if (!_stricmp(a[0], "set") && k >= 0 && n >= 5) cmd_set(k, atoi(a[2]), a[3], atoi(a[4]));
+    else if (!_stricmp(a[0], "fill") && k >= 0 && n >= 3) cmd_fill(k, atoi(a[2]));
+    else if (!_stricmp(a[0], "spawn") && (k == T_PLANT || k == T_CRE) && n >= 5) {
+        if (!in_level()) { out("spawn: not in a level"); return; }
+        int sp = atoi(a[2]), owner = n > 5 ? atoi(a[5]) : D8(CUR_PLAYER);
+        uint32_t xy = xy_pack(atof(a[3]), atof(a[4])), r;
+        if (k == T_PLANT) r = GAME_CALL(F_PLANT_NEW, (uint32_t)owner, (uint32_t)sp, xy, 0);
+        else r = wc_call5(CODE(F_CRE_NEW), (uint32_t)owner, (uint32_t)sp, xy, 0, 0);
+        if (!r && k == T_PLANT) out("spawn: refused (plant count %d, the game's limit is 512; or the ground)", (int16_t)D16(PLANT_NUM));
+        else if (!r) out("spawn: refused");
+        else {
+            int i = (int)((r - g_data_base - kinds[k].table) / kinds[k].size);
+            dump_one(k, i, (uint8_t *)(uintptr_t)r);
+        }
+    } else if (!_stricmp(a[0], "centre") || !_stricmp(a[0], "center")) {
+        double x, y;
+        if (k >= 0 && n >= 3) { if (!thing_xy(k, atoi(a[2]), &x, &y)) return; }
+        else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); }
+        else { out("centre X Y | centre KIND I"); return; }
+        if (!in_level()) { out("centre: not in a level"); return; }
+        GAME_CALL(F_CENTRE, g_data_base + MAP_DISPLAY, xy_pack(x, y), 0, 0);
+        out("centre: %.2f,%.2f", x, y);
+    } else if (!_stricmp(a[0], "click")) {
+        double x, y;
+        int r;
+        if (k >= 0 && n >= 3) { if (!thing_xy(k, atoi(a[2]), &x, &y)) return; r = n > 3 && a[3][0] == 'r'; }
+        else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
+        else { out("click X Y [r] | click KIND I [r]"); return; }
+        cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "pclick") && n >= 3) {
+        /* the side panel / menus: pointer coordinates as they are */
+        int r = n > 3 && a[3][0] == 'r';
+        LbInputMouseMove(atol(a[1]), atol(a[2]));
+        LbInputMouseButton(r, 1);
+        rel_button = r;
+        rel_at = GetTickCount() + 150;
+        out("pclick: %s at %s,%s", r ? "right" : "left", a[1], a[2]);
+    } else if (!_stricmp(a[0], "select") && k == T_SPEC && n >= 3) {
+        /* the player's own: his number key; others: a click on him */
+        int i = atoi(a[2]);
+        uint8_t *p = thing(T_SPEC, i);
+        int key = p && p[24] == D8(CUR_PLAYER) ? spec_key(i, p[24]) : 0;
+        if (!p) out("no spec %d", i);
+        else if (key) {
+            LbInputKey((unsigned)(key + 1), 1, (unsigned char)('0' + key));
+            rel_key = key + 1;
+            rel_at = GetTickCount() + 120;
+            out("select: spec %d with key %d", i, key);
+        } else {
+            double x, y;
+            thing_xy(T_SPEC, i, &x, &y);
+            cmd_click(x, y, 0);
+        }
+    } else if (!_stricmp(a[0], "scroll") && n >= 2) {
+        /* scroll DX DY (win tiles) | scroll left|right|up|down [N] (screen) */
+        static const struct { const char *d; int x, y; } dirs[] = {
+            {"left", -1, 1}, {"right", 1, -1}, {"up", -1, -1}, {"down", 1, 1},
+        };
+        int done = 0;
+        for (int d = 0; d < 4; d++)
+            if (!_stricmp(a[1], dirs[d].d)) {
+                int k2 = n > 2 ? atoi(a[2]) : 1;
+                cmd_scroll(dirs[d].x * k2, dirs[d].y * k2);
+                done = 1;
+            }
+        if (!done && n >= 3) cmd_scroll(atoi(a[1]), atoi(a[2]));
+        else if (!done) out("scroll DX DY | scroll left|right|up|down [N]");
+    } else if (!_stricmp(a[0], "peek") && n >= 2) {
+        cmd_peek((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 64);
+    } else if (!_stricmp(a[0], "strs") && n >= 2) {
+        cmd_strs((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 16);
+    } else if (!_stricmp(a[0], "zoom") && n >= 2) {
+        /* the mouse wheel: +1 zooms in a step, -1 out (0.5x = 5 steps out from 1x) */
+        zoom_left = atoi(a[1]);
+        zoom_at = 0;
+        out("zoom: wheel %+d (a notch every 150 ms)", zoom_left);
+    } else if (!_stricmp(a[0], "key") && n >= 2) {
+        unsigned sc = (unsigned)strtoul(a[1], NULL, 16);
+        LbInputKey(sc, 1, 0);
+        rel_key = (int)sc;
+        rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "cheat") && n >= 2) {
+        if (!_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
+        else D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
+        out("cheat mode %s", D8(RUN_FLAGS_1) & 0x10 ? "on" : "off");
+    } else out("unknown or incomplete: %s (try help)", a[0]);
+}
+
+static const char *screen_name(uint32_t ifc)
+{
+    static char buf[24];
+    if (!ifc) return "switching";
+    uint32_t o = ifc - g_data_base;
+    if (o == IFC_LEVEL) return "level";
+    if (o == IFC_MAIN_MENU) return "menu";
+    if (o == IFC_OPTIONS) return "options";
+    snprintf(buf, sizeof buf, "screen %06lx", (unsigned long)o);
+    return buf;
+}
+
+/* Screen changes, logged with the game clock (SDL ms, the clock of
+ * GWPORT_KEYS / GWPORT_SHOTS / GWPORT_CMDS), so scripts can be timed from
+ * the log; a level's first turn is logged once it runs. */
+static uint32_t cur_ifc, level_turn0;
+static uint64_t ifc_since;
+static int level_reported;
+static void watch_screen(void)
+{
+    uint32_t ifc = D32(IFC_CURRENT);
+    uint64_t t = SDL_GetTicks();
+    if (ifc != cur_ifc) {
+        gw_log("screen: %s -> %s at %llu ms", screen_name(cur_ifc), screen_name(ifc),
+               (unsigned long long)t);
+        cur_ifc = ifc;
+        ifc_since = t;
+        level_reported = 0;
+        switch_pending = 0;
+        level_turn0 = D32(TURN);
+    }
+    if (ifc == g_data_base + IFC_LEVEL && !level_reported && !switch_pending && D32(TURN) != level_turn0) {
+        level_reported = 1;
+        uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+        gw_log("screen: level running at %llu ms (%llu ms after the switch), turn %lu, player %d level byte %d",
+               (unsigned long long)t, (unsigned long long)(t - ifc_since), (unsigned long)D32(TURN),
+               D8(CUR_PLAYER), (int8_t)D8(pl + PLAYER_LEVEL));
+    }
+}
+
+/* "wait level|menu|options": the script waits there; for level until its
+ * turns run */
+static int wait_done(const char *what)
+{
+    if (!_stricmp(what, "level")) return level_reported && !switch_pending;
+    if (!_stricmp(what, "menu")) return cur_ifc == g_data_base + IFC_MAIN_MENU;
+    if (!_stricmp(what, "options")) return cur_ifc == g_data_base + IFC_OPTIONS;
+    return 1;
+}
+
+/* GWPORT_CMDS: "ms:command;+ms:command;..." (ms from the start, +ms after
+ * the previous step) */
+static char *script;
+static char *script_pos;
+static uint64_t step_ms;      /* when the previous step ran */
+
+void debugcmd_poll(void);
+void debugcmd_poll(void)
+{
+    static int init;
+    static DWORD file_at;
+    DWORD now = GetTickCount();
+    if (!init) {
+        init = 1;
+        debugcmd_settings();
+        const char *e = getenv("GWPORT_CMDS");
+        if (e && *e) script = script_pos = _strdup(e);
+    }
+    if (rel_at && (int32_t)(now - rel_at) >= 0) {
+        if (rel_button >= 0) LbInputMouseButton(rel_button, 0);
+        if (rel_key >= 0) LbInputKey((unsigned)rel_key, 0, 0);
+        if (rel_key >= 0) out("key %02x released", rel_key);
+        rel_button = rel_key = -1;
+        rel_at = 0;
+    }
+    watch_screen();
+    if (zoom_left && SDL_GetTicks() >= zoom_at) {
+        int d = zoom_left > 0 ? 1 : -1;
+        if (lbMouseWheel) lbMouseWheel((float)d);
+        zoom_left -= d;
+        zoom_at = SDL_GetTicks() + 150;
+    }
+    while (script_pos && *script_pos && !rel_at) {
+        char *colon = strchr(script_pos, ':');
+        if (!colon) { script_pos = NULL; break; }
+        uint64_t at = script_pos[0] == '+' ? step_ms + strtoul(script_pos + 1, NULL, 10)
+                                           : strtoul(script_pos, NULL, 10);
+        if (SDL_GetTicks() < at) break;
+        const char *c = colon + 1;
+        while (*c == ' ') c++;
+        if (!_strnicmp(c, "wait ", 5)) {
+            char what[16];
+            sscanf(c + 5, "%15[a-z]", what);
+            if (!wait_done(what)) break;
+        }
+        step_ms = SDL_GetTicks();
+        char *end = strchr(colon + 1, ';');
+        char line[512];
+        size_t len = end ? (size_t)(end - colon - 1) : strlen(colon + 1);
+        if (len >= sizeof line) len = sizeof line - 1;
+        memcpy(line, colon + 1, len);
+        line[len] = 0;
+        script_pos = end ? end + 1 : NULL;
+        run(line);
+    }
+    if (now - file_at >= 200 && !rel_at) {
+        file_at = now;
+        FILE *f = fopen("gwcmd.txt", "r");
+        if (f) {
+            char lines[64][512];
+            int n = 0;
+            while (n < 64 && fgets(lines[n], sizeof lines[n], f)) n++;
+            fclose(f);
+            DeleteFileA("gwcmd.txt");
+            for (int i = 0; i < n; i++) run(lines[i]);
+        }
+    }
+}
+
+/* The options the game runs with, so a test knows which controls and views
+ * are on: the GWPORT_* variables (the launcher sets them from gwport.ini;
+ * an unset one means the port default shown) and the live values. */
+void debugcmd_settings(void)
+{
+    struct { const char *var, *unset; } s[] = {
+        {"GWPORT_MODE", "classic 640x480 view"},
+        {"GWPORT_CONTROLS", "classic v1.1: left selects / moves / orders on a target, right deselects"},
+        {"GWPORT_PANEL", "original panel size"},
+        {"GWPORT_FULLSCREEN", "window"},
+        {"GWPORT_FILTER", "sharp"},
+        {"GWPORT_FPS_LIMIT", "game default"},
+        {"GWPORT_VSYNC", "on"},
+        {"GWPORT_WATER_FX", "effects on"},
+        {"GWPORT_WATER_LAYERS", "all layers"},
+        {"GWPORT_WASD", "WASD scrolls"},
+        {"GWPORT_SCROLL_SPEED", "port default"},
+        {"GWPORT_DEBUG", "cheat mode off at start"},
+        {"GWPORT_NO_FIX", "original-game fixes on"},
+        {"GWPORT_LOAD", "no autoload"},
+    };
+    gw_log("settings:");
+    for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++) {
+        const char *v = getenv(s[i].var);
+        if (v && *v) gw_log("  %-20s = %s", s[i].var, v);
+        else gw_log("  %-20s   (unset: %s)", s[i].var, s[i].unset);
+    }
+    extern unsigned int lbFrameRateLimit;
+    extern int lbScreenFilter, lbScreenVSync;
+    gw_log("  live: turns/s %u, vsync %d, filter %s", lbFrameRateLimit, lbScreenVSync, lbScreenFilter ? "epx" : "sharp");
+    const char *c = getenv("GWPORT_CONTROLS");
+    gw_log("  => %s controls", c && !_stricmp(c, "modern") ? "MODERN (map: right click moves/orders, left on ground deselects)"
+                                                       : "CLASSIC v1.1 (map: left selects / moves / orders on a target, right deselects)");
+    for (char **e = _environ; e && *e; e++)
+        if (!strncmp(*e, "GWPORT_", 7)) {
+            int known = 0;
+            for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++)
+                if (!strncmp(*e, s[i].var, strlen(s[i].var)) && (*e)[strlen(s[i].var)] == '=') known = 1;
+            if (!known) gw_log("  also %s", *e);
+        }
+}
