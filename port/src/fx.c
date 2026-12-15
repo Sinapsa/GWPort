@@ -529,6 +529,7 @@ static int cache_alloc(int w, int h)
     return 1;
 }
 
+static void goop_mask_build(int w, int h, int left);
 static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut)
 {
     int was_valid = cache_valid;
@@ -554,6 +555,7 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     base_x = 32 * (map_fx_win_x - map_fx_win_y) + 8192 * 4;
     base_y = 16 * (map_fx_win_x + map_fx_win_y) + 4096 * 4;
 
+    if (fx_layers & L_GOOP) goop_mask_build(w, h, left);
     int need_maps = fx_layers & (L_FOAM | L_GOOP);
     if (need_maps) maps_update(w, h);
     uint64_t freq = SDL_GetPerformanceFrequency();
@@ -577,6 +579,75 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
     cache_valid = pool_run(JOB_ROWS, (h + BAND - 1) / BAND);
 }
 
+
+/* Where the GOOP shine may go. GOOP is part of the ground texture, not an
+ * overlay: the last byte of a map tile (GridTile, 14 bytes, gw_grid at data
+ * 0x1af86) is 1 on plain ground and an odd value above 1 where there is
+ * GOOP (minerals; plants leave some around them), drawn as blue-violet
+ * specks. The snow of the ice worlds uses the same palette entries but
+ * mostly lies on plain tiles (bugs.md: shine on the snow of save slot 5).
+ * Each frame the GOOP tiles are projected with the game's own map-to-view
+ * function (0x55630, with the ground height) and their diamonds (64 x 32
+ * px, drawn a quarter larger) are marked here; the shine only goes on
+ * GOOP-coloured pixels inside them that are specks (goop_field). */
+#define GRID_DATA 0x1af86
+#define TILE_BYTES 14
+static uint8_t *goop_mask;
+static int goop_mask_n;
+
+static void goop_mask_build(int w, int h, int left)
+{
+    if ((size_t)w * h > (size_t)goop_mask_n) {
+        free(goop_mask);
+        goop_mask = malloc((size_t)w * h);
+        goop_mask_n = goop_mask ? w * h : 0;
+    }
+    if (!goop_mask) return;
+    memset(goop_mask, 0, (size_t)w * h);
+    const uint8_t *grid = DPTR(GRID_DATA);
+    for (int t = 0; t < 128 * 128; t++) {
+        if (grid[t * TILE_BYTES + 13] <= 1) continue;
+        int32_t sx = 0, sy = 0;
+        uint32_t mx = (uint32_t)((t & 127) << 8 | 0x80), my = (uint32_t)((t >> 7) << 8 | 0x80);
+        GAME_CALL(0x55630, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, mx, my);
+        int cx = sx + left, cy = sy;
+        if (cx < -48 || cx >= w + 48 || cy < -24 || cy >= h + 24) continue;
+        for (int dy = -20; dy <= 20; dy++) {
+            int y = cy + dy;
+            if (y < 0 || y >= h) continue;
+            int half = 40 - abs(dy) * 2;
+            int x0 = cx - half, x1 = cx + half;
+            if (x0 < 0) x0 = 0;
+            if (x1 > w - 1) x1 = w - 1;
+            if (x0 <= x1) memset(goop_mask + (size_t)y * w + x0, 1, (size_t)(x1 - x0 + 1));
+        }
+    }
+}
+
+/* The specks use the same palette entries as the snow (7..36), so on a
+ * snow tile that holds GOOP they cannot be told apart: a GOOP-coloured
+ * pixel with at least half of its neighbours 6 px away GOOP-coloured too is
+ * in a field (snow), not a speck. */
+static int goop_field(const uint8_t *row, int x, int y, int w, int h)
+{
+    static const signed char d[8][2] = {{6, 0}, {-6, 0}, {0, 6}, {0, -6}, {5, 5}, {-5, 5}, {5, -5}, {-5, -5}};
+    int n = 0, seen = 0;
+    for (int i = 0; i < 8; i++) {
+        int sx = x + d[i][0], sy = y + d[i][1];
+        if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+        seen++;
+        n += kind_of[row[(ptrdiff_t)d[i][1] * w + sx]] == FX_GOOP;
+    }
+    return seen >= 4 && n * 2 >= seen;
+}
+
+static inline int goop_tile_at(int x, int y)
+{
+    x -= fx_shift_x;
+    y -= fx_shift_y;
+    if (!goop_mask || x < 0 || y < 0 || x >= fw || y >= fh) return 0;
+    return goop_mask[(size_t)y * fw + x];
+}
 
 /* rows y0..y1-1 of the job; trow is this thread's terrain row */
 /* the effects on picture row y, columns xa..xb-1 (all in the map part),
@@ -635,6 +706,8 @@ static void effects_span(int y, int xa, int xb, uint32_t *crow, const int16_t *t
                 if (s <= 0) continue;
                 if (maps && maprow_cell(mr.e0, &mr, wxp) <= 6 + 9 && SEA_AT(&mr, wxp) <= 6) continue;
                 s = s * s / 4096; s = s * s / 4096; s = s * s / 4096;   /* ^8: narrow */
+                if (s < 48) continue;   /* under 1 colour step */
+                if (!goop_tile_at(x, y) || goop_field(row, x, y, w, h)) continue;
                 int hue = tq * 2 + wx * 5 - wy * 3;
                 int ir = 2048 + S(hue) / 2, ig = 2048 + S(hue + 341) / 2, ib = 2048 + S(hue + 683) / 2;
                 uint32_t p = lut[k];
