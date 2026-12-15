@@ -88,6 +88,8 @@ static unsigned long blit_calls[5];
 
 /* GWPORT_FPS=1 logs game frames (lbFrameCount) and presents per second
  * every 5 seconds. Called before every present (lbScreenBeforePresent). */
+extern unsigned long lbScreenStatTweened, lbScreenStatUntweened, lbScreenStatWork[4], lbScreenStatRepeats;
+extern double lbScreenStatWorkMax;
 double fx_cost(void);
 static void count_frame(void)
 {
@@ -119,6 +121,14 @@ static void count_frame(void)
         int fx_slow_take(int *all);
         int fx_all, fx_slow = fx_slow_take(&fx_all);
         gw_log("fps: worst gap %.1f ms, %d over 20 ms, worst fx %.1f ms, fx passes %d (%d over 8 ms)", gap_max, slow_n, fx_max_take(), fx_all, fx_slow);
+        gw_log("fps: pictures that stayed two refreshes %lu", lbScreenStatRepeats);
+        lbScreenStatRepeats = 0;
+        gw_log("fps: frames with an in-between picture %lu, without %lu; frame work <8 ms %lu, 8-12 %lu, 12-16 %lu, over 16 %lu, worst %.1f ms",
+               lbScreenStatTweened, lbScreenStatUntweened, lbScreenStatWork[0], lbScreenStatWork[1], lbScreenStatWork[2],
+               lbScreenStatWork[3], lbScreenStatWorkMax);
+        lbScreenStatTweened = lbScreenStatUntweened = 0;
+        memset(lbScreenStatWork, 0, sizeof lbScreenStatWork);
+        lbScreenStatWorkMax = 0;
         gap_max = 0;
         slow_n = 0;
         gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) fx %.1f ms (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",

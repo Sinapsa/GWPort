@@ -267,6 +267,11 @@ typedef struct TbScreenView {
  * from the last frame to the waiting one. NULL / 0 = none. */
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
+/** Frame pacing statistics (the port's fps log): frames with and without
+ * their in-between pictures, and each frame's own work time (from the end
+ * of the last wait to this one), as counts under 8 / 12 / 16 ms and over. */
+extern unsigned long lbScreenStatTweened, lbScreenStatUntweened, lbScreenStatWork[4], lbScreenStatRepeats;
+extern double lbScreenStatWorkMax;
 /** Present src (physical screen size) in place of the physical screen. */
 void LbScreenPresentTween(const unsigned char *src);
 /* the window pointer in message-layer pixels; 0 before the first present */

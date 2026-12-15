@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.70, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.71, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -64,6 +64,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Fixed: a computer player's specialist could stay alive at no strength while your creatures kept hitting him (his death kept starting over). A bug of the original game.
 - Fixed: loading a save with GWPORT_LOAD from a zoomed level kept the zoom; it now comes back at 1x like the Load button.
 - Fixed: the landscape could turn into tall spikes during play and the game became very slow (a terrain change was counted as finished twice; an original game bug). Saves that already have it stop getting worse.
+- Fixed: at Slow speed (30 turns) with vsync, scrolling stuttered: the in-between pictures were timed by the clock and drifted against the display, so some were skipped. The display's refreshes now pace them.
 - Fixed (original game): a botanist planting a zone could not be given another plant; the click on the ground cancelled his work instead. Now picking a different plant and clicking the ground starts the new zone.
 
 ## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)

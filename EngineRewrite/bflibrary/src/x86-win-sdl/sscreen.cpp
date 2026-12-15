@@ -46,6 +46,9 @@ void (*lbScreenAfterPresent)(void);
 unsigned int lbFrameRateLimit = 60;
 void (*lbScreenTween)(double a);
 unsigned int lbScreenTweenRate;
+unsigned long lbScreenStatTweened, lbScreenStatUntweened, lbScreenStatWork[4], lbScreenStatRepeats;
+double lbScreenStatWorkMax;
+static uint64_t stat_wait_end, stat_present_ns;   /* presents since the wait's end */
 TbBool lbScreenGraphicsFollowsMode;
 unsigned long lbFrameCount;
 
@@ -85,6 +88,11 @@ void LbScreenLimitFrameRate(void)
     if (!lbFrameRateLimit) return;
     const uint64_t period = 1000000000ull / lbFrameRateLimit;
     uint64_t now = SDL_GetTicksNS();
+    if (stat_wait_end) {
+        double w = (double)(now - stat_wait_end - stat_present_ns) / 1e6;
+        if (w > lbScreenStatWorkMax) lbScreenStatWorkMax = w;
+        lbScreenStatWork[w < 8 ? 0 : w < 12 ? 1 : w < 16 ? 2 : 3]++;
+    }
     /* Frames that end up late keep the schedule (the next frames skip their
      * wait until it is caught up), so the game turns follow wall time exactly,
      * like GWRecomp's turn backlog. Only a long stall (a load, over 100 ms)
@@ -112,9 +120,39 @@ void LbScreenLimitFrameRate(void)
      * before this frame is due, each at the fraction of the way its time
      * gives. A present that returns at once (a queue) is held to 0.9 of a
      * refresh after the last. */
+    /* With vsync the display paces the pictures: each present waits for a
+     * refresh, so the n - 1 in-between pictures and then the frame take a
+     * refresh each (30 turns on 60 Hz: 29.97). Waiting on the wall clock
+     * as well (below, GWPORT_TWEEN_VSYNC=0) drifts against the refreshes,
+     * and where the frame's present lands just after one, its wait plus the
+     * frame's work leaves no time for the in-between picture: that picture
+     * stays two refreshes (the stutter). The wall clock still holds frames
+     * whose presents did not wait (a display that does not block). */
+    static int vsync_paced = -1;
+    if (vsync_paced < 0) { const char *e = SDL_getenv("GWPORT_TWEEN_VSYNC"); vsync_paced = !(e && e[0] == '0'); }
+    /* only where the refresh is a whole multiple of the frame rate (30 on
+     * 60 Hz; not 45, whose pictures alternate between one and two refreshes) */
+    double ratio = n > 1 ? 1e9 / (double)refresh_ns() / lbFrameRateLimit : 0;
+    if (n > 1 && lbScreenVSync && vsync_paced && ratio > n - 0.03 && ratio < n + 0.03) {
+        uint64_t rf = refresh_ns(), t0 = SDL_GetTicksNS();
+        for (int k = 1; k < n; k++) {
+            SDL_PumpEvents();
+            lbScreenTween((double)k / n);
+        }
+        lbScreenStatTweened++;
+        now = SDL_GetTicksNS();
+        if (now - t0 >= rf * (uint64_t)(n - 1) / 2) {   /* the presents waited */
+            next = now + period;
+            stat_wait_end = now;
+            stat_present_ns = 0;
+            return;
+        }
+        n = 1;
+    }
     if (n > 1 && lbScreenVSync) {
         uint64_t rf = refresh_ns();
         static uint64_t last_tw;
+        int shown = 0;
         for (;;) {
             now = SDL_GetTicksNS();
             if (now + rf * 6 / 10 >= next) break;
@@ -130,7 +168,9 @@ void LbScreenLimitFrameRate(void)
             SDL_PumpEvents();
             double a = (double)(now - start) / (double)period;
             lbScreenTween(a < 0 ? 0 : a > 1 ? 1 : a);
+            shown++;
         }
+        if (shown) lbScreenStatTweened++; else lbScreenStatUntweened++;
         n = 1;   /* no timed ones */
     }
     for (int k = 1; k < n; k++) {
@@ -149,6 +189,8 @@ void LbScreenLimitFrameRate(void)
         if (left > 2000000) SDL_DelayNS(left - 1000000);
     }
     next += period;
+    stat_wait_end = SDL_GetTicksNS();
+    stat_present_ns = 0;
 }
 
 /* GWPORT_SHOTS=ms[,from]: save the screen as shotNN_<ms since start>.bmp
@@ -396,7 +438,21 @@ void LbScreenPresentTween(const unsigned char *src)
     physical_buffer = keep;
 }
 
+static void LbScreenPresent1(void);
 void LbScreenPresent(void)
+{
+    uint64_t t0 = SDL_GetTicksNS();
+    LbScreenPresent1();
+    uint64_t t1 = SDL_GetTicksNS();
+    stat_present_ns += t1 - t0;
+    /* with vsync a present returns at a refresh: a gap of 1.5 refreshes or
+     * more since the last one means a picture stayed for two */
+    static uint64_t last_ret;
+    if (lbScreenVSync && last_ret && t1 - last_ret > refresh_ns() * 3 / 2 && t1 - last_ret < 200000000ull)
+        lbScreenStatRepeats++;
+    last_ret = t1;
+}
+static void LbScreenPresent1(void)
 {
     if (lbScreenBeforePresent) lbScreenBeforePresent();
     if (!lbSdlRenderer || !physical_buffer) return;
