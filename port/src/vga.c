@@ -116,7 +116,9 @@ static void count_frame(void)
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
         double fx_max_take(void);
-        gw_log("fps: worst gap %.1f ms, %d over 20 ms, worst fx %.1f ms", gap_max, slow_n, fx_max_take());
+        int fx_slow_take(int *all);
+        int fx_all, fx_slow = fx_slow_take(&fx_all);
+        gw_log("fps: worst gap %.1f ms, %d over 20 ms, worst fx %.1f ms, fx passes %d (%d over 8 ms)", gap_max, slow_n, fx_max_take(), fx_all, fx_slow);
         gap_max = 0;
         slow_n = 0;
         gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) fx %.1f ms (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",

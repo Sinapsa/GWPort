@@ -66,6 +66,7 @@ enum { L_RIPPLE = 1, L_GLINT = 2, L_FOAM = 4, L_NOISE = 8, L_GOOP = 16, L_ALL = 
 static int fx_layers = L_ALL;
 static double fx_cost_ms;   /* smoothed time per picture */
 static double fx_max_ms;    /* the longest since the fps log took it */
+static int fx_slow_n, fx_n; /* passes over 8 ms, all passes (fps log) */
 
 #define S(p) ((int)sin_tab[(unsigned)(p) & 1023u])
 
@@ -813,11 +814,15 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
     double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     fx_cost_ms += (ms - fx_cost_ms) * 0.05;
     if (ms > fx_max_ms) fx_max_ms = ms;
+    if (ms > 8.0) fx_slow_n++;
+    fx_n++;
 }
 
 /* the longest picture since the last call (the fps log) */
 double fx_max_take(void);
 double fx_max_take(void) { double m = fx_max_ms; fx_max_ms = 0; return m; }
+int fx_slow_take(int *all);
+int fx_slow_take(int *all) { int n = fx_slow_n; *all = fx_n; fx_slow_n = fx_n = 0; return n; }
 
 /* The three groups the launcher and the numpad keys switch: water ripples
  * (ripples and glints), shore waves (foam and its noise), GOOP shine.
