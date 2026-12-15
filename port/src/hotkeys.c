@@ -14,8 +14,14 @@
  *                 second; pictures still at most at the display's rate)
  *   Numpad + / -  scroll speed in a level: Slow / Medium / Fast (ER
  *                 MapDisplay::ScrollHandler, map_scroll_speed)
+ *   W A S D       scroll the map in a level, like the arrow keys (launcher
+ *                 option, on by default; GWPORT_WASD=0 off). They hold the
+ *                 extended arrows in lbKeyOn, which the scroller, ER
+ *                 MapDisplay::ScrollHandler, polls (after GWRecomp). The game
+ *                 always gets the letters too; with the cheat mode on they do
+ *                 not scroll (they are cheat keys then).
  * Until v0.8.62 these were F10, F7, F9, F8 and + / -, with Ctrl+F1..F5 for
- * the five water layers and W A S D for scrolling.
+ * the five water layers.
  * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
@@ -35,6 +41,8 @@
 #include "game.h"
 #include "trap.h"
 
+#define SCROLL_GATE   0x85e1d   /* bit 0: no map scrolling (also while dragging a box) */
+#define LB_KEY_ON     0x9caf0   /* lbKeyOn[256], extended keys at 0x80 + scancode */
 #define RUN_FLAGS_1   0x17661   /* runFlags, second byte */
 #define CHEAT_BIT     0x10      /* set by SALMONAXE */
 #define TURN_COUNTER  0x17472
@@ -72,12 +80,56 @@ static int in_level(void)
     return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC);
 }
 
+/* WASD scrolling (launcher option, on by default, GWPORT_WASD=0 turns it
+ * off). While the cheat mode is on it does nothing: W, S (level select)
+ * and the other letters are the cheat keys then. The building shortcuts
+ * keep clear of W A S D. Held directions (bit 0 up, 1 down, 2 left,
+ * 3 right) and the lbKeyOn entries they hold. */
+static int wasd_on;
+static unsigned pan_held, pan_set;
+static const unsigned pan_key[4] = { 0xc8, 0xd0, 0xcb, 0xcd };
+static const SDL_Scancode pan_arrow[4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
+
+static int pan_bit(int sc)
+{
+    switch (sc) {
+    case SDL_SCANCODE_W: return 1;
+    case SDL_SCANCODE_S: return 2;
+    case SDL_SCANCODE_A: return 4;
+    case SDL_SCANCODE_D: return 8;
+    }
+    return 0;
+}
+
+/* every poll: the held directions into lbKeyOn while the map scrolls */
+static void pan_update(void)
+{
+    unsigned want = in_level() && !(D8(SCROLL_GATE) & 1) && !(D8(RUN_FLAGS_1) & CHEAT_BIT) ? pan_held : 0;
+    const bool *ks = SDL_GetKeyboardState(NULL);
+    for (int i = 0; i < 4; i++) {
+        unsigned b = 1u << i;
+        if (want & b)
+            D8(LB_KEY_ON + pan_key[i]) = 1;
+        else if ((pan_set & b) && !(ks && ks[pan_arrow[i]]))
+            D8(LB_KEY_ON + pan_key[i]) = 0;   /* unless the real arrow is held */
+    }
+    pan_set = want;
+}
+
 static unsigned turbo_base;   /* the speed under the turbo; 0 = no turbo */
 static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 #define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
 
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
+    int pb = wasd_on ? pan_bit(sc) : 0;
+    if (pb && !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+        if (down) pan_held |= (unsigned)pb;
+        else pan_held &= ~(unsigned)pb;
+        if (down) pan_update();
+        return 0;   /* the game still gets the letter (SALMONAXE, the cheat keys) */
+    }
+    if (pb && !down) pan_held &= ~(unsigned)pb;
     switch (sc) {
     case SDL_SCANCODE_KP_6:
         if (down && !turbo_base) {
@@ -155,6 +207,7 @@ void hotkeys_poll(void)
         if (debug_mode) gw_log("debug mode: the cheat mode (SALMONAXE) is on from the start");
     }
     if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
+    if (wasd_on) pan_update();
 }
 
 /* before every present: the overlay text */
@@ -199,6 +252,8 @@ void hotkeys_install(void);
 void hotkeys_install(void)
 {
     lbKeyHook = key_hook;
+    const char *w = getenv("GWPORT_WASD");
+    wasd_on = !(w && w[0] == '0');   /* on unless the launcher turned it off */
     const char *v = getenv("GWPORT_VSYNC");   /* 0 = off; read before the window is made */
     if (v && v[0] == '0') lbScreenVSync = 0;
     const char *e = getenv("GWPORT_SCROLL_SPEED");   /* the launcher's setting */

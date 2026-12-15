@@ -24,6 +24,7 @@ typedef struct {
     int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
     int filter;       /* 0 sharp, 1 EPX (lbScreenFilter; F7 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */
+    int wasd;         /* W A S D scroll the map (GWPORT_WASD=1, hotkeys.c) */
     int controls;     /* 0 classic (v1.1's mouse buttons), 1 modern (GWPORT_CONTROLS=modern, input.c) */
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;

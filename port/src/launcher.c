@@ -87,6 +87,7 @@ void launcher_load(GwSettings *s)
     s->vsync = 1;
     s->scroll = SCROLL_FAST;
     s->controls = 1;
+    s->wasd = 1;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -126,6 +127,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
+        else if (!_stricmp(k, "wasd_scroll")) s->wasd = atoi(v) != 0;
     }
     fclose(f);
 }
@@ -163,10 +165,12 @@ static int save_settings(const GwSettings *s)
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n"
                "; mouse on the map: classic (v1.1), modern (right click moves, left click on the ground deselects)\n"
-               "controls = %s\n",
+               "controls = %s\n"
+               "; 1 = W A S D scroll the map like the arrow keys\n"
+               "wasd_scroll = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel],
-            controls_ini[s->controls]);
+            controls_ini[s->controls], s->wasd);
     fclose(f);
     return 1;
 }
@@ -195,6 +199,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
+    put_env("GWPORT_WASD", s->wasd ? "" : "0");
     snprintf(n, sizeof n, "%d", s->scroll);
     put_env("GWPORT_SCROLL_SPEED", n);
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
@@ -821,6 +826,12 @@ static void draw_options(void)
                 L"drags a box and places buildings, a left click on the ground deselects; right click moves, "
                 L"or gives the order on a plant, a building or an enemy).", ctl, 2, s->controls, 0);
     if (c >= 0) { s->controls = c; changed(); }
+    {
+        static const wchar_t *const offon[2] = {L"Off", L"On"};
+        c = opt_row(L"WASD scrolling", L"W A S D scroll the map like the arrow keys. While the cheat mode is on they do not "
+                    L"scroll: the letters are cheat keys then.", offon, 2, s->wasd, 0);
+        if (c >= 0) { s->wasd = c; changed(); }
+    }
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Game ticks per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
@@ -882,6 +893,7 @@ static void draw_help(void)
         {L"Numpad 5", L"game speed: slow, normal, fast"},
         {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
         {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
+        {L"W A S D", L"scroll the map (option; not in the cheat mode)"},
         {L"Mouse wheel", L"zoom the map (Modern wide)"},
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"}};
