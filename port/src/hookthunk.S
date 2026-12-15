@@ -169,6 +169,8 @@ _wct_zoom_box_draw:
         WC_THUNK map_project, 4
         WC_THUNK map_project_base, 4
         WC_THUNK gamefix_pls_order, 4
+        WC_THUNK gamefix_list_setup, 4
+        WC_THUNK gamefix_list_busy, 4
         WC_THUNK map_sprite_draw1, 4
         WC_THUNK map_sprite_draw2, 4
 
@@ -379,3 +381,62 @@ _wct_snd_start:
         pop     %ecx
         pop     %eax
         ret     $12
+
+/* gamefix.c: the map action's busy test at 0x5d474 (jumped to, not called):
+ * esi = the map action object. Back to 0x5d47d (the picked row counts) or
+ * 0x5d481 (it does not); all registers kept. */
+        .globl  _gf_plant_busy_thunk
+_gf_plant_busy_thunk:
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %esi
+        cld
+        call    _gamefix_plant_busy
+        add     $4, %esp
+        test    %eax, %eax
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        jnz     1f
+        jmp     *_gf_plant_idle_ret
+1:      jmp     *_gf_plant_busy_ret
+
+/* gamefix.c: 0x2d8c9 in the map action chooser (jumped to), eax = the
+ * specialist: on to 0x2d8df (action 6) or 0x2db45 (none); registers kept. */
+        .globl  _gf_rezone_thunk
+_gf_rezone_thunk:
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %eax
+        cld
+        call    _gamefix_rezone
+        add     $4, %esp
+        test    %eax, %eax
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        jnz     1f
+        jmp     *_gf_rezone_ok_ret
+1:      jmp     *_gf_rezone_no_ret
+
+/* gamefix.c: 0xffd8 in the list click handler (jumped to), esi = the
+ * list: eax = -1 and on to 0xffdd (unpick the row), or out by 0x10204. */
+        .globl  _gf_ownrow_thunk
+_gf_ownrow_thunk:
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %esi
+        cld
+        call    _gamefix_own_row
+        add     $4, %esp
+        test    %eax, %eax
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        jnz     1f
+        mov     $0xffffffff, %eax
+        jmp     *_gf_ownrow_back
+1:      jmp     *_gf_ownrow_skip

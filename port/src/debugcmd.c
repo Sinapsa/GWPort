@@ -3,7 +3,8 @@
  * Sources (both may be used at once):
  *   GWPORT_CMDS="ms:command;+ms:command;..."  run each command once the game
  *       has run ms milliseconds (the clock of GWPORT_KEYS and GWPORT_SHOTS;
- *       separator ';'); "+ms" = ms after the previous step, and the step
+ *       separator ';'); "+ms" = ms after the previous step (a step without a
+ *       time is "+0"), and the step
  *       "wait level|menu|options" holds the script until that screen is up
  *       (level: until its turns run). E.g. GWPORT_LOAD=4 with
  *       "0:wait level;+500:centre spec 3;+1000:save 7 TEST".
@@ -29,9 +30,12 @@
  *                                and names of creatures, plants, buildings,
  *                                events, drones, ethereals; the selection
  *   select spec I                select a specialist (key, or a click)
+ *   point X Y | point KIND I     move the pointer there (no click)
  *   pclick X Y [r]               click the side panel or a menu at its own
  *                                640x480 coordinates (no map margin)
  *   peek ADDR [N] / strs ADDR N  data bytes / a table of string pointers
+ *   poke ADDR B [B...]           write bytes (hex) at data offset ADDR
+ *   findptr OFF                  data words that point at data offset OFF
  *   centre X Y | centre spec|creature|plant I   move the view there
  *   click X Y [r] | click spec|creature|plant I [r]   click a map tile or a
  *                                thing on screen (r = right button)
@@ -488,7 +492,7 @@ static void cmd_list(void)
 static void help(void)
 {
     out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options");
-    out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | strs ADDR N");
+    out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | poke ADDR B.. | strs ADDR N");
     out("help | settings | save N [name] | load N | level N | dump spec|creature|plant [all]");
     out("set KIND I FIELD V | fill spec|creature I | spawn plant|creature SPECIES X Y [OWNER]");
     out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
@@ -556,6 +560,15 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "point") && n >= 3) {
+        /* move the pointer to a map tile (or a thing), no click */
+        double x, y;
+        long cx, cy;
+        if (k >= 0) { if (!thing_xy(k, atoi(a[2]), &x, &y)) return; }
+        else { x = atof(a[1]); y = atof(a[2]); }
+        if (!screen_of(x, y, &cx, &cy)) { out("point: not in a level"); return; }
+        LbInputMouseMove(cx, cy);
+        out("point: tile %.2f,%.2f = canvas %ld,%ld", x, y, cx, cy);
     } else if (!_stricmp(a[0], "pclick") && n >= 3) {
         /* the side panel / menus: pointer coordinates as they are */
         int r = n > 3 && a[3][0] == 'r';
@@ -596,6 +609,17 @@ static void run(char *line)
         else if (!done) out("scroll DX DY | scroll left|right|up|down [N]");
     } else if (!_stricmp(a[0], "peek") && n >= 2) {
         cmd_peek((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 64);
+    } else if (!_stricmp(a[0], "poke") && n >= 3) {
+        uint32_t off = (uint32_t)strtoul(a[1], NULL, 16);
+        for (int j = 2; j < n; j++) D8(off + (uint32_t)(j - 2)) = (uint8_t)strtoul(a[j], NULL, 16);
+        cmd_peek(off, n - 2);
+    } else if (!_stricmp(a[0], "findptr") && n >= 2) {
+        /* every u32 in the data object that points at data offset OFF */
+        uint32_t want = g_data_base + (uint32_t)strtoul(a[1], NULL, 16);
+        int hits = 0;
+        for (uint32_t o = 0; o + 4 <= 0xa8c50 && hits < 40; o++)
+            if (D32(o) == want) { out("findptr: at %06lx", (unsigned long)o); hits++; }
+        out("findptr: %d found", hits);
     } else if (!_stricmp(a[0], "strs") && n >= 2) {
         cmd_strs((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 16);
     } else if (!_stricmp(a[0], "zoom") && n >= 2) {
@@ -698,9 +722,13 @@ void debugcmd_poll(void)
         zoom_at = SDL_GetTicks() + 150;
     }
     while (script_pos && *script_pos && !rel_at) {
-        char *colon = strchr(script_pos, ':');
-        if (!colon) { script_pos = NULL; break; }
-        uint64_t at = script_pos[0] == '+' ? step_ms + strtoul(script_pos + 1, NULL, 10)
+        /* "MS:cmd", "+MS:cmd", or a bare "cmd" (= "+0:cmd") */
+        char *q = script_pos + (script_pos[0] == '+');
+        while (*q >= '0' && *q <= '9') q++;
+        int timed = *q == ':' && q > script_pos + (script_pos[0] == '+');
+        char *colon = timed ? q : script_pos - 1;
+        uint64_t at = !timed ? step_ms
+                    : script_pos[0] == '+' ? step_ms + strtoul(script_pos + 1, NULL, 10)
                                            : strtoul(script_pos, NULL, 10);
         if (SDL_GetTicks() < at) break;
         const char *c = colon + 1;
