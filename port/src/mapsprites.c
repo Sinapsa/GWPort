@@ -373,6 +373,62 @@ static void map_pool_install(void)
     patch_call(0x69373, map_pool_e, e, sizeof e);
 }
 
+/* gw_mapxy_to_screenxy (0x55630) and base_mapxy_to_screenxy (0x55810): a
+ * map point's screen position relative to the view. The point's offset from
+ * the camera (Engine.BaseX/BaseY, the view's top-left tile) is taken as a
+ * 16-bit value, so it wraps at +-64 tiles around that corner (the map is
+ * 128 tiles round). A 640x480 view spans about 25 tiles; a 0.5x canvas
+ * about 67, so points near its bottom or right came out on the far side of
+ * the map and were culled (the slot 6 saucer vanished after a small
+ * scroll). Outside 640x480 the camera is moved to the view's middle tile
+ * for the call and the result moved back by the same number of tiles,
+ * which is exact (whole tiles are multiples of 256 before the >> 8). At
+ * 640x480 the original runs unchanged. */
+#define ENGINE 0x84aa4   /* XStep, YStep, BaseX (+8), BaseY (+0xc) */
+static void *orig_project, *orig_project_base;
+
+static uint32_t project(void *orig, uint32_t psx, uint32_t psy, uint32_t x, uint32_t y)
+{
+    int32_t w = (int32_t)D32(0x9ca78), h = (int32_t)D32(0x9ca7c);
+    int32_t xs = (int32_t)D32(ENGINE), ys = (int32_t)D32(ENGINE + 4);
+    if ((w <= 640 && h <= 480) || xs <= 0 || ys <= 0)
+        return wc_call(orig, psx, psy, x, y);
+    /* the canvas middle in tiles along map x (u) and map y (v):
+     * sx = (u - v) * xs, sy = (u + v) * ys per tile */
+    int32_t a = w * 128 / xs, b = h * 128 / ys;   /* 256 * (w/2) / xs, 256 * (h/2) / ys */
+    int32_t ku = (a + b) / 256, kv = (b - a) / 256;
+    uint16_t bx = D16(ENGINE + 8), by = D16(ENGINE + 12);
+    D16(ENGINE + 8) = (uint16_t)(bx + ku);
+    D16(ENGINE + 12) = (uint16_t)(by + kv);
+    uint32_t r = wc_call(orig, psx, psy, x, y);
+    D16(ENGINE + 8) = bx;
+    D16(ENGINE + 12) = by;
+    *(int32_t *)(uintptr_t)psx += (ku - kv) * xs;
+    *(int32_t *)(uintptr_t)psy += (ku + kv) * ys;
+    return r;
+}
+
+uint32_t map_project(uint32_t psx, uint32_t psy, uint32_t x, uint32_t y);
+uint32_t map_project(uint32_t psx, uint32_t psy, uint32_t x, uint32_t y)
+{
+    return project(orig_project, psx, psy, x, y);
+}
+
+uint32_t map_project_base(uint32_t psx, uint32_t psy, uint32_t x, uint32_t y);
+uint32_t map_project_base(uint32_t psx, uint32_t psy, uint32_t x, uint32_t y)
+{
+    return project(orig_project_base, psx, psy, x, y);
+}
+
+static void project_install(void)
+{
+    extern char wct_map_project[], wct_map_project_base[];
+    static const uint8_t p0[] = {0x56, 0x57, 0x55, 0x83, 0xec, 0x34};
+    static const uint8_t p1[] = {0x56, 0x57, 0x55, 0x89, 0xc6};
+    orig_project = hook_wrap(0x55630, wct_map_project, sizeof p0, p0, sizeof p0);
+    orig_project_base = hook_wrap(0x55810, wct_map_project_base, sizeof p1, p1, sizeof p1);
+}
+
 void map_sprites_install(int width, int height)
 {
     refresh_hr_relocate();
@@ -384,6 +440,7 @@ void map_sprites_install(int width, int height)
         gw_fatal("map sprites: screen height %d over %d", height, MAX_BUCKETS);
     uint32_t md = g_data_base + MAP_DISPLAY;
     map_pool_install();
+    project_install();
     centre_patch(width, height);
 
     /* md-relative displacements of buckets[]: PutThingInBucket (5),

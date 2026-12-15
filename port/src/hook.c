@@ -58,6 +58,7 @@ void video_hooks_install(void);
 void mem_hooks_install(void);
 void er_hooks_install(void);
 void movie_hooks_install(void);
+void gamefix_install(void);
 void sound_hooks_install(void);
 
 void hooks_install(void)
@@ -68,4 +69,5 @@ void hooks_install(void)
     video_hooks_install();
     er_hooks_install();
     movie_hooks_install();
+    gamefix_install();
 }

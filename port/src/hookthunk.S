@@ -166,6 +166,9 @@ _wct_zoom_box_draw:
         pop     %ecx
         ret     $4
         WC_THUNK map_sprite_draw0, 4
+        WC_THUNK map_project, 4
+        WC_THUNK map_project_base, 4
+        WC_THUNK gamefix_pls_order, 4
         WC_THUNK map_sprite_draw1, 4
         WC_THUNK map_sprite_draw2, 4
 
