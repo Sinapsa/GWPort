@@ -85,10 +85,13 @@ static int green_sea(void)
     return n > 512;
 }
 
+static int fx_green;   /* this level's sea is green (worlds B and C) */
+static uint8_t is_dark[256];
+
 static void classify(const uint32_t *lut)
 {
     static int last_green = -1;
-    int green = green_sea();
+    int green = fx_green = green_sea();
     if (lut_ok && green == last_green && !memcmp(last_lut, lut, sizeof last_lut)) return;
     last_green = green;
     memcpy(last_lut, lut, sizeof last_lut);
@@ -104,6 +107,7 @@ static void classify(const uint32_t *lut)
         /* sea-like: the teal sea and the navy fade into the void past the
          * map's edge; grey rock (r = b) and GOOP stay land */
         is_land[k] = t != FX_WATER && r + g + b >= 24 && (t == FX_GOOP || b <= r + 8);
+        is_dark[k] = r + g + b < 0x90;
     }
 }
 
@@ -323,6 +327,21 @@ enum { JOB_ROWS, JOB_CLASSIFY, JOB_TILES };
 static int pool_run(int kind, int items);
 static int cls_w, cls_h;
 
+/* how many of the 16 terrain pixels 3 and 7 px from (x, y) are not land
+ * (two rings, so a regular pattern of specks does not see its own) */
+static int sea_around(int x, int y)
+{
+    static const int8_t d[16][2] = { {-3,0},{3,0},{0,-3},{0,3},{-2,-2},{2,-2},{-2,2},{2,2},
+                                     {-7,0},{7,0},{0,-7},{0,7},{-5,-5},{5,-5},{-5,5},{5,5} };
+    int n = 0;
+    for (int i = 0; i < 16; i++) {
+        int t = terrain(x + d[i][0], y + d[i][1]);
+        n += t >= 0 && !is_land[t];   /* sea, or the darkest sea shades (taken as void) */
+        if (i == 3 && n < 2) return n;   /* solid land: stop early */
+    }
+    return n;
+}
+
 /* classify frame rows 32 b .. 32 b + 31 (every other one) into wcls */
 static void classify_band(int b, int16_t *trow)
 {
@@ -337,6 +356,10 @@ static void classify_band(int b, int16_t *trow)
             int tv = trow[x];
             if (tv < 0) continue;   /* nothing drawn there: keep what was seen */
             uint8_t k = is_land[tv] ? 1 : kind_of[tv] == FX_WATER ? 2 : 0;
+            /* the green sea darkens (FADE) into colours the land uses too:
+             * a dark speck with sea on half its sides (any speck: on
+             * three quarters) is sea, not an island */
+            if (k == 1 && fx_green && sea_around(x, y) >= (is_dark[tv] ? 8 : 12)) k = 2;
             int X = (base_x + x) >> 1;
             uint8_t *p = c + ((X + xo) & (WM_W - 1));
             if (*p != k) {
