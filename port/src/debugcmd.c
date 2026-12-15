@@ -29,6 +29,14 @@
  *                                their number key and panel circle), counts
  *                                and names of creatures, plants, buildings,
  *                                events, drones, ethereals; the selection
+ *   kill KIND I | kill KIND all [OWNER]   kill a specialist, creature,
+ *                                plant or building (or all of a kind, or
+ *                                one player's) by the game's own death:
+ *                                animation, corpse, wreck, counters
+ *   clear [OWNER]                kill all creatures, plants, buildings and
+ *                                the other players' specialists (with
+ *                                OWNER: that player's things, specialists
+ *                                too)
  *   select spec I                select a specialist (key, or a click)
  *   point X Y | point KIND I     move the pointer there (no click)
  *   pclick X Y [r]               click the side panel or a menu at its own
@@ -106,13 +114,14 @@ extern void (*lbMouseWheel)(float dy);
 #define ENGINE_BASE_X 0x84aac
 #define ENGINE_BASE_Y 0x84ab0
 
-enum { T_SPEC, T_CRE, T_PLANT };
+enum { T_SPEC, T_CRE, T_PLANT, T_BLD, T_NKINDS };
 /* ttype (Thing +6): 1 creature, 2 plant, 3 specialist, 4 building, 5 effect,
  * 6 event, 7 drone, 8 ethereal; 0 = a free entry */
 static const struct { const char *name; uint32_t table, size; int count, ttype; } kinds[] = {
     {"spec", SPEC_TABLE, SPEC_SIZE, SPEC_COUNT, 3},
     {"creature", CRE_TABLE, CRE_SIZE, CRE_COUNT, 1},
     {"plant", PLANT_TABLE, PLANT_SIZE, PLANT_COUNT, 2},
+    {"building", 0x63276, 67, 256, 4},
 };
 
 /* settable fields: kind, name, offset (spec: < 0x100 = PlSpec, >= 0x100 = its
@@ -128,6 +137,7 @@ static const struct { int kind; const char *name; int off, size; } fields[] = {
     {T_CRE, "mode", 95, 1},          {T_CRE, "species", 122, 1},
     {T_PLANT, "health", 44, 2},      {T_PLANT, "age", 47, 1},
     {T_PLANT, "wood", 48, 1},        {T_PLANT, "species", 43, 1},
+    {T_BLD, "health", 43, 2},        {T_BLD, "type", 45, 1},
 };
 
 static void out(const char *fmt, ...)
@@ -149,7 +159,7 @@ static uint8_t *thing(int kind, int i)
 
 static int kind_of(const char *s)
 {
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < T_NKINDS; k++)
         if (!_stricmp(s, kinds[k].name) || (s[0] && !_strnicmp(s, kinds[k].name, strlen(s)) && strlen(s) >= 2))
             return k;
     return -1;
@@ -187,9 +197,12 @@ static void dump_one(int kind, int i, uint8_t *p)
         out("creature %d: player %d species %d at %.2f,%.2f state %d mode %d health %d/%d energy %d/%d life %d",
             i, p[24], p[122], x, y, p[94], p[95], *(int16_t *)(p + 106), *(int16_t *)(p + 100),
             *(int16_t *)(p + 104), *(int16_t *)(p + 98), *(int16_t *)(p + 102));
+    } else if (kind == T_PLANT) {
+        out("plant %d: player %d species %d at %.2f,%.2f health %d age %d wood %d%s", i, p[24], p[43], x, y,
+            *(int16_t *)(p + 44), p[47], p[48], p[0x2e] & 0x88 ? " (falling)" : "");
     } else {
-        out("plant %d: player %d species %d at %.2f,%.2f health %d age %d wood %d", i, p[24], p[43], x, y,
-            *(int16_t *)(p + 44), p[47], p[48]);
+        out("building %d: player %d %s (type %d) at %.2f,%.2f health %d", i, p[24], txt(0x14ed8, p[45], 42), p[45],
+            x, y, *(int16_t *)(p + 43));
     }
 }
 
@@ -241,6 +254,7 @@ static void cmd_fill(int kind, int i)
 {
     uint8_t *p = thing(kind, i);
     if (!p) { out("no %s %d", kinds[kind].name, i); return; }
+    if (kind == T_BLD) { out("fill: not for buildings (`set building I health V`)"); return; }
     if (kind == T_SPEC) {
         uint8_t *s = spec_of(p);
         if (s) { s[26] = s[25]; s[27] = s[24]; }
@@ -454,6 +468,10 @@ static void cmd_list(void)
     out("level byte %d, turn %lu, you are player %d, camera %d,%d, pointer at %.2f,%.2f, selected %s", (int8_t)D8(pl + PLAYER_LEVEL),
         (unsigned long)D32(TURN), me, (int16_t)D16(MAP_DISPLAY), (int16_t)D16(MAP_DISPLAY + 2),
         (D16(MAP_DISPLAY + 0xc) & 0x7fff) / 256.0, (D16(MAP_DISPLAY + 0xe) & 0x7fff) / 256.0, sel_name(sel));
+    /* the map action a click would do (object 0x85a87 +0x1d; -1 none, 6 =
+     * a botanist's zone); the pointer shows it: zone = plant animation,
+     * research = magnifier, attack = red or blue cross */
+    out("map action under the pointer: %d", (int8_t)D8(0x85aa4));
     out("specialists (key = number key, press twice to centre; `click spec I` / `centre spec I`):");
     for (int i = 0; i < SPEC_COUNT; i++) {
         uint8_t *p = thing(T_SPEC, i);
@@ -474,6 +492,13 @@ static void cmd_list(void)
             (*(uint16_t *)(p + 7) & 0x7fff) / 256.0, (*(uint16_t *)(p + 9) & 0x7fff) / 256.0, (int8_t)p[0x55]);
     }
     count_table("creatures", CRE_TABLE, CRE_SIZE, CRE_COUNT, 1, 122, TXT_CREATURE, 25, NULL);
+    {   /* dead ones stay in the tables a while: corpses (state 0x18 dying,
+         * 0x19/0x1a dead) until they rot or are eaten; plants falling over */
+        int dc = 0, fp = 0;
+        for (int i = 0; i < CRE_COUNT; i++) { uint8_t *p = thing(T_CRE, i); dc += p && p[0x5e] >= 0x18 && p[0x5e] <= 0x1a; }
+        for (int i = 0; i < PLANT_COUNT; i++) { uint8_t *p = thing(T_PLANT, i); fp += p && (p[0x2e] & 0x88); }
+        out("  (of those: %d creatures dying or dead, %d plants falling)", dc, fp);
+    }
     count_table("plants", PLANT_TABLE, PLANT_SIZE, PLANT_COUNT, 2, 43, 0, 12, plant_names);
     count_table("buildings", BLD_TABLE, 67, 256, 4, 45, TXT_BUILDING, 42, NULL);
     static const char *const ev[] = {"drop lab", "ethereal", "meteor storm", "big bang", "shield arc up",
@@ -489,9 +514,75 @@ static void cmd_list(void)
         (int16_t)D16(PLANT_NUM), (int16_t)D16(0x19685), (int16_t)D16(0x1af7c));
 }
 
+/* kill: through the game's own death paths, so it runs its normal death
+ * (animation, references, counters):
+ *  specialist: Damage, vtable +0x23 slot +0x34 (eax thing, edx amount, ebx 0)
+ *  creature:   Creature::Kill 0x392c0 (eax creature, dl 4, ebx 0), as its
+ *              starvation / old-age callers do (its Damage can shrug a hit off)
+ *  plant:      Plant::Damage 0x46fb0 (eax plant, dx amount): health +0x2c
+ *              drops below 0 and Plant::Die 0x46e30 fells it */
+static int kill_one(int kind, int i)
+{
+    uint8_t *p = thing(kind, i);
+    if (!p) return 0;
+    if (kind == T_SPEC && ((int8_t)p[0x55] == 3 || (int8_t)p[0x55] == 4)) return 0;   /* dead / dying */
+    if (kind == T_CRE) {
+        /* the guards of its caller 0x3a5d0 (lifespan +0x66 run out):
+         * not dead (vtable +0x68), not in state 0xf or 0x13 */
+        uint32_t vt = *(uint32_t *)(p + 0x23);
+        if (!vt || (wc_call((void *)(uintptr_t)*(uint32_t *)(uintptr_t)(vt + 0x68),
+                            (uint32_t)(uintptr_t)p, 0, 0, 0) & 0xff)) return 0;
+        if (p[0x5e] == 0xf || p[0x5e] == 0x13 || p[0x5e] == 0x18) return 0;
+        GAME_CALL(0x392c0, (uint32_t)(uintptr_t)p, 4, 0, 0);
+        return 1;
+    }
+    if (kind == T_PLANT) {
+        if (p[0x2e] & 0x88) return 0;                        /* falling / fallen */
+        GAME_CALL(0x46fb0, (uint32_t)(uintptr_t)p, 30000, 0, 0);
+        return 1;
+    }
+    if (kind == T_BLD && *(int16_t *)(p + 43) <= 0) return 0;    /* wrecked */
+    uint32_t vt = *(uint32_t *)(p + 0x23);
+    uint32_t fn = vt ? *(uint32_t *)(uintptr_t)(vt + 0x34) : 0;
+    if (!fn) return 0;
+    wc_call((void *)(uintptr_t)fn, (uint32_t)(uintptr_t)p, 30000, 0, 0);
+    return 1;
+}
+
+static void cmd_kill(int kind, const char *which, const char *owner)
+{
+    if (!in_level()) { out("kill: not in a level"); return; }
+    if (_stricmp(which, "all")) {
+        int i = atoi(which);
+        out("kill: %s %d %s", kinds[kind].name, i, kill_one(kind, i) ? "hit" : "not there (or already dying)");
+        return;
+    }
+    int n = 0, pl = owner ? atoi(owner) : -1;
+    for (int i = 0; i < kinds[kind].count; i++) {
+        uint8_t *p = thing(kind, i);
+        if (p && (pl < 0 || p[24] == pl)) n += kill_one(kind, i);
+    }
+    out("kill: %d %ss hit%s", n, kinds[kind].name, pl >= 0 ? " (that player's)" : "");
+}
+
+static void cmd_clear(const char *owner)
+{
+    if (!in_level()) { out("clear: not in a level"); return; }
+    int pl = owner ? atoi(owner) : -1, me = D8(CUR_PLAYER), n[T_NKINDS] = {0};
+    for (int k = 0; k < T_NKINDS; k++)
+        for (int i = 0; i < kinds[k].count; i++) {
+            uint8_t *p = thing(k, i);
+            if (!p || (pl >= 0 && p[24] != pl) || (pl < 0 && k == T_SPEC && p[24] == me)) continue;
+            n[k] += kill_one(k, i);
+        }
+    out("clear: %d specialists, %d creatures, %d plants, %d buildings hit%s", n[T_SPEC], n[T_CRE], n[T_PLANT],
+        n[T_BLD], pl >= 0 ? " (that player's)" : " (your specialists spared)");
+}
+
 static void help(void)
 {
     out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options");
+    out("kill spec|creature|plant|building I | kill KIND all [OWNER] | clear [OWNER]");
     out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | poke ADDR B.. | strs ADDR N");
     out("help | settings | save N [name] | load N | level N | dump spec|creature|plant [all]");
     out("set KIND I FIELD V | fill spec|creature I | spawn plant|creature SPECIES X Y [OWNER]");
@@ -577,6 +668,10 @@ static void run(char *line)
         rel_button = r;
         rel_at = GetTickCount() + 150;
         out("pclick: %s at %s,%s", r ? "right" : "left", a[1], a[2]);
+    } else if (!_stricmp(a[0], "kill") && k >= 0 && n >= 3) {
+        cmd_kill(k, a[2], n > 3 ? a[3] : NULL);
+    } else if (!_stricmp(a[0], "clear")) {
+        cmd_clear(n > 1 ? a[1] : NULL);
     } else if (!_stricmp(a[0], "select") && k == T_SPEC && n >= 3) {
         /* the player's own: his number key; others: a click on him */
         int i = atoi(a[2]);
