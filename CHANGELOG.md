@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.61, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.62, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -26,6 +26,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Options → Panel: "Fit height" enlarges the side panel to the screen's height in Modern wide.
 - W A S D scroll the map in a level, like the arrow keys.
 - Modern mouse controls (Options → Controls, on by default): right click moves, left click on the ground deselects, as in StarCraft. Classic keeps the 1996 buttons.
+- Water ripples, shore waves and GOOP shine are three separate options in the launcher, each with its cost, and Numpad 1 / 2 / 3 switch them while playing.
 - Fixed: tooltips next to the side panel were cut in two when the map was zoomed.
 - Fixed: at 0.5x zoom, about half of the plants could be missing, and appeared or disappeared as the map scrolled.
 - Fixed: pressing a specialist's number twice did not centre him on the screen in wide mode.

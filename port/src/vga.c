@@ -100,8 +100,25 @@ static void count_frame(void)
     DWORD now = GetTickCount();
     if (!start) { start = now; frames0 = lbFrameCount; turns0 = turn; }
     presents++;
+    static uint64_t last_pc;
+    static double gap_max;   /* the longest time between two presents */
+    static int slow_n;       /* presents more than 20 ms after the last */
+    LARGE_INTEGER pcl, pf;
+    QueryPerformanceCounter(&pcl);
+    QueryPerformanceFrequency(&pf);
+    uint64_t pc = (uint64_t)pcl.QuadPart;
+    if (last_pc) {
+        double g = (double)(pc - last_pc) * 1000.0 / (double)pf.QuadPart;
+        if (g > gap_max) gap_max = g;
+        if (g > 20.0) slow_n++;
+    }
+    last_pc = pc;
     if (now - start >= 5000) {
         double secs = (now - start) / 1000.0;
+        double fx_max_take(void);
+        gw_log("fps: worst gap %.1f ms, %d over 20 ms, worst fx %.1f ms", gap_max, slow_n, fx_max_take());
+        gap_max = 0;
+        slow_n = 0;
         gw_log("fps: %.1f frames, %.1f presents, %.1f turns (target %u tps, turn %lu) fx %.1f ms (blits %lu %lu %lu %lu %lu) (er DrawSingleColumn %lu, DrawRefreshColumns %lu, Draw %lu, FragCopy %lu, RefreshFromBScreen %lu, ScrollHandler %lu, edges %lu, RegisterPoint %lu, radar dots %lu)",
                (lbFrameCount - frames0) / secs, presents / secs, (turn - turns0) / secs,
                *(unsigned char *)(g_data_base + 0x174a3), turn, fx_cost(), blit_calls[0], blit_calls[1], blit_calls[2], blit_calls[3], blit_calls[4],

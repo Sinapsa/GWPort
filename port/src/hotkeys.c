@@ -5,6 +5,8 @@
  *   F9      game speed: Slow 30 / Normal 45 / Fast 60 turns per second (the
  *           frame cap, lbFrameRateLimit: the game runs one turn per frame)
  *   F10     water and GOOP effects on / off (fx.c)
+ *   Numpad 1 / 2 / 3  water ripples / shore waves / GOOP shine on / off
+ *           (fx.c fx_toggle_group; also the launcher's three options)
  *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
  *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
  *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
@@ -52,6 +54,7 @@ int fx_enabled(void);
 void fx_set_enabled(int on);
 int zoom_info(char *buf, int n);
 void fx_toggle_layer(int i, char *buf, int n);
+void fx_toggle_group(int g, char *buf, int n);
 double fx_cost(void);
 
 static const unsigned speeds[3] = { 30, 45, 60 };
@@ -167,6 +170,13 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         if (down && !repeat) {
             lbScreenFilter = !lbScreenFilter;
             show_notice("Filter: %s", lbScreenFilter ? "EPX" : "Sharp");
+        }
+        return 1;
+    case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
+        if (down && !repeat) {
+            char b[72];
+            fx_toggle_group(sc - SDL_SCANCODE_KP_1, b, sizeof b);
+            show_notice("%s", b);
         }
         return 1;
     case SDL_SCANCODE_F10:

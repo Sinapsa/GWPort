@@ -18,7 +18,9 @@ typedef struct {
     int vsync;        /* pictures wait for the display's refresh (GWPORT_VSYNC) */
     int videos;       /* VIDEOS_* */
     int show;         /* show the launcher at start */
-    int water_fx;     /* animated water and GOOP (fx.c) */
+    int ripples;      /* water ripples and glints (fx.c; Numpad 1) */
+    int waves;        /* shore waves (fx.c; Numpad 2) */
+    int goop;         /* GOOP shine (fx.c; Numpad 3) */
     int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
     int filter;       /* 0 sharp, 1 EPX (lbScreenFilter; F7 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */

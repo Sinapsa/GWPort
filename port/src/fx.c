@@ -65,6 +65,7 @@ static int16_t sin_tab[1024];      /* sin * 4096, 1024 steps per turn */
 enum { L_RIPPLE = 1, L_GLINT = 2, L_FOAM = 4, L_NOISE = 8, L_GOOP = 16, L_ALL = 31 };
 static int fx_layers = L_ALL;
 static double fx_cost_ms;   /* smoothed time per picture */
+static double fx_max_ms;    /* the longest since the fps log took it */
 
 #define S(p) ((int)sin_tab[(unsigned)(p) & 1023u])
 
@@ -811,7 +812,12 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
     effects_run(dst, dst_pitch, src, w, h, lut);
     double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     fx_cost_ms += (ms - fx_cost_ms) * 0.05;
+    if (ms > fx_max_ms) fx_max_ms = ms;
 }
+
+/* the longest picture since the last call (the fps log) */
+double fx_max_take(void);
+double fx_max_take(void) { double m = fx_max_ms; fx_max_ms = 0; return m; }
 
 /* for the debug overlay and the layer notice */
 double fx_cost(void);
@@ -820,6 +826,25 @@ double fx_cost(void) { return lbScreenView.effects ? fx_cost_ms : 0; }
 static const char *const layer_names[5] = { "Ripples", "Glints", "Foam", "Foam noise", "GOOP shine" };
 
 /* Ctrl+F1..F5: switch layer i (0..4); writes the notice text */
+/* The three groups the launcher and the numpad keys switch: water ripples
+ * (ripples and glints), shore waves (foam and its noise), GOOP shine.
+ * Turning one on also turns the effects on if F10 had them off. */
+void fx_set_enabled(int on);
+int fx_enabled(void);
+void fx_toggle_group(int g, char *buf, int n);
+void fx_toggle_group(int g, char *buf, int n)
+{
+    static const int masks[3] = { L_RIPPLE | L_GLINT, L_FOAM | L_NOISE, L_GOOP };
+    static const char *const names[3] = { "Water ripples", "Shore waves", "GOOP shine" };
+    if (g < 0 || g > 2) return;
+    int on = (fx_layers & masks[g]) != masks[g] || !fx_enabled();
+    if (on) fx_layers |= masks[g];
+    else fx_layers &= ~masks[g];
+    if (on && !fx_enabled()) fx_set_enabled(1);
+    snprintf(buf, (size_t)n, "%s: %s", names[g], on ? "on" : "off");
+    gw_log("fx layers %02x", fx_layers);
+}
+
 void fx_toggle_layer(int i, char *buf, int n);
 void fx_toggle_layer(int i, char *buf, int n)
 {

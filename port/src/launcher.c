@@ -83,7 +83,7 @@ void launcher_load(GwSettings *s)
     s->speed = SPEED_NORMAL;
     s->videos = VIDEOS_ALL;
     s->show = 1;
-    s->water_fx = 1;
+    s->ripples = s->waves = s->goop = 1;
     s->vsync = 1;
     s->scroll = SCROLL_FAST;
     s->controls = 1;
@@ -118,7 +118,10 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "vsync")) s->vsync = atoi(v) != 0;
         else if (!_stricmp(k, "videos")) s->videos = pick(v, videos_ini, 3, s->videos);
         else if (!_stricmp(k, "launcher")) s->show = atoi(v) != 0;
-        else if (!_stricmp(k, "water_effects")) s->water_fx = atoi(v) != 0;
+        else if (!_stricmp(k, "water_effects")) { if (!atoi(v)) s->ripples = s->waves = s->goop = 0; }   /* before v0.8.62 */
+        else if (!_stricmp(k, "water_ripples")) s->ripples = atoi(v) != 0;
+        else if (!_stricmp(k, "shore_waves")) s->waves = atoi(v) != 0;
+        else if (!_stricmp(k, "goop_shine")) s->goop = atoi(v) != 0;
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
@@ -148,8 +151,11 @@ static int save_settings(const GwSettings *s)
                "videos = %s\n"
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
                "launcher = %d\n"
-               "; 1 = animated water ripples and GOOP shine in levels (only the picture changes)\n"
-               "water_effects = %d\n"
+               "; level effects, 1 = on (only the picture changes): ripples and glints on the sea,\n"
+               "; waves rolling onto the coast, a shine on GOOP (Numpad 1 / 2 / 3 while playing)\n"
+               "water_ripples = %d\n"
+               "shore_waves = %d\n"
+               "goop_shine = %d\n"
                "; map scroll speed: slow, medium, fast (+ and - change it while playing)\n"
                "scroll_speed = %s\n"
                "; scaling filter: sharp, epx (F7 changes it while playing)\n"
@@ -159,7 +165,7 @@ static int save_settings(const GwSettings *s)
                "; mouse on the map: classic (v1.1), modern (right click moves, left click on the ground deselects)\n"
                "controls = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
-            s->water_fx, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel],
+            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel],
             controls_ini[s->controls]);
     fclose(f);
     return 1;
@@ -181,7 +187,10 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_NOINTRO", s->videos >= VIDEOS_NOINTRO ? "1" : "");
     put_env("GWPORT_NOMOVIES", s->videos == VIDEOS_NONE ? "1" : "");
     put_env("GWPORT_FULLSCREEN", s->fullscreen ? "1" : "");
-    put_env("GWPORT_WATER_FX", s->water_fx ? "" : "0");
+    int layers = (s->ripples ? 0x03 : 0) | (s->waves ? 0x0c : 0) | (s->goop ? 0x10 : 0);
+    snprintf(n, sizeof n, "%x", layers);
+    put_env("GWPORT_WATER_LAYERS", n);
+    put_env("GWPORT_WATER_FX", layers ? "" : "0");
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
@@ -824,10 +833,20 @@ static void draw_options(void)
 
     opt_header(L"EFFECTS");
     static const wchar_t *const onoff[2] = {L"Off", L"On"};
-    c = opt_row(L"Water and GOOP", L"Ripples and drifting glints on the sea and a soft shine on GOOP, in levels. "
-                L"Only the picture changes; the game plays the same. F10 turns it on and off while playing.",
-                onoff, 2, s->water_fx, 0);
-    if (c >= 0) { s->water_fx = c; changed(); }
+    /* costs measured on save slot 6 at 0.5x, scrolling over land and sea
+     * (1984 x 1112 canvas): the time each adds to the worst picture */
+    c = opt_row(L"Water ripples", L"Ripples and drifting glints on the sea. Only the picture changes. "
+                L"Cost: about 2 ms a picture, up to 10 ms zoomed out to 0.5× — turn it off if the game stutters. "
+                L"Numpad 1 while playing.", onoff, 2, s->ripples, 0);
+    if (c >= 0) { s->ripples = c; changed(); }
+    c = opt_row(L"Shore waves", L"Foam lines rolling in onto the coast. Only the picture changes. "
+                L"Cost: about 2 ms a picture, up to 10 ms zoomed out, more while scrolling. Numpad 2 while playing.",
+                onoff, 2, s->waves, 0);
+    if (c >= 0) { s->waves = c; changed(); }
+    c = opt_row(L"GOOP shine", L"A soft shine on the GOOP specks. Only the picture changes. "
+                L"Cost: up to 14 ms a picture zoomed out to 0.5× where there is much GOOP. Numpad 3 while playing. "
+                L"F10 turns all three effects on and off.", onoff, 2, s->goop, 0);
+    if (c >= 0) { s->goop = c; changed(); }
 
     SelectClipRgn(cv.dc, NULL);
     if (keep) {   /* restore everything outside the list rectangle */
@@ -860,8 +879,8 @@ static void draw_help(void)
         {L"F7", L"filter: sharp or EPX"},
         {L"F8 (hold)", L"turbo: up to 4 times the game speed"},
         {L"F9", L"game speed: slow, normal, fast"},
-        {L"F10", L"water and GOOP on or off"},
-        {L"Ctrl+F1…F5", L"water layers one by one (look or speed)"},
+        {L"F10", L"all water and GOOP effects on or off"},
+        {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
         {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"Mouse wheel", L"zoom the map (Modern wide)"},
         {L"Alt + Enter", L"fullscreen or window"},
