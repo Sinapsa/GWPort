@@ -24,12 +24,12 @@
  * is seen and recomputed only in the tiles where it changed (world maps,
  * below). Scrolling and in-between pictures cost nothing there.
  *
- * Layers (fx_layers, each can be switched off: Ctrl+F1..F5 while playing,
- * GWPORT_WATER_LAYERS = a hex mask): ripples, glints, foam crests on the
+ * Layers (fx_layers, GWPORT_WATER_LAYERS = a hex mask; the launcher and
+ * Numpad 1 / 2 / 3 switch them in three groups, fx_toggle_group): ripples, glints, foam crests on the
  * water, the foam's noise texture, GOOP shine. (A surf layer on the sand by
  * the sea was dropped: it cost the most and showed little.)
  *
- * GWPORT_WATER_FX=0 starts with it off (the launcher's option); F10 turns it
+ * GWPORT_WATER_FX=0 starts with it off (all three launcher options off); Numpad 0 turns it
  * on and off while playing (hotkeys.c). */
 #include <stdint.h>
 #include <stdio.h>
@@ -819,16 +819,9 @@ static void effects(uint32_t *dst, int dst_pitch, const unsigned char *src, int 
 double fx_max_take(void);
 double fx_max_take(void) { double m = fx_max_ms; fx_max_ms = 0; return m; }
 
-/* for the debug overlay and the layer notice */
-double fx_cost(void);
-double fx_cost(void) { return lbScreenView.effects ? fx_cost_ms : 0; }
-
-static const char *const layer_names[5] = { "Ripples", "Glints", "Foam", "Foam noise", "GOOP shine" };
-
-/* Ctrl+F1..F5: switch layer i (0..4); writes the notice text */
 /* The three groups the launcher and the numpad keys switch: water ripples
  * (ripples and glints), shore waves (foam and its noise), GOOP shine.
- * Turning one on also turns the effects on if F10 had them off. */
+ * Turning one on also turns the effects on if Numpad 0 had them off. */
 void fx_set_enabled(int on);
 int fx_enabled(void);
 void fx_toggle_group(int g, char *buf, int n);
@@ -845,17 +838,11 @@ void fx_toggle_group(int g, char *buf, int n)
     gw_log("fx layers %02x", fx_layers);
 }
 
-void fx_toggle_layer(int i, char *buf, int n);
-void fx_toggle_layer(int i, char *buf, int n)
-{
-    if (i < 0 || i > 4) return;
-    fx_layers ^= 1 << i;
-    char st[6];
-    for (int k = 0; k < 5; k++) st[k] = fx_layers & (1 << k) ? "RGFNP"[k] : '-';
-    st[5] = 0;
-    snprintf(buf, (size_t)n, "%s: %s  [%s]", layer_names[i], fx_layers & (1 << i) ? "on" : "off", st);
-    gw_log("fx layers %02x", fx_layers);
-}
+/* for the debug overlay and the layer notice */
+double fx_cost(void);
+double fx_cost(void) { return lbScreenView.effects ? fx_cost_ms : 0; }
+
+
 
 static int fx_on;
 

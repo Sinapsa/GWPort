@@ -1,26 +1,21 @@
 /* Keys for the port (not the game's), the short notices they show, and the
  * debug overlay.
  *
- * Keys (taken through lbKeyHook before the game sees them):
- *   F9      game speed: Slow 30 / Normal 45 / Fast 60 turns per second (the
- *           frame cap, lbFrameRateLimit: the game runs one turn per frame)
- *   F10     water and GOOP effects on / off (fx.c)
- *   Numpad 1 / 2 / 3  water ripples / shore waves / GOOP shine on / off
- *           (fx.c fx_toggle_group; also the launcher's three options)
- *   + / -   scroll speed in a level: Slow / Medium / Fast (ER
- *           MapDisplay::ScrollHandler, map_scroll_speed). Only in a level:
- *           elsewhere the game uses - and = itself (code 0x96e7, a 3D view).
- *   Ctrl+F1..F5  water layers one by one: ripples, glints, foam, foam
- *           noise, GOOP shine (fx.c fx_toggle_layer), with the effects'
- *           time per picture
- *   F7      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
- *   F8      turbo while held: 4 x the game speed (up to 240 turns a second;
- *           pictures still at most at the display's rate, LbScreenSwap)
- *   W A S D scroll the map in a level, like the arrow keys (after
- *           GWRecomp: they hold the extended arrows in lbKeyOn, which the
- *           scroller, ER MapDisplay::ScrollHandler, polls). The game still
- *           gets the letters (the SALMONAXE check reads them in a level),
- *           except with the cheat mode on, where S is its level select.
+ * Keys (taken through lbKeyHook before the game sees them), all on the
+ * numpad, clear of the game's keys and of the SALMONAXE cheat keys (letters
+ * and F5..F10; GOALS "Keys clear of the cheat keys"):
+ *   Numpad 0      water and GOOP effects on / off (fx.c)
+ *   Numpad 1/2/3  water ripples / shore waves / GOOP shine on / off
+ *                 (fx.c fx_toggle_group; also the launcher's three options)
+ *   Numpad 4      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
+ *   Numpad 5      game speed: Slow 30 / Normal 45 / Fast 60 turns per second
+ *                 (the frame cap, lbFrameRateLimit: one turn per frame)
+ *   Numpad 6      turbo while held: 4 x the game speed (up to 240 turns a
+ *                 second; pictures still at most at the display's rate)
+ *   Numpad + / -  scroll speed in a level: Slow / Medium / Fast (ER
+ *                 MapDisplay::ScrollHandler, map_scroll_speed)
+ * Until v0.8.62 these were F10, F7, F9, F8 and + / -, with Ctrl+F1..F5 for
+ * the five water layers and W A S D for scrolling.
  * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
@@ -46,14 +41,11 @@
 #define CURRENT_IFC   0x157e8
 #define PENDING_IFC   0x157ec
 #define IFC_LEVEL     0x85e9a
-#define SCROLL_GATE   0x85e1d   /* bit 0: no map scrolling (also while dragging a box) */
-#define LB_KEY_ON     0x9caf0   /* lbKeyOn[256], extended keys at 0x80 + scancode */
 
 extern int32_t map_scroll_speed;   /* ER mapdisp.cpp: 0 slow, 1 medium, 2 fast */
 int fx_enabled(void);
 void fx_set_enabled(int on);
 int zoom_info(char *buf, int n);
-void fx_toggle_layer(int i, char *buf, int n);
 void fx_toggle_group(int g, char *buf, int n);
 double fx_cost(void);
 
@@ -80,63 +72,14 @@ static int in_level(void)
     return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC);
 }
 
-/* WASD: held directions (bit 0 up, 1 down, 2 left, 3 right) and the
- * lbKeyOn entries they hold */
-static unsigned pan_held, pan_set;
-static const unsigned pan_key[4] = { 0xc8, 0xd0, 0xcb, 0xcd };
-static const SDL_Scancode pan_arrow[4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT };
-
-static int pan_bit(int sc)
-{
-    switch (sc) {
-    case SDL_SCANCODE_W: return 1;
-    case SDL_SCANCODE_S: return 2;
-    case SDL_SCANCODE_A: return 4;
-    case SDL_SCANCODE_D: return 8;
-    }
-    return 0;
-}
-
-/* every poll: the held directions into lbKeyOn while the map scrolls */
-static void pan_update(void)
-{
-    unsigned want = in_level() && !(D8(SCROLL_GATE) & 1) ? pan_held : 0;
-    const bool *ks = SDL_GetKeyboardState(NULL);
-    for (int i = 0; i < 4; i++) {
-        unsigned b = 1u << i;
-        if (want & b)
-            D8(LB_KEY_ON + pan_key[i]) = 1;
-        else if ((pan_set & b) && !(ks && ks[pan_arrow[i]]))
-            D8(LB_KEY_ON + pan_key[i]) = 0;   /* unless the real arrow is held */
-    }
-    pan_set = want;
-}
-
 static unsigned turbo_base;   /* the speed under the turbo; 0 = no turbo */
 static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 #define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
 
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
-    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F5 && (SDL_GetModState() & SDL_KMOD_CTRL)) {
-        if (down && !repeat) {
-            char b[72];
-            fx_toggle_layer(sc - SDL_SCANCODE_F1, b, sizeof b);
-            show_notice("%s", b);
-        }
-        return 1;
-    }
-    int pb = pan_bit(sc);
-    if (pb && !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
-        if (down) pan_held |= (unsigned)pb;
-        else pan_held &= ~(unsigned)pb;
-        if (down) pan_update();
-        /* with the cheat mode on, S / Shift+S would be the level select */
-        return in_level() && (D8(RUN_FLAGS_1) & CHEAT_BIT);
-    }
-    if (pb && !down) pan_held &= ~(unsigned)pb;
     switch (sc) {
-    case SDL_SCANCODE_F8:
+    case SDL_SCANCODE_KP_6:
         if (down && !turbo_base) {
             turbo_base = lbFrameRateLimit ? lbFrameRateLimit : 60;
             lbFrameRateLimit = turbo_base * 4;
@@ -152,7 +95,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             notice_until = 0;
         }
         return 1;
-    case SDL_SCANCODE_F9:
+    case SDL_SCANCODE_KP_5:
         if (down && !repeat) {
             unsigned cur = turbo_base ? turbo_base : lbFrameRateLimit;
             int i = 0;
@@ -166,7 +109,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             show_notice("Game speed: %s %u", speed_names[i], speeds[i]);
         }
         return 1;
-    case SDL_SCANCODE_F7:
+    case SDL_SCANCODE_KP_4:
         if (down && !repeat) {
             lbScreenFilter = !lbScreenFilter;
             show_notice("Filter: %s", lbScreenFilter ? "EPX" : "Sharp");
@@ -179,17 +122,16 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             show_notice("%s", b);
         }
         return 1;
-    case SDL_SCANCODE_F10:
+    case SDL_SCANCODE_KP_0:
         if (down && !repeat) {
             fx_set_enabled(!fx_enabled());
             show_notice("Water and GOOP: %s", fx_enabled() ? "on" : "off");
         }
         return 1;
-    case SDL_SCANCODE_EQUALS: case SDL_SCANCODE_KP_PLUS:
-    case SDL_SCANCODE_MINUS: case SDL_SCANCODE_KP_MINUS: {
+    case SDL_SCANCODE_KP_PLUS: case SDL_SCANCODE_KP_MINUS: {
         if (!in_level()) return 0;
         if (down) {
-            int up = sc == SDL_SCANCODE_EQUALS || sc == SDL_SCANCODE_KP_PLUS;
+            int up = sc == SDL_SCANCODE_KP_PLUS;
             int s = map_scroll_speed + (up ? 1 : -1);
             if (s < 0) s = 0;
             if (s > 2) s = 2;
@@ -213,7 +155,6 @@ void hotkeys_poll(void)
         if (debug_mode) gw_log("debug mode: the cheat mode (SALMONAXE) is on from the start");
     }
     if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
-    pan_update();
 }
 
 /* before every present: the overlay text */

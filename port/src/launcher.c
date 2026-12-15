@@ -156,9 +156,9 @@ static int save_settings(const GwSettings *s)
                "water_ripples = %d\n"
                "shore_waves = %d\n"
                "goop_shine = %d\n"
-               "; map scroll speed: slow, medium, fast (+ and - change it while playing)\n"
+               "; map scroll speed: slow, medium, fast (Numpad + and - change it while playing)\n"
                "scroll_speed = %s\n"
-               "; scaling filter: sharp, epx (F7 changes it while playing)\n"
+               "; scaling filter: sharp, epx (Numpad 4 changes it while playing)\n"
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n"
@@ -806,7 +806,7 @@ static void draw_options(void)
     static const wchar_t *const filters[2] = {L"Sharp", L"EPX"};
     c = opt_row(L"Filter", L"How the pixels are enlarged. Sharp: square pixels with softened seams. EPX: rounds off "
                 L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
-                L"F7 changes it while playing.", filters, 2, s->filter, 0);
+                L"Numpad 4 changes it while playing.", filters, 2, s->filter, 0);
     if (c >= 0) { s->filter = c; changed(); }
     static const wchar_t *const panels[2] = {L"Original", L"Fit height"};
     c = opt_row(L"Panel", L"The side panel in Modern wide. Original: its size next to the map, with a strip of map "
@@ -824,11 +824,11 @@ static void draw_options(void)
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Game ticks per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
-                L"for a quicker one. F9 changes it while playing.", speed_names, 3, s->speed, 0);
+                L"for a quicker one. Numpad 5 changes it while playing.", speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
     c = opt_row(L"Scroll speed", L"How fast the map scrolls at the screen edge and with the arrow keys. Fast is the "
-                L"original speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. + and − change it while playing.", scrolls, 3, s->scroll, 0);
+                L"original speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. Numpad + and − change it while playing.", scrolls, 3, s->scroll, 0);
     if (c >= 0) { s->scroll = c; changed(); }
 
     opt_header(L"EFFECTS");
@@ -845,7 +845,7 @@ static void draw_options(void)
     if (c >= 0) { s->waves = c; changed(); }
     c = opt_row(L"GOOP shine", L"A soft shine on the GOOP specks. Only the picture changes. "
                 L"Cost: up to 14 ms a picture zoomed out to 0.5× where there is much GOOP. Numpad 3 while playing. "
-                L"F10 turns all three effects on and off.", onoff, 2, s->goop, 0);
+                L"Numpad 0 turns all three effects on and off.", onoff, 2, s->goop, 0);
     if (c >= 0) { s->goop = c; changed(); }
 
     SelectClipRgn(cv.dc, NULL);
@@ -876,17 +876,16 @@ static void draw_help(void)
     rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
-        {L"F7", L"filter: sharp or EPX"},
-        {L"F8 (hold)", L"turbo: up to 4 times the game speed"},
-        {L"F9", L"game speed: slow, normal, fast"},
-        {L"F10", L"all water and GOOP effects on or off"},
+        {L"Numpad 0", L"all water and GOOP effects on or off"},
         {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
-        {L"+  /  −", L"scroll speed: slow, medium, fast (in a level)"},
+        {L"Numpad 4", L"filter: sharp or EPX"},
+        {L"Numpad 5", L"game speed: slow, normal, fast"},
+        {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
+        {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"Mouse wheel", L"zoom the map (Modern wide)"},
         {L"Alt + Enter", L"fullscreen or window"},
-        {L"Scroll Lock", L"free or catch the mouse"},
-        {L"Esc", L"closes the options screen"}};
-    for (int i = 0; i < 10; i++) {
+        {L"Scroll Lock", L"free or catch the mouse"}};
+    for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
         float y = 112 + i * 40;
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
