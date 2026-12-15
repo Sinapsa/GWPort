@@ -351,10 +351,14 @@ void MapDisplay::ForceRedraw()
  * crosses the screen as fast as at 1x), times SCROLL_VERTICAL for straight
  * up and down (a step there is 32 px of 540 rows, 5.9 % of the view, against
  * 64 of about 832, 7.7 %, sideways). A counter gives any rate: a turn
- * without a step is handled like a turn without a scroll key; up to two
+ * without a step is handled like a turn without a scroll key; up to four
  * steps in one turn. map_scroll_rate: the canvas pixels per turn this
- * gives along the scroll (0 when not scrolling), for the port's glide. */
+ * gives along the scroll (0 when not scrolling), for the port's glide.
+ * The steps are per turn, so the rate is scaled by SCROLL_REF_TPS over the
+ * game speed (lbFrameRateLimit): each scroll setting crosses the map as
+ * fast at 30, 45 and 60 turns a second, and under the turbo key. */
 #define SCROLL_VERTICAL 1.25f
+#define SCROLL_REF_TPS 60.0f
 extern "C" { SLONG map_scroll_speed = 2; float map_scroll_zoom = 1.0f; float map_scroll_rate; }
 /* Port addition: tiles added to the minimap's top corner (win - (0x26,
  * 0x30) in v1.1, for a 640 x 480 view), so the minimap stays centred on the
@@ -395,7 +399,8 @@ BBOOL MapDisplay::ScrollHandler()
         int sp = map_scroll_speed < 0 ? 0 : map_scroll_speed > 2 ? 2 : (int)map_scroll_speed;
         float f = speed_f[sp] * map_scroll_zoom;
         if (dir == 3 || dir == 7) f *= SCROLL_VERTICAL;
-        if (f > 2.0f) f = 2.0f;
+        if (lbFrameRateLimit) f *= SCROLL_REF_TPS / (float)lbFrameRateLimit;
+        if (f > 4.0f) f = 4.0f;
         acc += f;
         steps = (int)acc;
         acc -= (float)steps;

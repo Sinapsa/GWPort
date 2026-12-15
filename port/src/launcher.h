@@ -22,6 +22,7 @@ typedef struct {
     int waves;        /* shore waves (fx.c; Numpad 2) */
     int goop;         /* GOOP shine (fx.c; Numpad 3) */
     int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
+    int smooth;       /* in-between pictures and the glide while scrolling (0: GWPORT_PRESENT_FPS=0, GWPORT_GLIDE=0) */
     int filter;       /* 0 sharp, 1 EPX (lbScreenFilter; F7 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */
     int wasd;         /* W A S D scroll the map (GWPORT_WASD=1, hotkeys.c) */

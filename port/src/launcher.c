@@ -84,6 +84,7 @@ void launcher_load(GwSettings *s)
     s->videos = VIDEOS_ALL;
     s->show = 1;
     s->ripples = s->waves = s->goop = 1;
+    s->smooth = 1;
     s->vsync = 1;
     s->scroll = SCROLL_FAST;
     s->controls = 1;
@@ -124,6 +125,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "shore_waves")) s->waves = atoi(v) != 0;
         else if (!_stricmp(k, "goop_shine")) s->goop = atoi(v) != 0;
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
+        else if (!_stricmp(k, "smooth_scroll")) s->smooth = atoi(v) != 0;
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
@@ -160,6 +162,8 @@ static int save_settings(const GwSettings *s)
                "goop_shine = %d\n"
                "; map scroll speed: slow, medium, fast (Numpad + and - change it while playing)\n"
                "scroll_speed = %s\n"
+               "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
+               "smooth_scroll = %d\n"
                "; scaling filter: sharp, epx (Numpad 4 changes it while playing)\n"
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
@@ -169,7 +173,7 @@ static int save_settings(const GwSettings *s)
                "; 1 = W A S D scroll the map like the arrow keys\n"
                "wasd_scroll = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
-            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], filter_ini[s->filter], panel_ini[s->panel],
+            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd);
     fclose(f);
     return 1;
@@ -198,6 +202,8 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
+    put_env("GWPORT_PRESENT_FPS", s->smooth ? "" : "0");
+    put_env("GWPORT_GLIDE", s->smooth ? "" : "0");
     put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
     put_env("GWPORT_WASD", s->wasd ? "" : "0");
     snprintf(n, sizeof n, "%d", s->scroll);
@@ -838,9 +844,14 @@ static void draw_options(void)
                 L"for a quicker one. Numpad 5 changes it while playing.", speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
+    static const wchar_t *const onoff_s[2] = {L"Off", L"On"};
     c = opt_row(L"Scroll speed", L"How fast the map scrolls at the screen edge and with the arrow keys. Fast is the "
-                L"original speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. Numpad + and − change it while playing.", scrolls, 3, s->scroll, 0);
+                L"original speed at Fast game speed, and it is the same at every game speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. Numpad + and − change it while playing.", scrolls, 3, s->scroll, 0);
     if (c >= 0) { s->scroll = c; changed(); }
+    c = opt_row(L"Smooth scrolling", L"In Modern wide, pictures in between the game's turns glide the map while it scrolls, "
+                L"at your display's refresh rate. Off: the map moves in whole steps, once a turn, as in the original. "
+                L"Nothing is blurred either way.", onoff_s, 2, s->smooth, 0);
+    if (c >= 0) { s->smooth = c; changed(); }
 
     opt_header(L"EFFECTS");
     static const wchar_t *const onoff[2] = {L"Off", L"On"};

@@ -936,6 +936,8 @@ void debugcmd_settings(void)
         {"GWPORT_WATER_LAYERS", "all layers"},
         {"GWPORT_WASD", "WASD scrolls"},
         {"GWPORT_SCROLL_SPEED", "port default"},
+        {"GWPORT_PRESENT_FPS", "in-between pictures on (Modern wide)"},
+        {"GWPORT_GLIDE", "smooth glide on"},
         {"GWPORT_DEBUG", "cheat mode off at start"},
         {"GWPORT_NO_FIX", "original-game fixes on"},
         {"GWPORT_LOAD", "no autoload"},
