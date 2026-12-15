@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.59, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.60, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -30,6 +30,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Fixed: at 0.5x zoom, about half of the plants could be missing, and appeared or disappeared as the map scrolled.
 - Fixed: pressing a specialist's number twice did not centre him on the screen in wide mode.
 - Fixed: the GOOP shine ran over the snow on the ice worlds. It now only plays on the GOOP specks.
+- Fixed: on the worlds with a green sea, only patches of the sea had waves.
 - Distant sounds play to the end instead of being cut off or coming in bits: quieter and more muffled the farther away they are, and audible from farther than before.
 - On screens larger than 1920×1080 (4K) the picture is made at 1920×1080 and stretched, so the EPX filter no longer slows the game down there.
 - Water effects: the shore waves cost much less (the coast is worked out once for the level, and the effects use all processor cores), and Ctrl+F1 … F5 switch the five water layers one by one (the surf on the sand was dropped).

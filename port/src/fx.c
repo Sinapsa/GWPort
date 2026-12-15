@@ -68,9 +68,29 @@ static double fx_cost_ms;   /* smoothed time per picture */
 
 #define S(p) ((int)sin_tab[(unsigned)(p) & 1023u])
 
+/* The level's terrain bank (DATA\B32A..D.DAT, picked by the level's planet
+ * class, loaded at 0x4d6b1 into the buffer at [0x14c8c]): 256 x 640 texels,
+ * its first 32 x 32 tile is the open sea. Worlds A and D have a teal sea
+ * (51..70), B and C a dark green one (209..214); the green texels shade to
+ * 209..213 and, darker, to the teal 51/52. green_sea(): the bank's sea tile
+ * is mostly green. */
+#define TEX_BANK 0x14c8c
+static int green_sea(void)
+{
+    const uint8_t *bank = (const uint8_t *)(uintptr_t)D32(TEX_BANK);
+    if (!bank) return 0;
+    int n = 0;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) n += bank[y * 256 + x] >= 209 && bank[y * 256 + x] <= 214;
+    return n > 512;
+}
+
 static void classify(const uint32_t *lut)
 {
-    if (lut_ok && !memcmp(last_lut, lut, sizeof last_lut)) return;
+    static int last_green = -1;
+    int green = green_sea();
+    if (lut_ok && green == last_green && !memcmp(last_lut, lut, sizeof last_lut)) return;
+    last_green = green;
     memcpy(last_lut, lut, sizeof last_lut);
     lut_ok = 1;
     lut_gen++;
@@ -78,6 +98,7 @@ static void classify(const uint32_t *lut)
         int r = (lut[k] >> 16) & 255, g = (lut[k] >> 8) & 255, b = lut[k] & 255;
         uint8_t t = FX_NONE;
         if (k >= 51 && k <= 70 && b >= r && g >= r && g + b > 2 * r) t = FX_WATER;   /* teal sea */
+        else if (green && k >= 209 && k <= 214 && g > r && g > b) t = FX_WATER;     /* green sea */
         else if (k >= 7 && k <= 44 && b > r && b + 8 >= g) t = FX_GOOP;            /* blue-violet GOOP */
         kind_of[k] = t;
         /* sea-like: the teal sea and the navy fade into the void past the
@@ -529,6 +550,8 @@ static int cache_alloc(int w, int h)
     return 1;
 }
 
+#define GRID_DATA 0x1af86
+#define TILE_BYTES 14
 static void goop_mask_build(int w, int h, int left);
 static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, int w, int h, const uint32_t *lut)
 {
@@ -590,8 +613,6 @@ static void effects_run(uint32_t *dst, int dst_pitch, const unsigned char *src, 
  * function (0x55630, with the ground height) and their diamonds (64 x 32
  * px, drawn a quarter larger) are marked here; the shine only goes on
  * GOOP-coloured pixels inside them that are specks (goop_field). */
-#define GRID_DATA 0x1af86
-#define TILE_BYTES 14
 static uint8_t *goop_mask;
 static int goop_mask_n;
 
