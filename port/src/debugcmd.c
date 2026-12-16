@@ -314,7 +314,8 @@ static void cmd_level(int n)
 static int zoom_left;          /* wheel notches still to turn (one per 150 ms: one call = one step) */
 static uint64_t zoom_at;
 static int switch_pending;   /* `load` ran and the screen has not changed yet (watch_screen) */
-static int rel_button = -1, rel_key = -1;
+static int rel_button = -1, rel_key = -1, rel_hotkey = -1;
+static DWORD rel_hotkey_at;
 static DWORD rel_at;
 
 static int screen_of(double x, double y, long *cx, long *cy)
@@ -681,6 +682,8 @@ static void help(void)
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
     out("ai on|off (the computer players' planning) | drag X1 Y1 X2 Y2 (a left-button box) | species (the numbers spawn takes)");
     out("group creature I J .. spec K .. | group clear (a box group without the box)");
+    out("hotkey kp4|kp5|kp+|kp-|kp0..kp9|kp/|SCANCODE [ms] (a port hotkey as if pressed; ms > 0 holds it)");
+    out("net lag MS | net loss PCT | net hang MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
@@ -890,6 +893,22 @@ static void run(char *line)
         LbInputKey(sc, 1, 0);
         rel_key = (int)sc;
         rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "hotkey") && n >= 2) {   /* a port hotkey (hotkeys.c) by its SDL scancode */
+        static const struct { const char *name; int sc; } hk[] = {
+            {"kp/", 84}, {"kp*", 85}, {"kp-", 86}, {"kp+", 87}, {"kp1", 89}, {"kp2", 90}, {"kp3", 91}, {"kp4", 92},
+            {"kp5", 93}, {"kp6", 94}, {"kp7", 95}, {"kp8", 96}, {"kp9", 97}, {"kp0", 98}};
+        int sc = -1;
+        for (unsigned i = 0; i < sizeof hk / sizeof hk[0]; i++)
+            if (!_stricmp(a[1], hk[i].name)) sc = hk[i].sc;
+        if (sc < 0 && a[1][0] >= '0' && a[1][0] <= '9') sc = atoi(a[1]);
+        if (sc < 0) { out("hotkey kp0..kp9|kp+|kp-|kp/|kp*|SCANCODE [ms]"); return; }
+        if (rel_hotkey >= 0) lbKeyHook(rel_hotkey, 0, 0);
+        int taken = lbKeyHook(sc, 1, 0);
+        int ms = n > 2 ? atoi(a[2]) : 0;
+        if (ms > 0) { rel_hotkey = sc; rel_hotkey_at = GetTickCount() + (DWORD)ms; }
+        else lbKeyHook(sc, 0, 0);
+        out("hotkey %s (scancode %d) %s%s", a[1], sc, taken ? "taken by the port" : "not a port hotkey",
+            ms > 0 ? ", held" : "");
     } else if (!_stricmp(a[0], "lab") && n >= 2) {
         /* the gene buildings' side panel (LabPad 0x859d6) */
         int buildkeys_lab(int id);
@@ -939,7 +958,9 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "net")) {   /* net [log on|off]: network play (net.c) */
         void net_status(void (*o)(const char *, ...));
         void net_log(int on);
+        void net_sim(const char *what, int v, void (*o)(const char *, ...));
         if (n >= 3 && !_stricmp(a[1], "log")) net_log(_stricmp(a[2], "off") != 0);
+        else if (n >= 2 && _stricmp(a[1], "log")) { net_sim(a[1], n >= 3 ? atoi(a[2]) : 0, out); return; }
         net_status(out);
     } else if (!_stricmp(a[0], "cheat")) {   /* no argument: show the state */
         if (n >= 2 && !_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
@@ -1094,6 +1115,11 @@ void debugcmd_poll(void)
         if (rel_key >= 0) out("key %02x released", rel_key);
         rel_button = rel_key = -1;
         rel_at = 0;
+    }
+    if (rel_hotkey >= 0 && (int32_t)(now - rel_hotkey_at) >= 0) {
+        lbKeyHook(rel_hotkey, 0, 0);
+        out("hotkey %d released", rel_hotkey);
+        rel_hotkey = -1;
     }
     watch_screen();
     gridwatch_poll();

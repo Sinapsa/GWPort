@@ -51,6 +51,7 @@
 
 #include "game.h"
 #include "trap.h"
+#include "er.h"
 
 #define NET_INT      0x7a        /* the interrupt IPX drivers used */
 #define NET_PORT     4545
@@ -62,7 +63,7 @@
 #define LIST         0x280
 #define MAX_PKT      SLOT_SIZE
 #define MAX_CONN     8
-#define QUEUE        64
+#define QUEUE        1024        /* room for a few seconds of simulated lag */
 
 static uint8_t block[BLOCK_SIZE] __attribute__((aligned(16)));
 
@@ -79,7 +80,13 @@ static struct conn {
     int have;
 } conns[MAX_CONN];   /* host: its clients; client: conns[0] = the host */
 
-static struct { uint16_t len; uint8_t data[MAX_PKT]; } queue[QUEUE];
+static struct { uint16_t len; DWORD at; uint8_t data[MAX_PKT]; } queue[QUEUE];
+
+/* fault simulation (debug "net lag|loss|hang|drop"): received packets held
+ * back sim_lag ms; sim_loss % of sent packets thrown away */
+static int sim_lag, sim_loss;
+static unsigned long st_lost;
+static uint32_t sim_rand = 0x2545f491;
 static int q_head, q_count;
 static unsigned long st_calls[16], st_sent, st_recv, st_dropped;
 static DWORD next_connect;
@@ -125,6 +132,7 @@ static void deliver(const uint8_t *p, int len)
     if (q_count == QUEUE) { st_dropped++; return; }
     int i = (q_head + q_count++) % QUEUE;
     queue[i].len = (uint16_t)len;
+    queue[i].at = GetTickCount() + (DWORD)sim_lag;
     if (logging >= 2) gw_log("net: in len %d type %u from %02x%02x", len, len > 0x2a ? p[0x2a] : 0, p[0x20], p[0x21]);
     memcpy(queue[i].data, p, (size_t)len);
     st_recv++;
@@ -236,6 +244,7 @@ static void pump(void)
     /* hand queued packets to free receive slots, oldest first */
     for (int slot = FIRST_RX; slot < SLOTS && q_count; slot++) {
         if (block[0x46 + slot]) continue;
+        if ((int32_t)(GetTickCount() - queue[q_head].at) < 0) break;   /* simulated lag */
         memcpy(block + SLOT0 + slot * SLOT_SIZE, queue[q_head].data, queue[q_head].len);
         block[0x46 + slot] = 1;
         q_head = (q_head + 1) % QUEUE;
@@ -251,6 +260,10 @@ static void out_packet(const uint8_t *dest)
     if (!sock_open) return;
     const uint8_t *p = block + SLOT0;
     st_sent++;
+    if (sim_loss) {
+        sim_rand = sim_rand * 1103515245u + 12345u;
+        if ((int)((sim_rand >> 16) % 100) < sim_loss) { st_lost++; return; }
+    }
     if (!is_host) { send_frame(&conns[0], dest, my_node, p, len); return; }
     int bcast = !memcmp(dest, BCAST, 6);
     for (int i = 0; i < MAX_CONN; i++) {
@@ -371,6 +384,46 @@ void net_init(char *cmd, size_t cmdsize)
     net_install();
 }
 
+/* Game speed in a network game follows the host. Each game paces itself
+ * (lbFrameRateLimit, and the game loop's own throttle 0x827b6 aiming at
+ * data 0x174a3) and every turn waits for the other players' packets, so
+ * the slowest game would set the pace. While a network game runs
+ * (block +0x0a = 2) and we are not its host (+0x0d), our pacing is off:
+ * we take each turn as soon as the host's packets come. Called every frame. */
+#define GAME_TARGET_TPS 0x174a3
+static int speed_locked;
+static unsigned saved_limit;
+static uint8_t saved_target;
+int net_speed_locked(void) { return speed_locked; }
+void net_frame(void)
+{
+    if (!net_on) return;
+    int client = block[0x0a] == 2 && D8(0xa24bf) != block[0x0d];
+    if (client && !speed_locked) {
+        saved_limit = lbFrameRateLimit;
+        saved_target = D8(GAME_TARGET_TPS);
+        speed_locked = 1;
+        gw_log("net: network game as player %u: game speed follows the host", D8(0xa24bf));
+    } else if (!client && speed_locked) {
+        lbFrameRateLimit = saved_limit;
+        D8(GAME_TARGET_TPS) = saved_target;
+        speed_locked = 0;
+        gw_log("net: game speed back to %u", saved_limit);
+    }
+    /* sync check: the game's random seed (0x1747e) and draw count (0x17476)
+     * at every 250th turn; the same turn must show the same numbers in
+     * every game of the session */
+    static uint32_t last_turn;
+    uint32_t turn = D32(0x17472);
+    if (block[0x0a] == 2 && turn != last_turn && turn % 250 == 0)
+        gw_log("net: sync turn %lu seed %04x draws %lu", (unsigned long)turn, D16(0x1747e), (unsigned long)D32(0x17476));
+    last_turn = turn;
+    if (speed_locked) {
+        lbFrameRateLimit = 0;
+        D8(GAME_TARGET_TPS) = 250;
+    }
+}
+
 /* the debug command "net" */
 void net_status(void (*out)(const char *fmt, ...))
 {
@@ -385,9 +438,19 @@ void net_status(void (*out)(const char *fmt, ...))
     out("net: calls poll %lu send %lu bcast %lu list %lu open %lu close %lu; packets out %lu in %lu dropped %lu; queued %d, full slots %d",
         st_calls[1], st_calls[2] + st_calls[4], st_calls[3], st_calls[5] + st_calls[11], st_calls[8], st_calls[9],
         st_sent, st_recv, st_dropped, q_count, slots);
+    if (sim_lag || sim_loss || st_lost) out("net: simulated lag %d ms, loss %d%% (%lu lost)", sim_lag, sim_loss, st_lost);
     out("net: game: service type %u, network mode %s, session active %u (2 = playing), players %u, me %u, host %u, turn %lu",
         D16(0x9f65a), D8(0x17660) & 4 ? "on" : "off", block[0x0a], D8(0xa25a1), D8(0xa24bf), block[0x0d],
         (unsigned long)D32(0x17472));
+    static uint32_t t_turn;
+    static DWORD t_ms;
+    DWORD now = GetTickCount();
+    uint32_t turn = D32(0x17472);
+    unsigned tps = t_ms && now > t_ms && turn >= t_turn ? (unsigned)((turn - t_turn) * 1000ull / (now - t_ms)) : 0;
+    out("net: pacing: %u turns a second since the last net, frame limit %u, game target %u%s", tps, lbFrameRateLimit,
+        D8(GAME_TARGET_TPS), speed_locked ? " (following the host)" : "");
+    t_turn = turn;
+    t_ms = now;
     for (int i = 0; i < 8; i++) {
         const uint8_t *pl = (const uint8_t *)(uintptr_t)(g_data_base + 0xa24c1 + i * 0x1c);
         if (pl[0x1a]) out("net: player %d node %02x%02x%02x%02x%02x%02x name %.16s", i,
@@ -396,3 +459,26 @@ void net_status(void (*out)(const char *fmt, ...))
 }
 
 void net_log(int on) { logging = on; }
+
+/* debug: net lag MS | loss PCT | hang MS | drop */
+void net_sim(const char *what, int v, void (*out)(const char *fmt, ...))
+{
+    if (!_stricmp(what, "lag")) {
+        sim_lag = v < 0 ? 0 : v;
+        out("net: received packets held back %d ms", sim_lag);
+    } else if (!_stricmp(what, "loss")) {
+        sim_loss = v < 0 ? 0 : v > 100 ? 100 : v;
+        out("net: %d%% of sent packets lost", sim_loss);
+    } else if (!_stricmp(what, "hang")) {
+        out("net: the game hangs for %d ms", v);
+        Sleep((DWORD)(v < 0 ? 0 : v > 60000 ? 60000 : v));
+        out("net: hang over");
+    } else if (!_stricmp(what, "drop")) {
+        int n = 0;
+        for (int i = 0; i < MAX_CONN; i++)
+            if (conns[i].s != INVALID_SOCKET) { close_conn(&conns[i], "dropped (debug)"); n++; }
+        next_connect = GetTickCount() + 5000;   /* a client tries again after 5 s */
+        out("net: %d connection(s) dropped", n);
+    } else
+        out("net lag MS | loss PCT | hang MS | drop");
+}

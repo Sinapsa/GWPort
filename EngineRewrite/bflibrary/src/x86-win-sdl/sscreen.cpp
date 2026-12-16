@@ -1199,6 +1199,19 @@ static TbBool open_window(int w, int h)
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return false;
     }
+    /* Port addition: GWPORT_WINDOW=tl|br - a window about half the screen in
+     * the top-left / bottom-right corner (two games side by side for the
+     * network tests) */
+    const char *wp = getenv("GWPORT_WINDOW");
+    SDL_Rect ub;
+    if (wp && (!strcmp(wp, "tl") || !strcmp(wp, "br")) && !(flags & SDL_WINDOW_FULLSCREEN) &&
+        SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &ub)) {
+        float k = SDL_min((ub.w * 0.49f) / w, (ub.h * 0.49f - 32) / lh);
+        int ww = (int)(w * k), wh = (int)(lh * k);
+        SDL_SetWindowSize(lbSdlWindow, ww, wh);
+        if (wp[0] == 't') SDL_SetWindowPosition(lbSdlWindow, ub.x + 8, ub.y + 32);
+        else SDL_SetWindowPosition(lbSdlWindow, ub.x + ub.w - ww - 8, ub.y + ub.h - wh - 8);
+    }
     lbSdlRenderer = make_renderer(lbSdlWindow);
     if (!lbSdlRenderer) {
         fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());

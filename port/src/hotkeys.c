@@ -133,6 +133,8 @@ static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 #define GAME_TARGET_TPS 0x174a3   /* the game loop's throttle (0x827b6) aims at it */
 
 int buildkeys_key(int sc, int down);
+int net_speed_locked(void);
+void net_frame(void);
 void buildkeys_poll(void);
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
@@ -145,6 +147,16 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         return 0;   /* the game still gets the letter (SALMONAXE, the cheat keys) */
     }
     if (pb && !down) pan_held &= ~(unsigned)pb;
+    switch (sc) {
+    case SDL_SCANCODE_KP_5:   /* turbo while held */
+    case SDL_SCANCODE_KP_4:   /* game speed */
+        if (net_speed_locked()) {   /* a network game: the host's speed (net.c) */
+            if (down && !repeat) show_notice("Game speed: set by the host");
+            return 1;
+        }
+        break;
+    default: break;
+    }
     switch (sc) {
     case SDL_SCANCODE_KP_5:   /* turbo while held */
         if (down && !turbo_base) {
@@ -250,6 +262,7 @@ void hotkeys_poll(void)
 void hotkeys_overlay(void);
 void hotkeys_overlay(void)
 {
+    net_frame();   /* a network game: the client's speed follows the host */
     static char text[224];
     static uint64_t t0;
     static unsigned presents, fps, tps;
