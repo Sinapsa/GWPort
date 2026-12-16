@@ -469,3 +469,20 @@ _gf_techup_thunk:
         jge     1f
         incb    0x6e7(%eax)
 1:      jmp     *_gf_techup_back
+
+/* techlevel.c: Game::Save wrap, and the win's store at 0x623a1 (mov %dh,
+ * 0x18123(%eax), eax = the local player's offset): while a level runs the
+ * byte is the tech level, so the next level is the campaign level + 1. */
+        WC_THUNK techlevel_save, 4
+        .globl  _gf_win_thunk
+_gf_win_thunk:
+        cmpl    $0, _tech_active
+        je      1f
+        mov     _tech_campaign, %dh
+        inc     %dh
+        mov     %dh, _tech_campaign
+1:      push    %ecx
+        mov     _tech_level_byte, %ecx
+        mov     %dh, (%ecx,%eax)
+        pop     %ecx
+        jmp     *_tech_win_back

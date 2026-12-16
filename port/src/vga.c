@@ -465,6 +465,7 @@ uint32_t vid_interface_switch(void)
 {
     uint32_t in = D32(IFC_PLUG_IN);
     options_esc_armed = 0;
+    { void techlevel_switch(uint32_t in); techlevel_switch(in); }
     {   /* GWPORT_HWBP=x,y[;x,y...]: hardware write breakpoints on up to four
          * WScreen pixels (at the wide pitch), armed at every interface
          * switch; each new writer is logged with its call chain (trap.c) */
@@ -576,6 +577,7 @@ uint32_t vid_options_hit(uint32_t ifc)
     /* Load on a used slot: the level comes back at 1x (vid_interface_switch) */
     if (id == 4 && ifc == g_data_base + IFC_OPTIONS_THIS && D8(IFC_OPTIONS_THIS + 0x19 + D8(IFC_OPTIONS_THIS + 4)))
         zoom_reset_pending = 1;
+        { void techlevel_loaded(void); techlevel_loaded(); }
     if (autoload_state == 2 && ifc == g_data_base + IFC_OPTIONS_THIS) {
         autoload_state = 3;
         uint32_t o = IFC_OPTIONS_THIS;
@@ -584,6 +586,7 @@ uint32_t vid_options_hit(uint32_t ifc)
         } else {
             D8(o + 4) = (uint8_t)autoload_slot;
             zoom_reset_pending = 1;   /* as the Load button: the level comes back at 1x */
+            { void techlevel_loaded(void); techlevel_loaded(); }
             gw_log("autoload: loading save slot %d", autoload_slot + 1);
             return 4;   /* the Load button */
         }

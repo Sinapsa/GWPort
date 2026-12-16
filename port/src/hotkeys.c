@@ -223,6 +223,9 @@ void hotkeys_poll(void)
     if (debug_mode) D8(RUN_FLAGS_1) |= CHEAT_BIT;
     if (wasd_on) pan_update();
     buildkeys_poll();
+    int techlevel_poll(void);
+    int t = techlevel_poll();
+    if (t > 0) show_notice("Tech level %d", t);
 }
 
 /* before every present: the overlay text */
