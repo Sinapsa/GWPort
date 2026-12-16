@@ -134,10 +134,15 @@ static uint8_t turbo_target;  /* the game's own target speed under the turbo */
 
 int buildkeys_key(int sc, int down);
 int net_speed_locked(void);
+int net_paste(int act);   /* net.c */
 int net_frame(void);
 void buildkeys_poll(void);
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
+    SDL_Keymod mod = SDL_GetModState();
+    if (((sc == SDL_SCANCODE_V && (mod & SDL_KMOD_CTRL)) || (sc == SDL_SCANCODE_INSERT && (mod & SDL_KMOD_SHIFT))) &&
+        net_paste(down && !repeat))
+        return 1;   /* paste into the Multiplay screen's fields (net.c) */
     if (!repeat && buildkeys_key(sc, down)) return 1;   /* building shortcuts (buildkeys.c) */
     int pb = wasd_on ? pan_bit(sc) : 0;
     if (pb && !(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {

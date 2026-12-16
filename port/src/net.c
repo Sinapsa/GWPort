@@ -495,6 +495,7 @@ int net_driver_call(int num)
 #define MP_FIELD      0x3ff
 #define HOT_PHONE     0x70d0
 #define EDITING       0x84806   /* the text edit (0x84800, started by 0x5530) is on */
+static DWORD mp_drawn_at;   /* the screen's last draw (net_paste: it is up) */
 static uint8_t *mp_obj;   /* the screen's this (its draw's eax), not data 0x858e9 itself */
 static const char *mp_field(void)
 {
@@ -566,6 +567,7 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     uint8_t *mp = (uint8_t *)(uintptr_t)a;
     if (mp != mp_obj) NLOG("Multiplay screen at %08x (data 0x858e9 = %08x)", a, (unsigned)(g_data_base + IFC_MULTIPLAY));
     mp_obj = mp;
+    mp_drawn_at = GetTickCount();
     int network = mp[MP_KIND] == 0;
     if (network) {
         D8(HOT_PHONE) &= (uint8_t)~1;   /* the field takes clicks */
@@ -597,6 +599,35 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         GAME_CALL(0x5ee60, 0, 0, D32(0x9ca78), D32(0x9ca7c));
     }
     return r;
+}
+
+/* Ctrl+V / Shift+Insert (hotkeys.c's key hook, before the game sees the
+ * key): the clipboard into the game's text edit (0x84800: +0 the buffer,
+ * +5 its size, +6 1 = editing; typing appends at the end) - the address
+ * field without spaces, the name as it is. On the Multiplay screen with no
+ * edit on, it replaces the address. Returns 1 when the key is taken. */
+#define EDIT_STATE 0x84800
+int net_paste(int act)
+{
+    if (!net_on || !mp_obj || GetTickCount() - mp_drawn_at > 300 || mp_obj[MP_KIND]) return 0;
+    char *field = (char *)mp_obj + MP_FIELD;
+    int editing = D8(EDIT_STATE + 6) == 1;
+    char *buf = editing ? (char *)(uintptr_t)D32(EDIT_STATE) : field;
+    int size = editing ? D8(EDIT_STATE + 5) : 32;
+    if (!act) return 1;
+    char *clip = SDL_GetClipboardText();
+    if (!clip) return 1;
+    size_t n = editing ? strlen(buf) : 0;
+    for (const char *c = clip; *c && n + 1 < (size_t)size; c++) {
+        if ((unsigned char)*c < 32 || (unsigned char)*c > 126) continue;   /* line ends, tabs, non-ASCII */
+        if (buf == field && *c == ' ') continue;
+        buf[n++] = *c;
+    }
+    buf[n] = 0;
+    SDL_free(clip);
+    NLOG("pasted: %s%s", buf, editing ? "" : " (the address)");
+    if (!editing) apply_address();
+    return 1;
 }
 
 /* Winsock and the connection: when the Multiplay screen first opens the

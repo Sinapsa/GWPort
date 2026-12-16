@@ -221,6 +221,13 @@ static void debug_keys(void)
             ev.type = d ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
             ev.key.scancode = (SDL_Scancode)sc;
             ev.key.down = d;
+            /* a held Ctrl / Shift / Alt (224..230) also in SDL's modifier
+             * state, which pushed events do not change (Ctrl+V: net.c) */
+            static const SDL_Keymod mods[7] = {SDL_KMOD_LCTRL, SDL_KMOD_LSHIFT, SDL_KMOD_LALT, SDL_KMOD_LGUI,
+                                               SDL_KMOD_RCTRL, SDL_KMOD_RSHIFT, SDL_KMOD_RALT};
+            if (sc >= 224 && sc <= 230)
+                SDL_SetModState(d ? (SDL_Keymod)(SDL_GetModState() | mods[sc - 224])
+                                  : (SDL_Keymod)(SDL_GetModState() & ~mods[sc - 224]));
             SDL_PushEvent(&ev);
         } else if (*q == 'k' && sscanf(q + 1, "%u%n", &sc, &n) == 1) {
             /* "kN": press and release the key with SDL scancode N as SDL

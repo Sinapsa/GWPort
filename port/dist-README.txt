@@ -43,10 +43,10 @@ the address field.
   Hosting   leave the address field empty and click NEW. Others join on TCP
             port 4545; to use another port, type :PORT (e.g. :5000) in the
             field. Start the game with OK once everyone is listed.
-  Joining   click the address field, type the host's address (e.g.
-            203.0.113.7 or 203.0.113.7:5000), press Enter. The state shows
-            CONNECTED and the host's game appears in the list: click it, then
-            JOIN.
+  Joining   click the address field, type (or paste with Ctrl+V) the host's
+            address (e.g. 203.0.113.7 or 203.0.113.7:5000), press Enter.
+            The state shows CONNECTED and the host's game appears in the
+            list: click it, then JOIN.
   Over the internet: when you host, GWPort asks the router to forward the
   port to your PC (UPnP). If that works, the screen shows your internet
   address next to NETWORK: give it to the other players. It shows NO UPNP
