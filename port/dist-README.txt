@@ -48,7 +48,9 @@ are remembered in gwport.ini.
             203.0.113.7:5000 for the port too) and their port. The state
             shows CONNECTED and the host's game appears in the list: click
             it, then JOIN.
-  Over the internet: when you host, GWPort asks the router to forward the
+  LOCAL / INTERNET (the button below JOIN; the X at the bottom leaves the
+  screen): LOCAL for your own network. Over the internet: switch to
+  INTERNET; when you host, GWPort asks the router to forward the
   port to your PC (UPnP). If that works, the screen shows your internet
   address next to NETWORK: give it to the other players. It shows NO UPNP
   if the router did not answer or refused (UPnP off in the router's

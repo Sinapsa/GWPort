@@ -96,6 +96,7 @@ void launcher_load(GwSettings *s)
     s->controls = 1;
     s->wasd = 1;
     s->net_port = 4545;
+    s->net_internet = 0;   /* user: LOCAL by default */
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -141,6 +142,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "wasd_scroll")) s->wasd = atoi(v) != 0;
         else if (!_stricmp(k, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", v);
         else if (!_stricmp(k, "net_port")) { int p = atoi(v); if (p > 0 && p <= 65535) s->net_port = p; }
+        else if (!_stricmp(k, "net_play")) s->net_internet = _stricmp(v, "local") != 0;
     }
     fclose(f);
 }
@@ -189,21 +191,24 @@ static int save_settings(const GwSettings *s)
                "plant_balance = %d\n"
                "; network play (the Multiplay screen's fields): the host to join, the TCP port\n"
                "net_address = %s\n"
-               "net_port = %d\n",
+               "net_port = %d\n"
+               "; internet (the host's router opens the port by UPnP) or local\n"
+               "net_play = %s\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
-            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port);
+            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port, s->net_internet ? "internet" : "local");
     fclose(f);
     return 1;
 }
 
 /* the Multiplay screen's address and port into gwport.ini, the rest as it is */
-void launcher_save_net(const char *address, int port)
+void launcher_save_net(const char *address, int port, int internet)
 {
     GwSettings s;
     launcher_load(&s);
     snprintf(s.net_address, sizeof s.net_address, "%s", address);
     s.net_port = port;
+    s.net_internet = internet;
     save_settings(&s);
 }
 

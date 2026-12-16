@@ -503,6 +503,7 @@ int net_driver_call(int num)
 #define MP_FIELD      0x3ff
 #define HOT_PORT      0x7058
 #define HOT_PHONE     0x70d0
+#define HOT_QUIT      0x6f90   /* QUIT, id 0x19: the LOCAL / INTERNET switch */
 #define EDIT_STATE    0x84800   /* the text edit: +0 buffer, +5 size, +6 1 editing, 2 Enter, 3 Esc */
 #define EDITING       0x84806
 static DWORD mp_drawn_at;   /* the screen's last draw (net_paste: it is up) */
@@ -510,8 +511,10 @@ static uint8_t *mp_obj;     /* the screen's this (its draw's eax) */
 static char cfg_addr[64];   /* what the fields hold (gwport.ini) */
 static int cfg_port = NET_PORT;
 static char port_buf[8];    /* the port while it is typed */
-static volatile uint8_t port_clicked;   /* set by the jump table stub */
-void launcher_save_net(const char *address, int port);
+static volatile uint8_t port_clicked;   /* set by the jump table stubs */
+static volatile uint8_t mode_clicked;
+static int cfg_internet = 0;   /* (LOCAL by default) the LOCAL / INTERNET button (QUIT's place): UPnP on the host's router */
+void launcher_save_net(const char *address, int port, int internet);
 
 static void stop_tcp(void)
 {
@@ -569,7 +572,7 @@ static int valid_ip(const char *t)
 static void save_fields(void)
 {
     if (getenv("GWPORT_NET") && *getenv("GWPORT_NET")) return;   /* tests: their own address, not the player's */
-    launcher_save_net(cfg_addr, cfg_port);
+    launcher_save_net(cfg_addr, cfg_port, cfg_internet);
 }
 
 /* an edit of the address (field) or the port (port_buf) ended */
@@ -606,21 +609,31 @@ static void field_done(char *buf, int esc)
     save_fields();
 }
 
-/* the stub that Update's jump table sends id 0x20 (the baud box) to:
- * flag the click, go on at 0x63912 (Update's end of the dispatch) */
-static uint8_t *port_stub;
-static void port_click_install(void)
+/* Update's jump table (code 0x62d40, by id - 0xa; the entries are
+ * absolute): an entry goes to a stub that only sets a flag and goes on at
+ * 0x63912 (the end of the dispatch); the draw acts on the flag. Id 0x20 the
+ * baud box (was 0x638ad, the baud cycle) = the port field; id 0x19 QUIT
+ * (was 0x6351e: hang up / leave; the X below leaves too) = LOCAL / INTERNET. */
+static uint8_t *stubs;
+static void click_stub(int id, uint32_t was, volatile uint8_t *flag, const char *what)
 {
     uint32_t *jt = (uint32_t *)CODE(0x62d40);
-    int i = 0x20 - 0x0a;
-    if (jt[i] != (uint32_t)(uintptr_t)CODE(0x638ad)) { NLOG("Multiplay jump table differs, the port box stays as it is"); return; }
-    port_stub = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!port_stub) return;
-    uint8_t *p = port_stub;
-    uint32_t flag = (uint32_t)(uintptr_t)&port_clicked, back = (uint32_t)(uintptr_t)CODE(0x63912);
-    *p++ = 0xc6; *p++ = 0x05; memcpy(p, &flag, 4); p += 4; *p++ = 1;   /* movb $1, port_clicked */
-    *p++ = 0x68; memcpy(p, &back, 4); p += 4; *p++ = 0xc3;               /* push back; ret */
-    jt[i] = (uint32_t)(uintptr_t)port_stub;
+    int i = id - 0x0a;
+    if (jt[i] != (uint32_t)(uintptr_t)CODE(was)) { NLOG("Multiplay jump table differs, %s stays as it is", what); return; }
+    if (!stubs) stubs = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!stubs) return;
+    static int used;
+    uint8_t *p = stubs + used, *start = p;
+    uint32_t f = (uint32_t)(uintptr_t)flag, back = (uint32_t)(uintptr_t)CODE(0x63912);
+    *p++ = 0xc6; *p++ = 0x05; memcpy(p, &f, 4); p += 4; *p++ = 1;   /* movb $1, flag */
+    *p++ = 0x68; memcpy(p, &back, 4); p += 4; *p++ = 0xc3;          /* push back; ret */
+    used += 16;
+    jt[i] = (uint32_t)(uintptr_t)start;
+}
+static void port_click_install(void)
+{
+    click_stub(0x20, 0x638ad, &port_clicked, "the port box");
+    click_stub(0x19, 0x6351e, &mode_clicked, "QUIT");
 }
 
 /* the Multiplay screen's draw (0x639e0, wc, eax = this): on NETWORK the
@@ -646,9 +659,23 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     if (network) {
         D8(HOT_PHONE) &= (uint8_t)~1;   /* both boxes take clicks */
         D8(HOT_PORT) &= (uint8_t)~1;
+        D8(HOT_QUIT) &= (uint8_t)~1;   /* off until a session exists: it was the hang up */
         if (GetTickCount() - mp_drawn_at > 1000) prev_state = 0;   /* just opened */
         int st = D8(EDITING);
         char *buf = (char *)(uintptr_t)D32(EDIT_STATE);
+        static DWORD mode_at;   /* no spamming: 1.5 s between switches, none while the router is asked */
+        if (mode_clicked && (GetTickCount() - mode_at < 1500 || upnp_state() == 1)) {
+            mode_clicked = 0;
+            NLOG("LOCAL / INTERNET: click ignored (%s)", upnp_state() == 1 ? "the router is being asked" : "too soon");
+        }
+        if (mode_clicked) {
+            mode_clicked = 0;
+            mode_at = GetTickCount();
+            cfg_internet = !cfg_internet;
+            NLOG("%s: UPnP %s", cfg_internet ? "INTERNET" : "LOCAL", cfg_internet ? "on" : "off");
+            if (is_host && lsock != INVALID_SOCKET) upnp_forward(cfg_internet ? port : 0);
+            save_fields();
+        }
         if (port_clicked) {
             port_clicked = 0;
             if (st != 1) {   /* start typing the port */
@@ -668,7 +695,12 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         if (st != 1) apply_address();
     }
     mp_drawn_at = GetTickCount();
+    /* QUIT's label (text 280, pointer 0x150cc) is the switch's while the screen draws */
+    uint32_t quit_text = D32(0x150cc);
+    static const char t_internet[] = "INTERNET", t_local[] = "LOCAL";
+    if (network) D32(0x150cc) = (uint32_t)(uintptr_t)(cfg_internet ? t_internet : t_local);
     uint32_t r = wc_call(orig_mp_draw, a, d, b, c);
+    D32(0x150cc) = quit_text;
     if (network) {
         static char st[40], pt[24];
         int typing_port = D8(EDITING) == 1 && (char *)(uintptr_t)D32(EDIT_STATE) == port_buf;
@@ -753,7 +785,7 @@ static void start_tcp(void)
         }
         nonblock(lsock);
         NLOG("hosting on TCP port %d", port);
-        upnp_forward(port);   /* the router forwards the port (upnp.c) */
+        if (cfg_internet) upnp_forward(port);   /* the router forwards the port (upnp.c) */
     } else
         try_connect();
 }
@@ -806,6 +838,7 @@ void net_init(char *cmd, size_t cmdsize)
         launcher_load(&gs);
         snprintf(cfg_addr, sizeof cfg_addr, "%s", gs.net_address);
         cfg_port = gs.net_port > 0 && gs.net_port <= 65535 ? gs.net_port : NET_PORT;
+        cfg_internet = gs.net_internet;
         is_host = !cfg_addr[0];
         port = cfg_port;
         snprintf(host_name, sizeof host_name, "%s", is_host ? "host" : cfg_addr);
