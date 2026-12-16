@@ -13,16 +13,36 @@
 
 #include "hook.h"
 #include "trap.h"
+#include "game.h"
+
+int LbPaletteSet(const unsigned char *palette);   /* bflibrary (TbResult) */
 
 /* the original player (stub from docs/gw_v11_symbols.md) */
 uint32_t play_smacker_file(const char *path, uint32_t edx, uint32_t flags, uint32_t ecx);
 
 static int skip_intro, skip_all;
 
+/* The end of a level (PlugIn 0x62240 / 0x62530) loads data\\winscr.pal or
+ * losescr.pal (its pointer at 0x85ed6 / 0x85efa) but leaves putting it on
+ * the screen to the biowin / biolose film, which ends on the same picture.
+ * A skipped film left the screen black (palette faded out with the level):
+ * after these two films the palette is set here. */
+static void end_palette(const char *path)
+{
+    char low[128];
+    size_t i;
+    for (i = 0; path[i] && i < sizeof(low) - 1; i++)
+        low[i] = (char)tolower((unsigned char)path[i]);
+    low[i] = 0;
+    uint32_t at = strstr(low, "biowin") ? 0x85ed6 : strstr(low, "biolose") ? 0x85efa : 0;
+    if (at && D32(at)) LbPaletteSet((const unsigned char *)(uintptr_t)D32(at));
+}
+
 uint32_t movie_play(const char *path, uint32_t edx, uint32_t flags, uint32_t ecx)
 {
     if (skip_all) {
         gw_log("movie skipped: %s", path);
+        end_palette(path);
         return 1;
     }
     if (skip_intro) {
@@ -36,7 +56,9 @@ uint32_t movie_play(const char *path, uint32_t edx, uint32_t flags, uint32_t ecx
             return 1;
         }
     }
-    return play_smacker_file(path, edx, flags, ecx);
+    uint32_t r = play_smacker_file(path, edx, flags, ecx);
+    end_palette(path);
+    return r;
 }
 
 /* thunk from hookthunk.S */

@@ -53,6 +53,7 @@
  *                                from 1x, -5 = 0.5x)
  *   key HEX [ms]                 press a set-1 scancode (held ms, def. 120)
  *   wait level|menu|options      (scripts) hold until that screen is up
+ *   wait turn N | wait net       (scripts) until the level's turn N / net auto is in the game
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
  *   tech N                       the tech level (1..25) now, or when the next level starts
  *   filter [N|name]              the screen filter (0 sharp .. 4 guest) and the renderer
@@ -74,6 +75,7 @@
 
 static int ai_set(int on);
 static void cmd_group(int n, char **a);
+static void net_auto_set(const char *how, int n);
 static int ai_state(void);
 
 void LbInputKey(unsigned int set1_code, unsigned char pressed, unsigned char ascii);
@@ -672,7 +674,7 @@ static void cmd_turbo(int on)
 
 static void help(void)
 {
-    out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options");
+    out("script steps: MS:cmd (from start) or +MS:cmd (after the previous step); wait level|menu|options|net, wait turn N");
     out("kill spec|creature|plant|building I | kill KIND all [OWNER] | clear [OWNER]");
     out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | poke ADDR B.. | strs ADDR N");
     out("help | settings | save N [name] | load N | level N | dump spec|creature|plant [all]");
@@ -685,6 +687,7 @@ static void help(void)
     out("hotkey kp4|kp5|kp+|kp-|kp0..kp9|kp/|SCANCODE [ms] (a port hotkey as if pressed; ms > 0 holds it)");
     out("net lag MS | net loss PCT | net hang MS | net cut MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
+    out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
@@ -959,6 +962,7 @@ static void run(char *line)
         void net_status(void (*o)(const char *, ...));
         void net_log(int on);
         void net_sim(const char *what, int v, void (*o)(const char *, ...));
+        if (n >= 3 && !_stricmp(a[1], "auto")) { net_auto_set(a[2], n >= 4 ? atoi(a[3]) : 2); return; }
         if (n >= 3 && !_stricmp(a[1], "log")) net_log(_stricmp(a[2], "off") != 0);
         else if (n >= 2 && _stricmp(a[1], "log")) { net_sim(a[1], n >= 3 ? atoi(a[2]) : 0, out); return; }
         net_status(out);
@@ -1079,14 +1083,86 @@ static void watch_screen(void)
     }
 }
 
-/* "wait level|menu|options": the script waits there; for level until its
+/* "wait level|menu|options|net", "wait turn N": the script waits there; for level until its
  * turns run */
-static int wait_done(const char *what)
+static int auto_mode, auto_state, auto_players = 2;   /* net auto (below) */
+static uint64_t auto_at;
+static int wait_done(const char *what, unsigned long n)
 {
     if (!_stricmp(what, "level")) return level_reported && !switch_pending;
+    if (!_stricmp(what, "turn")) return level_reported && D32(TURN) >= n;
+    if (!_stricmp(what, "net")) return !auto_mode || auto_state >= 9;
     if (!_stricmp(what, "menu")) return cur_ifc == g_data_base + IFC_MAIN_MENU;
     if (!_stricmp(what, "options")) return cur_ifc == g_data_base + IFC_OPTIONS;
     return 1;
+}
+
+/* net auto host [N] | join | off (or GWPORT_NETAUTO=host [N] | join): a
+ * network game without clicking. It drives the Multiplay screen by its
+ * state, not by time: the main menu's MULTIPLAY, then the host's NEW and,
+ * once N players are in the library's list (0xa25a1), OK; the client waits
+ * for a session announcement, picks the first row and JOINs (again after
+ * 4 s if it is not in the list). Done when the level runs. */
+#define IFC_MULTIPLAY 0x858e9
+#define NET_COUNT     0xa25a1
+unsigned long net_sessions_heard(void);
+static void auto_click(int x, int y, const char *what)
+{
+    LbInputMouseMove(x, y);
+    LbInputMouseButton(0, 1);
+    rel_button = 0;
+    rel_at = GetTickCount() + 150;
+    gw_log("net auto: %s (%d,%d) at %llu ms", what, x, y, (unsigned long long)SDL_GetTicks());
+}
+static void net_auto_set(const char *how, int n)
+{
+    auto_mode = !_stricmp(how, "host") ? 1 : !_stricmp(how, "join") ? 2 : 0;
+    auto_players = n >= 2 && n <= 4 ? n : 2;
+    auto_state = 0;
+    auto_at = 0;
+    if (auto_mode == 1) gw_log("net auto: host, starts with %d players", auto_players);
+    else if (auto_mode == 2) gw_log("net auto: join the first session");
+}
+static void net_auto_poll(void)
+{
+    uint64_t now = SDL_GetTicks();
+    if (!auto_mode || auto_state >= 9 || now < auto_at || rel_at) return;
+    int in_menu = cur_ifc == g_data_base + IFC_MAIN_MENU;
+    int in_multi = cur_ifc == g_data_base + IFC_MULTIPLAY;
+    int settled = now - ifc_since >= 500;
+    switch (auto_state) {
+    case 0:   /* the main menu */
+        if (in_menu && settled) { auto_click(313, 193, "MULTIPLAY"); auto_state = 1; auto_at = now + 3000; }
+        break;
+    case 1:   /* the Multiplay screen */
+        if (in_multi && settled) {
+            if (auto_mode == 1) { auto_click(430, 151, "NEW"); auto_state = 2; auto_at = now + 500; }
+            else auto_state = 4;
+        } else if (in_menu) auto_state = 0;   /* the click got lost: again */
+        break;
+    case 2:   /* host: the players */
+        if (D8(NET_COUNT) >= auto_players) { gw_log("net auto: %d players in", D8(NET_COUNT)); auto_state = 3; auto_at = now + 1000; }
+        break;
+    case 3:
+        auto_click(272, 437, "OK, start");
+        auto_state = 8;
+        break;
+    case 4:   /* client: a session announced */
+        if (in_multi && net_sessions_heard() >= 2) { auto_click(200, 230, "the first session"); auto_state = 5; auto_at = now + 300; }
+        break;
+    case 5:
+        auto_click(430, 168, "JOIN");
+        auto_state = 6;
+        auto_at = now + 4000;
+        break;
+    case 6:
+        if (D8(NET_COUNT) >= 2) { gw_log("net auto: joined, %d players", D8(NET_COUNT)); auto_state = 8; }
+        else if (in_multi) auto_state = 4;   /* not taken: again */
+        break;
+    case 8:   /* until the level runs */
+        if (level_reported) { gw_log("net auto: in the game at %llu ms", (unsigned long long)now); auto_state = 9; }
+        break;
+    }
 }
 
 /* GWPORT_CMDS: "ms:command;+ms:command;..." (ms from the start, +ms after
@@ -1106,6 +1182,13 @@ void debugcmd_poll(void)
         debugcmd_settings();
         const char *e = getenv("GWPORT_CMDS");
         if (e && *e) script = script_pos = _strdup(e);
+        e = getenv("GWPORT_NETAUTO");   /* "host [N]" or "join" */
+        if (e && *e) {
+            char how[8] = "";
+            int pn = 2;
+            sscanf(e, "%7s %d", how, &pn);
+            net_auto_set(how, pn);
+        }
         e = getenv("GWPORT_AI");
         if (e && *e == '0' && ai_set(0)) gw_log("ai: computer players off (GWPORT_AI=0)");
     }
@@ -1122,6 +1205,7 @@ void debugcmd_poll(void)
         rel_hotkey = -1;
     }
     watch_screen();
+    net_auto_poll();
     gridwatch_poll();
     if (zoom_left && SDL_GetTicks() >= zoom_at) {
         int d = zoom_left > 0 ? 1 : -1;
@@ -1142,9 +1226,10 @@ void debugcmd_poll(void)
         const char *c = colon + 1;
         while (*c == ' ') c++;
         if (!_strnicmp(c, "wait ", 5)) {
-            char what[16];
-            sscanf(c + 5, "%15[a-z]", what);
-            if (!wait_done(what)) break;
+            char what[16] = "";
+            unsigned long wn = 0;
+            sscanf(c + 5, "%15[a-z] %lu", what, &wn);
+            if (!wait_done(what, wn)) break;
         }
         step_ms = SDL_GetTicks();
         char *end = strchr(colon + 1, ';');

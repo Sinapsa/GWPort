@@ -156,12 +156,16 @@ static DWORD heard_ago(const uint8_t *node)
     return 0xffffffffu;
 }
 
+static unsigned long sessions_heard;
+unsigned long net_sessions_heard(void) { return sessions_heard; }
+
 static void deliver(const uint8_t *p, int len)
 {
     if (!sock_open) { st_dropped++; return; }
     if (sim_cut_until && (int32_t)(GetTickCount() - sim_cut_until) < 0) { st_lost++; return; }
     if (q_count == QUEUE) { st_dropped++; return; }
     if (len >= 0x22) note_heard(p + 0x1c);
+    if (len > 0x2a && p[0x2a] == 1) sessions_heard++;   /* a host's session announcement */
     int i = (q_head + q_count++) % QUEUE;
     queue[i].len = (uint16_t)len;
     queue[i].at = GetTickCount() + (DWORD)sim_lag;
