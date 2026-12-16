@@ -683,7 +683,7 @@ static void help(void)
     out("ai on|off (the computer players' planning) | drag X1 Y1 X2 Y2 (a left-button box) | species (the numbers spawn takes)");
     out("group creature I J .. spec K .. | group clear (a box group without the box)");
     out("hotkey kp4|kp5|kp+|kp-|kp0..kp9|kp/|SCANCODE [ms] (a port hotkey as if pressed; ms > 0 holds it)");
-    out("net lag MS | net loss PCT | net hang MS | net drop (network faults)");
+    out("net lag MS | net loss PCT | net hang MS | net cut MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");

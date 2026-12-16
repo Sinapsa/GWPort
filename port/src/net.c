@@ -52,6 +52,8 @@
 #include "game.h"
 #include "trap.h"
 #include "er.h"
+#include "hook.h"
+#include <SDL3/SDL.h>
 
 #define NET_INT      0x7a        /* the interrupt IPX drivers used */
 #define NET_PORT     4545
@@ -64,6 +66,11 @@
 #define MAX_PKT      SLOT_SIZE
 #define MAX_CONN     8
 #define QUEUE        1024        /* room for a few seconds of simulated lag */
+
+/* net.c's log lines carry the ms since the start (timelines of faults) */
+static DWORD t_start;
+static DWORD last_frame, stall_logged;   /* the game's last frame; a stall in the library's wait */
+#define NLOG(fmt, ...) gw_log("net: [%lu] " fmt, GetTickCount() - t_start, ##__VA_ARGS__)
 
 static uint8_t block[BLOCK_SIZE] __attribute__((aligned(16)));
 
@@ -85,6 +92,7 @@ static struct { uint16_t len; DWORD at; uint8_t data[MAX_PKT]; } queue[QUEUE];
 /* fault simulation (debug "net lag|loss|hang|drop"): received packets held
  * back sim_lag ms; sim_loss % of sent packets thrown away */
 static int sim_lag, sim_loss;
+static DWORD sim_cut_until;   /* "net cut MS": nothing in or out until then (TCP stays up) */
 static unsigned long st_lost;
 static uint32_t sim_rand = 0x2545f491;
 static int q_head, q_count;
@@ -99,7 +107,7 @@ int net_enabled(void) { return net_on; }
 static void close_conn(struct conn *c, const char *why)
 {
     if (c->s == INVALID_SOCKET) return;
-    gw_log("net: connection %s closed (%s)", c->known ? "to a player" : "", why);
+    NLOG("connection %s closed (%s)", c->known ? "to a player" : "", why);
     closesocket(c->s);
     c->s = INVALID_SOCKET;
     c->known = 0;
@@ -126,14 +134,38 @@ static void send_frame(struct conn *c, const uint8_t *dest, const uint8_t *src, 
     }
 }
 
+/* when each node was last heard from (the packet's own sender, +0x1c) */
+#define HEARD 16
+static struct { uint8_t node[6]; DWORD at; } heard[HEARD];
+static void note_heard(const uint8_t *node)
+{
+    int free_i = -1, old_i = 0;
+    for (int i = 0; i < HEARD; i++) {
+        if (!memcmp(heard[i].node, node, 6)) { heard[i].at = GetTickCount(); return; }
+        if (!heard[i].at && free_i < 0) free_i = i;
+        if (heard[i].at < heard[old_i].at) old_i = i;
+    }
+    int i = free_i >= 0 ? free_i : old_i;
+    memcpy(heard[i].node, node, 6);
+    heard[i].at = GetTickCount();
+}
+static DWORD heard_ago(const uint8_t *node)
+{
+    for (int i = 0; i < HEARD; i++)
+        if (!memcmp(heard[i].node, node, 6)) return GetTickCount() - heard[i].at;
+    return 0xffffffffu;
+}
+
 static void deliver(const uint8_t *p, int len)
 {
     if (!sock_open) { st_dropped++; return; }
+    if (sim_cut_until && (int32_t)(GetTickCount() - sim_cut_until) < 0) { st_lost++; return; }
     if (q_count == QUEUE) { st_dropped++; return; }
+    if (len >= 0x22) note_heard(p + 0x1c);
     int i = (q_head + q_count++) % QUEUE;
     queue[i].len = (uint16_t)len;
     queue[i].at = GetTickCount() + (DWORD)sim_lag;
-    if (logging >= 2) gw_log("net: in len %d type %u from %02x%02x", len, len > 0x2a ? p[0x2a] : 0, p[0x20], p[0x21]);
+    if (logging >= 2) NLOG("in len %d type %u from %02x%02x", len, len > 0x2a ? p[0x2a] : 0, p[0x20], p[0x21]);
     memcpy(queue[i].data, p, (size_t)len);
     st_recv++;
 }
@@ -145,7 +177,7 @@ static void on_frame(struct conn *c, const uint8_t *dest, const uint8_t *src, co
     if (!c->known || memcmp(c->node, src, 6)) {
         memcpy(c->node, src, 6);
         c->known = 1;
-        gw_log("net: player node %02x%02x%02x%02x%02x%02x connected", src[0], src[1], src[2], src[3], src[4], src[5]);
+        NLOG("player node %02x%02x%02x%02x%02x%02x connected", src[0], src[1], src[2], src[3], src[4], src[5]);
     }
     if (!memcmp(dest, ZERO6, 6)) return;   /* hello */
     int bcast = !memcmp(dest, BCAST, 6);
@@ -197,7 +229,7 @@ static void try_connect(void)
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     snprintf(ps, sizeof ps, "%d", port);
-    if (getaddrinfo(host_name, ps, &hints, &res) || !res) { gw_log("net: unknown host %s", host_name); return; }
+    if (getaddrinfo(host_name, ps, &hints, &res) || !res) { NLOG("unknown host %s", host_name); return; }
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     nonblock(s);
     connect(s, res->ai_addr, (int)res->ai_addrlen);
@@ -207,14 +239,14 @@ static void try_connect(void)
     FD_SET(s, &w);
     struct timeval tv = {1, 0};
     if (select(0, NULL, &w, NULL, &tv) != 1) {
-        gw_log("net: no answer from %s:%d", host_name, port);
+        NLOG("no answer from %s:%d", host_name, port);
         closesocket(s);
         return;
     }
     conns[0].s = s;
     conns[0].have = 0;
     conns[0].known = 1;
-    gw_log("net: connected to %s:%d", host_name, port);
+    NLOG("connected to %s:%d", host_name, port);
     send_frame(&conns[0], ZERO6, my_node, NULL, 0);   /* hello: the host learns our node */
 }
 
@@ -235,7 +267,7 @@ static void pump(void)
             conns[i].s = s;
             conns[i].have = 0;
             conns[i].known = 0;
-            gw_log("net: a player connected (connection %d)", i);
+            NLOG("a player connected (connection %d)", i);
         }
     } else
         try_connect();
@@ -260,6 +292,7 @@ static void out_packet(const uint8_t *dest)
     if (!sock_open) return;
     const uint8_t *p = block + SLOT0;
     st_sent++;
+    if (sim_cut_until && (int32_t)(GetTickCount() - sim_cut_until) < 0) { st_lost++; return; }
     if (sim_loss) {
         sim_rand = sim_rand * 1103515245u + 12345u;
         if ((int)((sim_rand >> 16) % 100) < sim_loss) { st_lost++; return; }
@@ -273,6 +306,96 @@ static void out_packet(const uint8_t *dest)
     }
 }
 
+/* A player stops answering in a running game. The library waits inside
+ * the turn's exchange (0xadf8c) until its timeout (data 0xabb0, clock()
+ * centiseconds: 3000 for the host, 5000 for a player who joined), then
+ * drops whoever is missing; the game then sees their old packets, finds
+ * the checksums differ and resyncs every turn (about 1.4 s each, towards
+ * a player who is gone) - the game crawls on and the window shows nothing
+ * during the wait. Instead: no timeout while a game runs (the game stays
+ * paused, the player can come back), and after WAIT_SHOW ms of waiting
+ * this screen: the last picture with "waiting for NAME". Esc ends the
+ * wait: the library's timeout is set to 0, so it drops the missing
+ * players now, and each gets a PA_QUIT (action 1) in his turn record after
+ * the exchange (net_exchange_turn), so the game takes them out as if they
+ * had quit - no resync. The Esc also reaches the game: its Options screen
+ * opens, with Quit. */
+#define NET_TIMEOUT  0xabb0   /* the library's wait for missing players, centiseconds */
+#define PLAYERS_NET  0xa24c1  /* the library's players: 8 x 0x1c (node +4, name +0x0a, used +0x1a) */
+#define WAIT_SHOW    1500
+#define TURN_RECORDS 0x179c0  /* the turn's packet per player, 13 bytes; +0x0a action, +0x0b checksum */
+static int giving_up, wait_drawing;
+static uint8_t quit_mask;     /* players to take out after the exchange */
+static char wait_text[160];
+
+static void wait_screen(void)
+{
+    static DWORD next_draw;
+    DWORD w = GetTickCount() - last_frame;
+    if (w < WAIT_SHOW || giving_up || (int32_t)(GetTickCount() - next_draw) < 0) return;
+    next_draw = GetTickCount() + 50;
+    char names[96] = "";
+    uint8_t missing = 0;
+    for (int i = 0; i < 8; i++) {
+        const uint8_t *pl = (const uint8_t *)(uintptr_t)(g_data_base + PLAYERS_NET + i * 0x1c);
+        if (!pl[0x1a] || i == D8(0xa24bf)) continue;
+        if (heard_ago(pl + 4) < 1000) continue;
+        missing |= (uint8_t)(1 << i);
+        size_t l = strlen(names);
+        snprintf(names + l, sizeof names - l, "%s%.16s", l ? ", " : "", (const char *)pl + 0x0a);
+    }
+    snprintf(wait_text, sizeof wait_text, "Waiting for %s: %lu s  -  Esc: go on without them",
+             names[0] ? names : "the other players", (unsigned long)(w / 1000));
+    lbScreenView.overlay = wait_text;
+    wait_drawing = 1;   /* net_frame: this picture is not a game frame */
+    LbScreenPresent();
+    LbWindowsControl();
+    wait_drawing = 0;
+    const bool *ks = SDL_GetKeyboardState(NULL);
+    if ((ks && ks[SDL_SCANCODE_ESCAPE]) || D8(0x9caf1)) {   /* the key, or the game's lbKeyOn[Esc] (key scripts) */
+        giving_up = 1;
+        quit_mask = missing;
+        D32(NET_TIMEOUT) = 0;   /* the library drops the missing players at its next check */
+        NLOG("waiting %lu ms: Esc, players %02x taken out", (unsigned long)w, missing);
+    }
+}
+
+/* The turn's exchange (0x82b90, wc; returns al): after it, the PA_QUIT for
+ * the players Esc gave up on. Each record is a copy of ours (so the
+ * checksums agree) with action 1. */
+static void *orig_exchange_turn;
+uint32_t net_exchange_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t net_exchange_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint32_t r = wc_call(orig_exchange_turn, a, d, b, c);
+    if (quit_mask) {
+        int me = D8(0x17431);
+        const uint8_t *mine = (const uint8_t *)(uintptr_t)(g_data_base + TURN_RECORDS + me * 13);
+        for (int i = 0; i < 4; i++) {
+            if (!(quit_mask & (1 << i)) || i == me) continue;
+            uint8_t *rec = (uint8_t *)(uintptr_t)(g_data_base + TURN_RECORDS + i * 13);
+            memcpy(rec, mine, 13);
+            rec[0x0a] = 1;   /* PA_QUIT */
+            NLOG("player %d taken out (PA_QUIT) at turn %lu", i, (unsigned long)D32(0x17472));
+        }
+        quit_mask = 0;
+        giving_up = 0;
+    }
+    return r;
+}
+
+/* The text width (0x5ef70, wc: eax = font, edx = string). A network game's
+ * win (0x4e130, 0x4e749) sets the level-won flag 0x17464 bit 0x40 without
+ * the banner setup (0x14890), and the game screen measures the banner text,
+ * a NULL: DOS/4GW reads address 0 harmlessly, here it faults. NULL = "". */
+static void *orig_text_width;
+uint32_t net_text_width(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t net_text_width(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (!d) return 0;
+    return wc_call(orig_text_width, a, d, b, c);
+}
+
 /* DPMI 0300h with BL = the block's interrupt: one driver request */
 int net_driver_call(int num)
 {
@@ -280,10 +403,10 @@ int net_driver_call(int num)
     int fn = block[2] | block[3] << 8;
     st_calls[fn & 15]++;
     if (logging >= 2 && fn != 1)
-        gw_log("net: out fn %d len %d type %u to %02x%02x", fn, block[4] | block[5] << 8, block[SLOT0 + 0x2a],
+        NLOG("out fn %d len %d type %u to %02x%02x", fn, block[4] | block[5] << 8, block[SLOT0 + 0x2a],
                block[0x16], block[0x17]);
     else if (logging && fn != 1 && st_calls[fn & 15] % 500 == 1)   /* the 1st, 501st, ..: there are many */
-        gw_log("net: driver function %d len %d (call %lu)", fn, block[4] | block[5] << 8, st_calls[fn & 15]);
+        NLOG("driver function %d len %d (call %lu)", fn, block[4] | block[5] << 8, st_calls[fn & 15]);
     switch (fn) {
     case 1: break;
     case 2: case 4: out_packet(block + 0x12); break;
@@ -303,11 +426,19 @@ int net_driver_call(int num)
         }
         break;
     }
-    case 8: if (!started) start_tcp(); sock_open = 1; q_count = 0; memset(block + 0x46, 0, SLOTS); gw_log("net: socket open"); break;
-    case 9: sock_open = 0; q_count = 0; gw_log("net: socket closed"); break;
-    default: gw_log("net: unknown driver function %d", fn); break;
+    case 8: if (!started) start_tcp(); sock_open = 1; q_count = 0; memset(block + 0x46, 0, SLOTS); NLOG("socket open"); break;
+    case 9: sock_open = 0; q_count = 0; NLOG("socket closed"); break;
+    default: NLOG("unknown driver function %d", fn); break;
     }
     pump();
+    if (fn == 1 && block[0x0a] == 2 && last_frame) wait_screen();
+    if (block[0x0a] == 2 && last_frame) {   /* the turn is waiting in the library: how long */
+        DWORD w = GetTickCount() - last_frame;
+        if (w >= stall_logged + 1000) {   /* once a second */
+            stall_logged = w;
+            NLOG("no frame for %lu ms (turn %lu, players %u)", w, (unsigned long)D32(0x17472), D8(0xa25a1));
+        }
+    }
     return 1;
 }
 
@@ -318,7 +449,7 @@ static void start_tcp(void)
 {
     started = 1;
     WSADATA wd;
-    if (WSAStartup(MAKEWORD(2, 2), &wd)) { gw_log("net: no Winsock"); started = 0; start_failed = 1; return; }
+    if (WSAStartup(MAKEWORD(2, 2), &wd)) { NLOG("no Winsock"); started = 0; start_failed = 1; return; }
     if (is_host) {
         lsock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         struct sockaddr_in a = {0};
@@ -326,14 +457,14 @@ static void start_tcp(void)
         a.sin_port = htons((u_short)port);
         a.sin_addr.s_addr = htonl(INADDR_ANY);
         if (bind(lsock, (struct sockaddr *)&a, sizeof a) || listen(lsock, 8)) {
-            gw_log("net: cannot listen on TCP port %d (error %d)", port, WSAGetLastError());
+            NLOG("cannot listen on TCP port %d (error %d)", port, WSAGetLastError());
             closesocket(lsock);
             started = 0;
             start_failed = 1;
             return;
         }
         nonblock(lsock);
-        gw_log("net: hosting on TCP port %d", port);
+        NLOG("hosting on TCP port %d", port);
     } else
         try_connect();
 }
@@ -344,8 +475,14 @@ static void start_tcp(void)
  * at 0x63798 becomes a jmp, so the button always lands on 0, NETWORK. */
 static void net_install(void)
 {
+    extern char wct_net_exchange_turn[];
+    static const uint8_t ex[] = {0x53, 0x51, 0x52, 0x83, 0xec, 0x08};   /* push ebx, ecx, edx; sub $8, esp */
+    orig_exchange_turn = hook_wrap(0x82b90, wct_net_exchange_turn, sizeof ex, ex, sizeof ex);
+    extern char wct_net_text_width[];
+    static const uint8_t tw[] = {0x53, 0x51, 0x56, 0x57, 0x55};          /* push ebx, ecx, esi, edi, ebp */
+    orig_text_width = hook_wrap(0x5ef70, wct_net_text_width, sizeof tw, tw, sizeof tw);
     uint8_t *c = (uint8_t *)CODE(0x63798);
-    if (c[0] != 0x7d || c[1] != 0x0c) { gw_log("net: code at 0x63798 differs, the connection button is unchanged"); return; }
+    if (c[0] != 0x7d || c[1] != 0x0c) { NLOG("code at 0x63798 differs, the connection button is unchanged"); return; }
     c[0] = 0xeb;
 }
 
@@ -358,6 +495,7 @@ void net_init(char *cmd, size_t cmdsize)
     const char *e = getenv("GWPORT_NET");
     for (int i = 0; i < MAX_CONN; i++) conns[i].s = INVALID_SOCKET;
     if (e && (!strcmp(e, "0") || !_stricmp(e, "off"))) return;
+    t_start = GetTickCount();
     logging = getenv("GWPORT_NETLOG") ? atoi(getenv("GWPORT_NETLOG")) : 0;   /* 1 calls, 2 every packet */
     snprintf(host_name, sizeof host_name, "%s", e && *e ? e : "host");
     char *colon = strrchr(host_name, ':');
@@ -379,7 +517,7 @@ void net_init(char *cmd, size_t cmdsize)
     char arg[32];
     snprintf(arg, sizeof arg, " -i:%u", (unsigned)(uintptr_t)block);
     strncat(cmd, arg, cmdsize - strlen(cmd) - 1);
-    gw_log("net: %s port %d, node %02x%02x%02x%02x%02x%02x, driver block at %08x", is_host ? "host" : host_name, port,
+    NLOG("%s port %d, node %02x%02x%02x%02x%02x%02x, driver block at %08x", is_host ? "host" : host_name, port,
            my_node[0], my_node[1], my_node[2], my_node[3], my_node[4], my_node[5], (unsigned)(uintptr_t)block);
     net_install();
 }
@@ -395,20 +533,37 @@ static int speed_locked;
 static unsigned saved_limit;
 static uint8_t saved_target;
 int net_speed_locked(void) { return speed_locked; }
-void net_frame(void)
+int net_frame(void)
 {
-    if (!net_on) return;
+    if (!net_on) return 0;
+    if (wait_drawing) return 1;   /* the waiting screen's own picture: keep its text */
+    if (stall_logged) NLOG("frames again after %lu ms", GetTickCount() - last_frame);
+    last_frame = GetTickCount();
+    stall_logged = 0;
+    {   /* the game's view: player count, the resync flag (runFlags 0x80), the turn once a second */
+        static int last_players = -1, last_resync = -1;
+        static DWORD last_sec;
+        int pl = D8(0xa25a1), rs = (D8(0x17660) & 0x80) != 0;
+        if (block[0x0a] == 2 && (pl != last_players || rs != last_resync))
+            NLOG("game: players %d, resync %s, turn %lu", pl, rs ? "on" : "off", (unsigned long)D32(0x17472));
+        last_players = pl;
+        last_resync = rs;
+        if (logging && block[0x0a] == 2 && GetTickCount() - last_sec >= 1000) {
+            last_sec = GetTickCount();
+            NLOG("turn %lu", (unsigned long)D32(0x17472));
+        }
+    }
     int client = block[0x0a] == 2 && D8(0xa24bf) != block[0x0d];
     if (client && !speed_locked) {
         saved_limit = lbFrameRateLimit;
         saved_target = D8(GAME_TARGET_TPS);
         speed_locked = 1;
-        gw_log("net: network game as player %u: game speed follows the host", D8(0xa24bf));
+        NLOG("network game as player %u: game speed follows the host", D8(0xa24bf));
     } else if (!client && speed_locked) {
         lbFrameRateLimit = saved_limit;
         D8(GAME_TARGET_TPS) = saved_target;
         speed_locked = 0;
-        gw_log("net: game speed back to %u", saved_limit);
+        NLOG("game speed back to %u", saved_limit);
     }
     /* sync check: the game's random seed (0x1747e) and draw count (0x17476)
      * at every 250th turn; the same turn must show the same numbers in
@@ -416,12 +571,14 @@ void net_frame(void)
     static uint32_t last_turn;
     uint32_t turn = D32(0x17472);
     if (block[0x0a] == 2 && turn != last_turn && turn % 250 == 0)
-        gw_log("net: sync turn %lu seed %04x draws %lu", (unsigned long)turn, D16(0x1747e), (unsigned long)D32(0x17476));
+        NLOG("sync turn %lu seed %04x draws %lu", (unsigned long)turn, D16(0x1747e), (unsigned long)D32(0x17476));
     last_turn = turn;
+    if (block[0x0a] == 2 && !giving_up) D32(NET_TIMEOUT) = 0x7fffffff;   /* no timeout: see wait_screen */
     if (speed_locked) {
         lbFrameRateLimit = 0;
         D8(GAME_TARGET_TPS) = 250;
     }
+    return 0;
 }
 
 /* the debug command "net" */
@@ -473,6 +630,9 @@ void net_sim(const char *what, int v, void (*out)(const char *fmt, ...))
         out("net: the game hangs for %d ms", v);
         Sleep((DWORD)(v < 0 ? 0 : v > 60000 ? 60000 : v));
         out("net: hang over");
+    } else if (!_stricmp(what, "cut")) {
+        sim_cut_until = GetTickCount() + (DWORD)(v < 0 ? 0 : v);
+        out("net: no packets in or out for %d ms (the connection stays up)", v);
     } else if (!_stricmp(what, "drop")) {
         int n = 0;
         for (int i = 0; i < MAX_CONN; i++)
@@ -480,5 +640,5 @@ void net_sim(const char *what, int v, void (*out)(const char *fmt, ...))
         next_connect = GetTickCount() + 5000;   /* a client tries again after 5 s */
         out("net: %d connection(s) dropped", n);
     } else
-        out("net lag MS | loss PCT | hang MS | drop");
+        out("net lag MS | loss PCT | hang MS | cut MS | drop");
 }
