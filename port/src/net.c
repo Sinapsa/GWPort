@@ -76,6 +76,13 @@ static uint8_t block[BLOCK_SIZE] __attribute__((aligned(16)));
 
 static int net_on, is_host, port = NET_PORT, sock_open, logging;
 static char host_name[128];
+/* what the player asked for (GWPORT_NET, then the Multiplay screen's
+ * address field); is_host / host_name / port are what runs (a host whose
+ * port is taken joins 127.0.0.1 instead) */
+static int env_host = 1, env_port = NET_PORT, forced_host;
+static char env_addr[128];
+static int want_host = -1, want_port;
+static char want_addr[128];
 static uint8_t my_node[6];
 static SOCKET lsock = INVALID_SOCKET;
 
@@ -224,38 +231,59 @@ static void nonblock(SOCKET s)
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&nd, sizeof nd);
 }
 
+/* client: connect without blocking the game (an address that does not
+ * answer would freeze the menu): a pending socket, checked on every call,
+ * given up after 3 s and tried again 2 s later */
+static SOCKET pend = INVALID_SOCKET;
+static DWORD pend_until;
+static int no_answer_logged;
 static void try_connect(void)
 {
-    if (conns[0].s != INVALID_SOCKET || GetTickCount() < next_connect) return;
-    next_connect = GetTickCount() + 2000;
-    struct addrinfo hints = {0}, *res = NULL;
-    char ps[8];
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    snprintf(ps, sizeof ps, "%d", port);
-    if (getaddrinfo(host_name, ps, &hints, &res) || !res) { NLOG("unknown host %s", host_name); return; }
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    nonblock(s);
-    connect(s, res->ai_addr, (int)res->ai_addrlen);
-    freeaddrinfo(res);
-    fd_set w;
+    if (conns[0].s != INVALID_SOCKET) return;
+    if (pend == INVALID_SOCKET) {
+        if (GetTickCount() < next_connect) return;
+        next_connect = GetTickCount() + 5000;
+        struct addrinfo hints = {0}, *res = NULL;
+        char ps[8];
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        snprintf(ps, sizeof ps, "%d", port);
+        if (getaddrinfo(host_name, ps, &hints, &res) || !res) { NLOG("unknown host %s", host_name); return; }
+        pend = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        nonblock(pend);
+        connect(pend, res->ai_addr, (int)res->ai_addrlen);
+        freeaddrinfo(res);
+        pend_until = GetTickCount() + 3000;
+    }
+    fd_set w, x;
     FD_ZERO(&w);
-    FD_SET(s, &w);
-    struct timeval tv = {1, 0};
-    if (select(0, NULL, &w, NULL, &tv) != 1) {
-        NLOG("no answer from %s:%d", host_name, port);
-        closesocket(s);
+    FD_ZERO(&x);
+    FD_SET(pend, &w);
+    FD_SET(pend, &x);
+    struct timeval tv = {0, 0};
+    int r = select(0, NULL, &w, &x, &tv);
+    int err = 0, el = sizeof err;
+    if (r > 0 && FD_ISSET(pend, &w)) getsockopt(pend, SOL_SOCKET, SO_ERROR, (char *)&err, &el);
+    if (r > 0 && FD_ISSET(pend, &w) && !err) {
+        conns[0].s = pend;
+        pend = INVALID_SOCKET;
+        conns[0].have = 0;
+        conns[0].known = 1;
+        no_answer_logged = 0;
+        NLOG("connected to %s:%d", host_name, port);
+        send_frame(&conns[0], ZERO6, my_node, NULL, 0);   /* hello: the host learns our node */
         return;
     }
-    conns[0].s = s;
-    conns[0].have = 0;
-    conns[0].known = 1;
-    NLOG("connected to %s:%d", host_name, port);
-    send_frame(&conns[0], ZERO6, my_node, NULL, 0);   /* hello: the host learns our node */
+    if (r > 0 || (int32_t)(GetTickCount() - pend_until) >= 0) {
+        if (!no_answer_logged++) NLOG("no answer from %s:%d (trying again every 5 s)", host_name, port);
+        closesocket(pend);
+        pend = INVALID_SOCKET;
+    }
 }
 
 static int started, start_failed;
 static void start_tcp(void);
+static void apply_address(void);
 
 static void pump(void)
 {
@@ -295,6 +323,12 @@ static void out_packet(const uint8_t *dest)
     if (len > MAX_PKT) len = MAX_PKT;
     if (!sock_open) return;
     const uint8_t *p = block + SLOT0;
+    if (len > 0x2a && p[0x2a] == 1 && !is_host && !forced_host) {   /* NEW: we announce a session, so we host */
+        forced_host = 1;
+        NLOG("NEW: hosting");
+        apply_address();
+        if (!is_host) return;
+    }
     st_sent++;
     if (sim_cut_until && (int32_t)(GetTickCount() - sim_cut_until) < 0) { st_lost++; return; }
     if (sim_loss) {
@@ -430,8 +464,8 @@ int net_driver_call(int num)
         }
         break;
     }
-    case 8: if (!started) start_tcp(); sock_open = 1; q_count = 0; memset(block + 0x46, 0, SLOTS); NLOG("socket open"); break;
-    case 9: sock_open = 0; q_count = 0; NLOG("socket closed"); break;
+    case 8: apply_address(); if (!started) start_tcp(); sock_open = 1; q_count = 0; memset(block + 0x46, 0, SLOTS); NLOG("socket open"); break;
+    case 9: sock_open = 0; q_count = 0; forced_host = 0; NLOG("socket closed"); break;
     default: NLOG("unknown driver function %d", fn); break;
     }
     pump();
@@ -446,14 +480,127 @@ int net_driver_call(int num)
     return 1;
 }
 
+/* The Multiplay screen (IFCCustom, data 0x858e9). NETWORK reuses the
+ * modem's phone number field (+0x3ff, 32 characters, saved in NNAME.INI;
+ * hotspot id 0x23 at data 0x70d0, bit 0 = off, which SetService 0x64540
+ * sets for NETWORK) as the address: empty = host (GWPORT_NET's choice),
+ * "ADDRESS[:PORT]" = join that host, ":PORT" = host on PORT. NEW hosts
+ * whatever the field says. Digits only is an old phone number: empty. */
+#define IFC_MULTIPLAY 0x858e9
+#define MP_KIND       0x3f9
+#define MP_FIELD      0x3ff
+#define HOT_PHONE     0x70d0
+#define EDITING       0x84806   /* the text edit (0x84800, started by 0x5530) is on */
+static uint8_t *mp_obj;   /* the screen's this (its draw's eax), not data 0x858e9 itself */
+static const char *mp_field(void)
+{
+    if (!mp_obj) return "";
+    const char *f = (const char *)mp_obj + MP_FIELD;
+    while (*f == ' ') f++;
+    const char *q = f;
+    while (*q >= '0' && *q <= '9') q++;
+    return *q ? f : "";
+}
+
+static void stop_tcp(void)
+{
+    if (lsock != INVALID_SOCKET) { closesocket(lsock); lsock = INVALID_SOCKET; }
+    for (int i = 0; i < MAX_CONN; i++) close_conn(&conns[i], "the address changed");
+    if (pend != INVALID_SOCKET) { closesocket(pend); pend = INVALID_SOCKET; }
+    no_answer_logged = 0;
+    q_count = 0;
+    started = 0;
+}
+
+/* (re)connect if the address asked for changed; never in a running game */
+static void apply_address(void)
+{
+    if (!net_on || block[0x0a] == 2) return;
+    int h, pt;
+    char a[128] = "";
+    const char *f = mp_field();
+    if (forced_host || f[0] == ':' || !f[0]) {
+        h = forced_host || f[0] == ':' || env_host;
+        pt = f[0] == ':' ? atoi(f + 1) : env_port;
+        if (!h) snprintf(a, sizeof a, "%s", env_addr);
+    } else {
+        h = 0;
+        snprintf(a, sizeof a, "%s", f);
+        char *c = strrchr(a, ':');
+        pt = c ? atoi(c + 1) : NET_PORT;
+        if (c) *c = 0;
+        for (char *q = a + strlen(a); q > a && q[-1] == ' '; ) *--q = 0;
+    }
+    if (pt <= 0 || pt > 65535) pt = NET_PORT;
+    if (h == want_host && pt == want_port && (h || !_stricmp(a, want_addr))) return;
+    want_host = h;
+    want_port = pt;
+    snprintf(want_addr, sizeof want_addr, "%s", a);
+    if (h) NLOG("address: host on TCP port %d", pt);
+    else NLOG("address: join %s port %d", a, pt);
+    int was = started;
+    stop_tcp();
+    is_host = h;
+    port = pt;
+    snprintf(host_name, sizeof host_name, "%s", h ? "host" : a);
+    next_connect = 0;
+    if (was || sock_open) start_tcp();
+}
+
+/* the Multiplay screen's draw (0x639e0, wc, eax = this): on NETWORK the
+ * address field, the port in the baud field and the state in the COM one */
+static void *orig_mp_draw;
+#define FONT 0x86bd8
+static void mp_text(const char *t, int cx, int y)
+{
+    uint32_t w = GAME_CALL(0x5ef70, g_data_base + FONT, (uint32_t)(uintptr_t)t, 0, 0);
+    GAME_CALL(0x5f120, g_data_base + FONT, (uint32_t)(cx - (int)w / 2) & 0xffff, (uint32_t)y, (uint32_t)(uintptr_t)t);
+}
+uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint8_t *mp = (uint8_t *)(uintptr_t)a;
+    if (mp != mp_obj) NLOG("Multiplay screen at %08x (data 0x858e9 = %08x)", a, (unsigned)(g_data_base + IFC_MULTIPLAY));
+    mp_obj = mp;
+    int network = mp[MP_KIND] == 0;
+    if (network) {
+        D8(HOT_PHONE) &= (uint8_t)~1;   /* the field takes clicks */
+        char *f = (char *)mp + MP_FIELD;
+        static DWORD last_draw;   /* no draw for 1 s: the screen was just opened */
+        int opened = GetTickCount() - last_draw > 1000;
+        last_draw = GetTickCount();
+        if (opened && f[0] && !mp_field()[0] && f[0] != ' ' && f[0] != ':') {   /* only on opening */
+            NLOG("address field: old phone number %.32s cleared", f);
+            f[0] = 0;
+        }
+        if (!D8(EDITING)) apply_address();
+    }
+    uint32_t r = wc_call(orig_mp_draw, a, d, b, c);
+    if (network) {
+        static char st[40], pt[24];
+        snprintf(pt, sizeof pt, "PORT %d", port);
+        snprintf(st, sizeof st, "%s", is_host ? (lsock != INVALID_SOCKET ? "HOSTING" : "HOST")
+                                    : conns[0].s != INVALID_SOCKET ? "CONNECTED" : no_answer_logged ? "NO ANSWER" : "CONNECTING");
+        mp_text(st, 0x13d, 0x92);
+        mp_text(pt, 0xcd, 0xb4);
+        /* the field, as the modem's number (0x640ff): clipped to its box */
+        GAME_CALL(0x5ee60, 0x111, 0xb4, 0x5a, 0xb);
+        GAME_CALL(0x5f100, g_data_base + FONT, 0x2d, 0, (uint32_t)(uintptr_t)(mp + MP_FIELD));
+        GAME_CALL(0x5ee60, 0, 0, D32(0x9ca78), D32(0x9ca7c));
+    }
+    return r;
+}
+
 /* Winsock and the connection: when the Multiplay screen first opens the
  * socket, so single-player games never touch the network (no firewall
  * question). */
 static void start_tcp(void)
 {
+    static int wsa;
     started = 1;
     WSADATA wd;
-    if (WSAStartup(MAKEWORD(2, 2), &wd)) { NLOG("no Winsock"); started = 0; start_failed = 1; return; }
+    if (!wsa && WSAStartup(MAKEWORD(2, 2), &wd)) { NLOG("no Winsock"); started = 0; start_failed = 1; return; }
+    wsa = 1;
     if (is_host) {
         lsock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         struct sockaddr_in a = {0};
@@ -461,10 +608,13 @@ static void start_tcp(void)
         a.sin_port = htons((u_short)port);
         a.sin_addr.s_addr = htonl(INADDR_ANY);
         if (bind(lsock, (struct sockaddr *)&a, sizeof a) || listen(lsock, 8)) {
-            NLOG("cannot listen on TCP port %d (error %d)", port, WSAGetLastError());
+            NLOG("cannot listen on TCP port %d (error %d): joining a host on this PC instead", port, WSAGetLastError());
             closesocket(lsock);
-            started = 0;
-            start_failed = 1;
+            lsock = INVALID_SOCKET;
+            is_host = 0;   /* two games on one PC: the second joins the first */
+            snprintf(host_name, sizeof host_name, "127.0.0.1");
+            next_connect = 0;
+            try_connect();
             return;
         }
         nonblock(lsock);
@@ -485,6 +635,9 @@ static void net_install(void)
     extern char wct_net_text_width[];
     static const uint8_t tw[] = {0x53, 0x51, 0x56, 0x57, 0x55};          /* push ebx, ecx, esi, edi, ebp */
     orig_text_width = hook_wrap(0x5ef70, wct_net_text_width, sizeof tw, tw, sizeof tw);
+    extern char wct_net_mp_draw[];
+    static const uint8_t md[] = {0x53, 0x51, 0x52, 0x56, 0x57};          /* push ebx, ecx, edx, esi, edi */
+    orig_mp_draw = hook_wrap(0x639e0, wct_net_mp_draw, sizeof md, md, sizeof md);
     uint8_t *c = (uint8_t *)CODE(0x63798);
     if (c[0] != 0x7d || c[1] != 0x0c) { NLOG("code at 0x63798 differs, the connection button is unchanged"); return; }
     c[0] = 0xeb;
@@ -506,6 +659,9 @@ void net_init(char *cmd, size_t cmdsize)
     if (colon) { port = atoi(colon + 1); *colon = 0; }
     if (port <= 0 || port > 65535) port = NET_PORT;
     is_host = !_stricmp(host_name, "host") || !host_name[0];
+    env_host = is_host;
+    env_port = port;
+    snprintf(env_addr, sizeof env_addr, "%s", is_host ? "" : host_name);
 
     /* our node: random enough to be unique among a few players */
     LARGE_INTEGER t;

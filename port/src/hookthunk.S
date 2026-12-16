@@ -174,6 +174,7 @@ _wct_zoom_box_draw:
         WC_THUNK gamefix_topo_update, 4
         WC_THUNK net_exchange_turn, 4
         WC_THUNK net_text_width, 4
+        WC_THUNK net_mp_draw, 4
         WC_THUNK map_sprite_draw1, 4
         WC_THUNK map_sprite_draw2, 4
 

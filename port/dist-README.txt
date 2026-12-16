@@ -35,6 +35,27 @@ CD's order, with leading zeros, e.g. Track01.mp3 ... Track04.mp3, or
 "02 Background Sounds.mp3" ... "05 ....mp3". Keep other MP3 files out of
 the folder. Without the music the game runs with sound effects and speech only.
 
+Network play
+------------
+Multiplay - NETWORK plays over TCP/IP (modem and serial are off). Below the
+NETWORK button: the port, the state (HOSTING / CONNECTING / CONNECTED) and
+the address field.
+  Hosting   leave the address field empty and click NEW. Others join on TCP
+            port 4545; to use another port, type :PORT (e.g. :5000) in the
+            field. Start the game with OK once everyone is listed.
+  Joining   click the address field, type the host's address (e.g.
+            203.0.113.7 or 203.0.113.7:5000), press Enter. The state shows
+            CONNECTED and the host's game appears in the list: click it, then
+            JOIN.
+  Over the internet the host must let the port in: on the router forward
+  TCP port 4545 (or the chosen one) to the host PC's local address, and
+  allow gwport.exe in the Windows firewall when it asks. Players join with
+  the host's public address (shown by any "what is my IP" web page).
+  Two games on one PC: the second one cannot host on the same port and joins
+  the first one by itself.
+If a player stops answering, the game pauses with "Waiting for ..."; it goes
+on when the player is back, or press Esc to go on without them.
+
 Problems
 --------
 gwport.log and GW.ERR in the GAME folder describe what happened; please

@@ -175,6 +175,20 @@ int main(int argc, char **argv)
     if (!CreateDirectoryA("SAVE", NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
         gw_log("cannot create the SAVE folder (error %lu)", GetLastError());
 
+    /* GWPORT_WINDOW=tl|br (network tests: the game window in a corner): the
+     * console in the free quarter beside it, below the top-left game and
+     * above the bottom-right one */
+    {
+        const char *w = getenv("GWPORT_WINDOW");
+        HWND con = GetConsoleWindow();
+        RECT wa;
+        if (con && w && (!_stricmp(w, "tl") || !_stricmp(w, "br")) && SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0)) {
+            int hw = (wa.right - wa.left) / 2, hh = (wa.bottom - wa.top) / 2;
+            int x = wa.left + (_stricmp(w, "tl") ? hw : 0);
+            int y = wa.top + (_stricmp(w, "tl") ? 0 : hh);
+            SetWindowPos(con, NULL, x, y, hw, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     /* GWPORT_LOG: another log file name (a second instance on this PC, for network tests) */
     logf = fopen(getenv("GWPORT_LOG") && *getenv("GWPORT_LOG") ? getenv("GWPORT_LOG") : "gwport.log", "w");
     gw_log("gwport %s", GWPORT_VERSION);
