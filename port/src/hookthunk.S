@@ -487,3 +487,26 @@ _gf_win_thunk:
         pop     %ecx
         jmp     *_tech_win_back
         WC_THUNK buildkeys_labupd, 4
+
+/* balance.c: Plant::Update's seeding test at 0x47312 (test %edx,%edx; jne
+ * 0x475a0; edx = age % seedTime, edi = the plant, ebp = its species):
+ * when it would seed, balance_plant_seed decides; all registers kept. */
+        .globl  _gf_plant_seed_thunk
+_gf_plant_seed_thunk:
+        test    %edx, %edx
+        jnz     2f
+        push    %eax
+        push    %ecx
+        push    %edx
+        cld
+        push    %ebp
+        push    %edi
+        call    _balance_plant_seed
+        add     $8, %esp
+        test    %eax, %eax
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        jz      2f
+        jmp     *_bal_seed_go
+2:      jmp     *_bal_seed_skip

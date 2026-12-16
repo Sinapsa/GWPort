@@ -991,6 +991,7 @@ void debugcmd_settings(void)
         {"GWPORT_SCROLL_SPEED", "port default"},
         {"GWPORT_PRESENT_FPS", "in-between pictures on (Modern wide)"},
         {"GWPORT_GLIDE", "smooth glide on"},
+        {"GWPORT_PLANT_BALANCE", "plants spread more slowly from 256 plants (0: as v1.1)"},
         {"GWPORT_DEBUG", "cheat mode off at start"},
         {"GWPORT_NO_FIX", "original-game fixes on"},
         {"GWPORT_LOAD", "no autoload"},

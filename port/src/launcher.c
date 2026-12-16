@@ -13,7 +13,8 @@
  *
  * QA: GWPORT_LAUNCHER_SHOT=prefix writes <prefix>_play.bmp, _options.bmp,
  * _changes.bmp and _help.bmp and quits (GWPORT_LAUNCHER_POINT=x,y puts the
- * pointer there in layout units, for the tooltips); GWPORT_LAUNCHER_AUTO=1 presses START GAME
+ * pointer there in layout units, for the tooltips; GWPORT_LAUNCHER_SCROLL=n scrolls the
+ * options and changes pages n units down, 9999 to the end); GWPORT_LAUNCHER_AUTO=1 presses START GAME
  * on the first frame (when the folder is ready), GWPORT_LAUNCHER_AUTO=continue presses Continue. */
 #define COBJMACROS
 #include <windows.h>
@@ -85,6 +86,7 @@ void launcher_load(GwSettings *s)
     s->show = 1;
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
+    s->plants = 1;
     s->vsync = 1;
     s->scroll = SCROLL_FAST;
     s->controls = 1;
@@ -126,6 +128,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "goop_shine")) s->goop = atoi(v) != 0;
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "smooth_scroll")) s->smooth = atoi(v) != 0;
+        else if (!_stricmp(k, "plant_balance")) s->plants = atoi(v) != 0;
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
@@ -171,10 +174,12 @@ static int save_settings(const GwSettings *s)
                "; mouse on the map: classic (v1.1), modern (right click moves, left click on the ground deselects)\n"
                "controls = %s\n"
                "; 1 = W A S D scroll the map like the arrow keys\n"
-               "wasd_scroll = %d\n",
+               "wasd_scroll = %d\n"
+               "; 1 = plants spread more slowly as the map fills up (from 256 of the 512 plants); 0 = as v1.1\n"
+               "plant_balance = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], panel_ini[s->panel],
-            controls_ini[s->controls], s->wasd);
+            controls_ini[s->controls], s->wasd, s->plants);
     fclose(f);
     return 1;
 }
@@ -204,6 +209,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "" : "0");
     put_env("GWPORT_GLIDE", s->smooth ? "" : "0");
+    put_env("GWPORT_PLANT_BALANCE", s->plants ? "" : "0");
     put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
     put_env("GWPORT_WASD", s->wasd ? "" : "0");
     snprintf(n, sizeof n, "%d", s->scroll);
@@ -853,6 +859,12 @@ static void draw_options(void)
                 L"Nothing is blurred either way.", onoff_s, 2, s->smooth, 0);
     if (c >= 0) { s->smooth = c; changed(); }
 
+    opt_header(L"GAMEPLAY");
+    c = opt_row(L"Plant spread", L"On: plants spread more slowly as the map fills up, from half of the game's 512 plants, "
+                L"and the fastest kinds slow down the most, so there is room left for your botanists. Off: as in the "
+                L"original. Changes the game; all players of a network game need the same setting.", onoff_s, 2, s->plants, 0);
+    if (c >= 0) { s->plants = c; changed(); }
+
     opt_header(L"EFFECTS");
     static const wchar_t *const onoff[2] = {L"Off", L"On"};
     /* costs measured on save slot 6 at 0.5x, scrolling over land and sea
@@ -1171,6 +1183,7 @@ int launcher_run(GwSettings *s)
     const char *shot = getenv("GWPORT_LAUNCHER_SHOT");
     const char *point = getenv("GWPORT_LAUNCHER_POINT");   /* QA: "x,y" pointer for the shots (tooltips) */
     if (point) sscanf(point, "%f,%f", &ui.mx, &ui.my);
+    const char *sc = getenv("GWPORT_LAUNCHER_SCROLL");   /* QA: scroll the options and changes pages for the shots */
     int autostart = getenv("GWPORT_LAUNCHER_AUTO") != NULL;
     float density = SDL_GetWindowPixelDensity(win);
     if (density <= 0) density = 1;
@@ -1212,6 +1225,10 @@ int launcher_run(GwSettings *s)
         draw();
         if (shot && shot[0]) {
             static const char *const names[4] = {"play", "options", "changes", "help"};
+            if (sc) {   /* the first draw found the page height; scroll and draw again */
+                ui.oscroll = ui.scroll = (float)atof(sc);
+                draw();
+            }
             save_shot(shot, names[ui.page]);
             if (ui.page == 3) ui.result = -1; else ui.page++;
             continue;
