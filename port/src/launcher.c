@@ -95,6 +95,7 @@ void launcher_load(GwSettings *s)
     s->panel = 1;    /* fitted to the height */
     s->controls = 1;
     s->wasd = 1;
+    s->net_port = 4545;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -138,6 +139,8 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
         else if (!_stricmp(k, "wasd_scroll")) s->wasd = atoi(v) != 0;
+        else if (!_stricmp(k, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", v);
+        else if (!_stricmp(k, "net_port")) { int p = atoi(v); if (p > 0 && p <= 65535) s->net_port = p; }
     }
     fclose(f);
 }
@@ -183,12 +186,25 @@ static int save_settings(const GwSettings *s)
                "; 1 = W A S D scroll the map like the arrow keys\n"
                "wasd_scroll = %d\n"
                "; 1 = plants spread more slowly as the map fills up (from 256 of the 512 plants); 0 = as v1.1\n"
-               "plant_balance = %d\n",
+               "plant_balance = %d\n"
+               "; network play (the Multiplay screen's fields): the host to join, the TCP port\n"
+               "net_address = %s\n"
+               "net_port = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
-            controls_ini[s->controls], s->wasd, s->plants);
+            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port);
     fclose(f);
     return 1;
+}
+
+/* the Multiplay screen's address and port into gwport.ini, the rest as it is */
+void launcher_save_net(const char *address, int port)
+{
+    GwSettings s;
+    launcher_load(&s);
+    snprintf(s.net_address, sizeof s.net_address, "%s", address);
+    s.net_port = port;
+    save_settings(&s);
 }
 
 static void put_env(const char *k, const char *v)

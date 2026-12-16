@@ -28,12 +28,15 @@ typedef struct {
     int ntsc;         /* 0 off, 1 simple, 2 Guest (lbScreenNtsc; Numpad 8 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */
     int wasd;         /* W A S D scroll the map (GWPORT_WASD=1, hotkeys.c) */
+    char net_address[64];   /* network play: the host to join (the Multiplay screen's address field, net.c) */
+    int net_port;           /* network play: the TCP port (the port field) */
     int controls;     /* 0 classic (v1.1's mouse buttons), 1 modern (GWPORT_CONTROLS=modern, input.c) */
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
 } GwSettings;
 
 /* gwport.ini next to the executable; defaults for missing keys */
 void launcher_load(GwSettings *s);
+void launcher_save_net(const char *address, int port);   /* net.c: the Multiplay screen's fields */
 /* nonzero when dir holds a Gene Wars v1.1 GAME folder the port can run */
 int launcher_folder_ok(const char *dir);
 /* runs the window; 1 = start the game with *s, 0 = quit */

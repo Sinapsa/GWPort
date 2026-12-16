@@ -38,15 +38,16 @@ the folder. Without the music the game runs with sound effects and speech only.
 Network play
 ------------
 Multiplay - NETWORK plays over TCP/IP (modem and serial are off). Below the
-NETWORK button: the port, the state (HOSTING / CONNECTING / CONNECTED) and
-the address field.
-  Hosting   leave the address field empty and click NEW. Others join on TCP
-            port 4545; to use another port, type :PORT (e.g. :5000) in the
-            field. Start the game with OK once everyone is listed.
-  Joining   click the address field, type (or paste with Ctrl+V) the host's
-            address (e.g. 203.0.113.7 or 203.0.113.7:5000), press Enter.
-            The state shows CONNECTED and the host's game appears in the
-            list: click it, then JOIN.
+NETWORK button: the PORT field, the IP field and above it the state
+(HOSTING / CONNECTING / CONNECTED). Click a field to type a new value (Ctrl+V
+pastes), Enter to keep it; an empty or wrong entry keeps the old value. Both
+are remembered in gwport.ini.
+  Hosting   click NEW. Others join on the PORT (4545 unless you change it).
+            Start the game with OK once everyone is listed.
+  Joining   type the host's IP address (e.g. 203.0.113.7, or
+            203.0.113.7:5000 for the port too) and their port. The state
+            shows CONNECTED and the host's game appears in the list: click
+            it, then JOIN.
   Over the internet: when you host, GWPort asks the router to forward the
   port to your PC (UPnP). If that works, the screen shows your internet
   address next to NETWORK: give it to the other players. It shows NO UPNP

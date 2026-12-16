@@ -53,6 +53,7 @@
 #include "trap.h"
 #include "er.h"
 #include "hook.h"
+#include "launcher.h"
 
 void upnp_forward(int port);
 int upnp_state(void);
@@ -484,28 +485,33 @@ int net_driver_call(int num)
     return 1;
 }
 
-/* The Multiplay screen (IFCCustom, data 0x858e9). NETWORK reuses the
- * modem's phone number field (+0x3ff, 32 characters, saved in NNAME.INI;
- * hotspot id 0x23 at data 0x70d0, bit 0 = off, which SetService 0x64540
- * sets for NETWORK) as the address: empty = host (GWPORT_NET's choice),
- * "ADDRESS[:PORT]" = join that host, ":PORT" = host on PORT. NEW hosts
- * whatever the field says. Digits only is an old phone number: empty. */
+/* The Multiplay screen (IFCCustom; its this is data 0x84ae4). On NETWORK
+ * the modem's two empty boxes are the address and the port:
+ *  - the address: the phone number field (+0x3ff, 32 characters; hotspot
+ *    id 0x23 at data 0x70d0, bit 0 = off, which SetService 0x64540 sets for
+ *    NETWORK), edited by the game's own text edit;
+ *  - the port: the baud box (hotspot id 0x20 at data 0x7058); its entry in
+ *    Update's jump table (code 0x62d40) goes to a stub that only flags the
+ *    click, and the draw starts the same text edit on port_buf.
+ * A click erases the field; Enter (or a click elsewhere) keeps what was
+ * typed, an empty or invalid entry (port 1..65535) brings the old value
+ * back, Esc too. "ADDRESS:PORT" in the address sets both. Both are saved
+ * in gwport.ini (net_address, net_port; launcher.c) and shown again on the
+ * next start. An address = join it; none = host. NEW always hosts. */
 #define IFC_MULTIPLAY 0x858e9
 #define MP_KIND       0x3f9
 #define MP_FIELD      0x3ff
+#define HOT_PORT      0x7058
 #define HOT_PHONE     0x70d0
-#define EDITING       0x84806   /* the text edit (0x84800, started by 0x5530) is on */
+#define EDIT_STATE    0x84800   /* the text edit: +0 buffer, +5 size, +6 1 editing, 2 Enter, 3 Esc */
+#define EDITING       0x84806
 static DWORD mp_drawn_at;   /* the screen's last draw (net_paste: it is up) */
-static uint8_t *mp_obj;   /* the screen's this (its draw's eax), not data 0x858e9 itself */
-static const char *mp_field(void)
-{
-    if (!mp_obj) return "";
-    const char *f = (const char *)mp_obj + MP_FIELD;
-    while (*f == ' ') f++;
-    const char *q = f;
-    while (*q >= '0' && *q <= '9') q++;
-    return *q ? f : "";
-}
+static uint8_t *mp_obj;     /* the screen's this (its draw's eax) */
+static char cfg_addr[64];   /* what the fields hold (gwport.ini) */
+static int cfg_port = NET_PORT;
+static char port_buf[8];    /* the port while it is typed */
+static volatile uint8_t port_clicked;   /* set by the jump table stub */
+void launcher_save_net(const char *address, int port);
 
 static void stop_tcp(void)
 {
@@ -517,43 +523,108 @@ static void stop_tcp(void)
     started = 0;
 }
 
-/* (re)connect if the address asked for changed; never in a running game */
+/* (re)connect if the address or port changed; never in a running game */
 static void apply_address(void)
 {
     if (!net_on || block[0x0a] == 2) return;
-    int h, pt;
-    char a[128] = "";
-    const char *f = mp_field();
-    if (forced_host || f[0] == ':' || !f[0]) {
-        h = forced_host || f[0] == ':' || env_host;
-        pt = f[0] == ':' ? atoi(f + 1) : env_port;
-        if (!h) snprintf(a, sizeof a, "%s", env_addr);
-    } else {
-        h = 0;
-        snprintf(a, sizeof a, "%s", f);
-        char *c = strrchr(a, ':');
-        pt = c ? atoi(c + 1) : NET_PORT;
-        if (c) *c = 0;
-        for (char *q = a + strlen(a); q > a && q[-1] == ' '; ) *--q = 0;
-    }
-    if (pt <= 0 || pt > 65535) pt = NET_PORT;
-    if (h == want_host && pt == want_port && (h || !_stricmp(a, want_addr))) return;
+    int h = forced_host || !cfg_addr[0], pt = cfg_port;
+    if (h == want_host && pt == want_port && (h || !_stricmp(cfg_addr, want_addr))) return;
     want_host = h;
     want_port = pt;
-    snprintf(want_addr, sizeof want_addr, "%s", a);
+    snprintf(want_addr, sizeof want_addr, "%s", h ? "" : cfg_addr);
     if (h) NLOG("address: host on TCP port %d", pt);
-    else NLOG("address: join %s port %d", a, pt);
+    else NLOG("address: join %s port %d", cfg_addr, pt);
     int was = started;
     stop_tcp();
     is_host = h;
     port = pt;
-    snprintf(host_name, sizeof host_name, "%s", h ? "host" : a);
+    snprintf(host_name, sizeof host_name, "%s", h ? "host" : cfg_addr);
     next_connect = 0;
     if (was || sock_open) start_tcp();
 }
 
+static int parse_port(const char *t)
+{
+    if (!*t) return 0;
+    for (const char *q = t; *q; q++) if (*q < '0' || *q > '9') return 0;
+    long v = strtol(t, NULL, 10);
+    return v >= 1 && v <= 65535 ? (int)v : 0;
+}
+
+/* an IPv4 address: four numbers 0..255 with dots, nothing else */
+static int valid_ip(const char *t)
+{
+    int parts = 0;
+    while (parts < 4) {
+        if (*t < '0' || *t > '9') return 0;
+        int v = 0, digits = 0;
+        while (*t >= '0' && *t <= '9') { v = v * 10 + (*t++ - '0'); if (++digits > 3) return 0; }
+        if (v > 255) return 0;
+        parts++;
+        if (parts < 4 && *t++ != '.') return 0;
+    }
+    return *t == 0;
+}
+
+static void save_fields(void)
+{
+    if (getenv("GWPORT_NET") && *getenv("GWPORT_NET")) return;   /* tests: their own address, not the player's */
+    launcher_save_net(cfg_addr, cfg_port);
+}
+
+/* an edit of the address (field) or the port (port_buf) ended */
+static void field_done(char *buf, int esc)
+{
+    char *field = (char *)mp_obj + MP_FIELD;
+    if (buf == port_buf) {
+        int v = esc ? 0 : parse_port(port_buf);
+        if (v && v != cfg_port) { cfg_port = v; NLOG("port field: %d", v); save_fields(); }
+        else if (!v) NLOG("port field: \"%s\" is no port, %d stays", port_buf, cfg_port);
+        return;
+    }
+    if (buf != field) return;
+    char a[64];
+    const char *f = field;
+    while (*f == ' ') f++;
+    snprintf(a, sizeof a, "%s", f);
+    for (char *q = a + strlen(a); q > a && q[-1] == ' '; ) *--q = 0;
+    char *c = strrchr(a, ':');
+    int v = 0;
+    if (c) {   /* ADDRESS:PORT */
+        v = parse_port(c + 1);
+        *c = 0;
+    }
+    if (esc || !a[0] || !valid_ip(a) || (c && !v)) {
+        NLOG("address field: \"%s%s%s\" is no IP address%s, %s stays", a, c ? ":" : "", c ? c + 1 : "",
+             c && !v ? " and port" : "", cfg_addr[0] ? cfg_addr : "(none: host)");
+    } else {
+        if (v) cfg_port = v;
+        snprintf(cfg_addr, sizeof cfg_addr, "%s", a);
+        NLOG("address field: %s port %d", cfg_addr, cfg_port);
+    }
+    snprintf(field, 32, "%.31s", cfg_addr);
+    save_fields();
+}
+
+/* the stub that Update's jump table sends id 0x20 (the baud box) to:
+ * flag the click, go on at 0x63912 (Update's end of the dispatch) */
+static uint8_t *port_stub;
+static void port_click_install(void)
+{
+    uint32_t *jt = (uint32_t *)CODE(0x62d40);
+    int i = 0x20 - 0x0a;
+    if (jt[i] != (uint32_t)(uintptr_t)CODE(0x638ad)) { NLOG("Multiplay jump table differs, the port box stays as it is"); return; }
+    port_stub = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!port_stub) return;
+    uint8_t *p = port_stub;
+    uint32_t flag = (uint32_t)(uintptr_t)&port_clicked, back = (uint32_t)(uintptr_t)CODE(0x63912);
+    *p++ = 0xc6; *p++ = 0x05; memcpy(p, &flag, 4); p += 4; *p++ = 1;   /* movb $1, port_clicked */
+    *p++ = 0x68; memcpy(p, &back, 4); p += 4; *p++ = 0xc3;               /* push back; ret */
+    jt[i] = (uint32_t)(uintptr_t)port_stub;
+}
+
 /* the Multiplay screen's draw (0x639e0, wc, eax = this): on NETWORK the
- * address field, the port in the baud field and the state in the COM one */
+ * address, the port and the state in the modem's boxes */
 static void *orig_mp_draw;
 #define FONT 0x86bd8
 static void mp_text(const char *t, int cx, int y)
@@ -561,30 +632,48 @@ static void mp_text(const char *t, int cx, int y)
     uint32_t w = GAME_CALL(0x5ef70, g_data_base + FONT, (uint32_t)(uintptr_t)t, 0, 0);
     GAME_CALL(0x5f120, g_data_base + FONT, (uint32_t)(cx - (int)w / 2) & 0xffff, (uint32_t)y, (uint32_t)(uintptr_t)t);
 }
+uint32_t wc_call5(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s1);
 uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
     uint8_t *mp = (uint8_t *)(uintptr_t)a;
     if (mp != mp_obj) NLOG("Multiplay screen at %08x (data 0x858e9 = %08x)", a, (unsigned)(g_data_base + IFC_MULTIPLAY));
     mp_obj = mp;
-    mp_drawn_at = GetTickCount();
     int network = mp[MP_KIND] == 0;
+    char *field = (char *)mp + MP_FIELD;
+    static int prev_state;
+    static char *prev_buf;
     if (network) {
-        D8(HOT_PHONE) &= (uint8_t)~1;   /* the field takes clicks */
-        char *f = (char *)mp + MP_FIELD;
-        static DWORD last_draw;   /* no draw for 1 s: the screen was just opened */
-        int opened = GetTickCount() - last_draw > 1000;
-        last_draw = GetTickCount();
-        if (opened && f[0] && !mp_field()[0] && f[0] != ' ' && f[0] != ':') {   /* only on opening */
-            NLOG("address field: old phone number %.32s cleared", f);
-            f[0] = 0;
+        D8(HOT_PHONE) &= (uint8_t)~1;   /* both boxes take clicks */
+        D8(HOT_PORT) &= (uint8_t)~1;
+        if (GetTickCount() - mp_drawn_at > 1000) prev_state = 0;   /* just opened */
+        int st = D8(EDITING);
+        char *buf = (char *)(uintptr_t)D32(EDIT_STATE);
+        if (port_clicked) {
+            port_clicked = 0;
+            if (st != 1) {   /* start typing the port */
+                port_buf[0] = 0;
+                wc_call5(CODE(0x5530), g_data_base + EDIT_STATE, (uint32_t)(uintptr_t)port_buf, 6, 0, 0);
+                st = 1;
+                buf = port_buf;
+            }
         }
-        if (!D8(EDITING)) apply_address();
+        if (st == 1 && prev_state != 1 && buf == field) field[0] = 0;   /* a click erases the address */
+        if (prev_state == 1 && st != 1) field_done(prev_buf, st == 3);
+        prev_state = st;
+        prev_buf = buf;
+        /* not typed in: the field shows the saved address (the game loads
+         * NNAME.INI's old phone number into it after the screen opens) */
+        if (!(st == 1 && buf == field)) snprintf(field, 32, "%.31s", cfg_addr);
+        if (st != 1) apply_address();
     }
+    mp_drawn_at = GetTickCount();
     uint32_t r = wc_call(orig_mp_draw, a, d, b, c);
     if (network) {
         static char st[40], pt[24];
-        snprintf(pt, sizeof pt, "PORT %d", port);
+        int typing_port = D8(EDITING) == 1 && (char *)(uintptr_t)D32(EDIT_STATE) == port_buf;
+        if (typing_port) snprintf(pt, sizeof pt, "%s%s", port_buf, (GetTickCount() / 300) & 1 ? "_" : " ");
+        else snprintf(pt, sizeof pt, "PORT  %d", cfg_port);
         /* hosting: the UPnP state; the router's internet address once the port is open */
         static const char *const ust[] = {"HOSTING", "OPENING PORT", "", "NO UPNP", "NO UPNP", "CGNAT"};
         int u = upnp_state();
@@ -593,25 +682,30 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
                                     : conns[0].s != INVALID_SOCKET ? "CONNECTED" : no_answer_logged ? "NO ANSWER" : "CONNECTING");
         mp_text(st, 0x13d, 0x92);
         mp_text(pt, 0xcd, 0xb4);
-        /* the field, as the modem's number (0x640ff): clipped to its box */
-        GAME_CALL(0x5ee60, 0x111, 0xb4, 0x5a, 0xb);
-        GAME_CALL(0x5f100, g_data_base + FONT, 0x2d, 0, (uint32_t)(uintptr_t)(mp + MP_FIELD));
-        GAME_CALL(0x5ee60, 0, 0, D32(0x9ca78), D32(0x9ca7c));
+        if (D8(EDITING) == 1 && (char *)(uintptr_t)D32(EDIT_STATE) == field) {
+            /* typing the address, as the modem's number (0x640ff): clipped to its box */
+            GAME_CALL(0x5ee60, 0x111, 0xb4, 0x5a, 0xb);
+            GAME_CALL(0x5f100, g_data_base + FONT, 0x2d, 0, (uint32_t)(uintptr_t)field);
+            GAME_CALL(0x5ee60, 0, 0, D32(0x9ca78), D32(0x9ca7c));
+        } else {
+            static char ip[48];
+            snprintf(ip, sizeof ip, "IP %.31s", cfg_addr);
+            mp_text(ip, 0x111 + 0x2d, 0xb4);   /* the box's middle */
+        }
     }
     return r;
 }
 
 /* Ctrl+V / Shift+Insert (hotkeys.c's key hook, before the game sees the
- * key): the clipboard into the game's text edit (0x84800: +0 the buffer,
- * +5 its size, +6 1 = editing; typing appends at the end) - the address
- * field without spaces, the name as it is. On the Multiplay screen with no
- * edit on, it replaces the address. Returns 1 when the key is taken. */
-#define EDIT_STATE 0x84800
+ * key): the clipboard into the field being typed (the text edit only
+ * appends): the address without spaces, the port digits only, the name as
+ * it is. With no edit on, it replaces the address. Returns 1 when the key
+ * is taken. */
 int net_paste(int act)
 {
     if (!net_on || !mp_obj || GetTickCount() - mp_drawn_at > 300 || mp_obj[MP_KIND]) return 0;
     char *field = (char *)mp_obj + MP_FIELD;
-    int editing = D8(EDIT_STATE + 6) == 1;
+    int editing = D8(EDITING) == 1;
     char *buf = editing ? (char *)(uintptr_t)D32(EDIT_STATE) : field;
     int size = editing ? D8(EDIT_STATE + 5) : 32;
     if (!act) return 1;
@@ -621,12 +715,13 @@ int net_paste(int act)
     for (const char *c = clip; *c && n + 1 < (size_t)size; c++) {
         if ((unsigned char)*c < 32 || (unsigned char)*c > 126) continue;   /* line ends, tabs, non-ASCII */
         if (buf == field && *c == ' ') continue;
+        if (buf == port_buf && (*c < '0' || *c > '9')) continue;
         buf[n++] = *c;
     }
     buf[n] = 0;
     SDL_free(clip);
-    NLOG("pasted: %s%s", buf, editing ? "" : " (the address)");
-    if (!editing) apply_address();
+    NLOG("pasted: %s", buf);
+    if (!editing) field_done(field, 0);
     return 1;
 }
 
@@ -678,6 +773,7 @@ static void net_install(void)
     extern char wct_net_mp_draw[];
     static const uint8_t md[] = {0x53, 0x51, 0x52, 0x56, 0x57};          /* push ebx, ecx, edx, esi, edi */
     orig_mp_draw = hook_wrap(0x639e0, wct_net_mp_draw, sizeof md, md, sizeof md);
+    port_click_install();
     uint8_t *c = (uint8_t *)CODE(0x63798);
     if (c[0] != 0x7d || c[1] != 0x0c) { NLOG("code at 0x63798 differs, the connection button is unchanged"); return; }
     c[0] = 0xeb;
@@ -702,6 +798,18 @@ void net_init(char *cmd, size_t cmdsize)
     env_host = is_host;
     env_port = port;
     snprintf(env_addr, sizeof env_addr, "%s", is_host ? "" : host_name);
+    if (e && *e) {   /* GWPORT_NET (tests): its address and port */
+        snprintf(cfg_addr, sizeof cfg_addr, "%.63s", env_addr);
+        cfg_port = port;
+    } else {         /* the player's: gwport.ini */
+        GwSettings gs;
+        launcher_load(&gs);
+        snprintf(cfg_addr, sizeof cfg_addr, "%s", gs.net_address);
+        cfg_port = gs.net_port > 0 && gs.net_port <= 65535 ? gs.net_port : NET_PORT;
+        is_host = !cfg_addr[0];
+        port = cfg_port;
+        snprintf(host_name, sizeof host_name, "%s", is_host ? "host" : cfg_addr);
+    }
 
     /* our node: random enough to be unique among a few players */
     LARGE_INTEGER t;
