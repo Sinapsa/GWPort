@@ -41,6 +41,7 @@ uint32_t tech_win_back;          /* 0x623a7 */
 uint32_t tech_level_byte;        /* g_data_base + 0x18123 */
 static int loaded;               /* the options screen's Load ran */
 static int8_t last_tech = -1;
+static int8_t pending_tech = -1; /* debug `tech N` before a level runs */
 
 /* each campaign level's tech level (level - 1 both): its own number */
 static int8_t level_tech(int8_t level)
@@ -70,6 +71,7 @@ void techlevel_switch(uint32_t in)
         uint8_t *b = level_byte();
         tech_campaign = (int8_t)*b;
         *b = (uint8_t)level_tech(tech_campaign);
+        if (pending_tech >= 0) { *b = (uint8_t)pending_tech; pending_tech = -1; }
         last_tech = (int8_t)*b;
         tech_active = 1;
         gw_log("tech level: level %d starts at tech level %d", tech_campaign + 1, *b + 1);
@@ -94,6 +96,18 @@ uint32_t techlevel_save(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     uint32_t r = wc_call(orig_save, a, d, b, c);
     *lb = keep;
     return r;
+}
+
+/* debug `tech N` (1..25): the tech level now, or when the next level starts;
+ * returns 1 now, 0 later */
+int techlevel_set(int n);
+int techlevel_set(int n)
+{
+    if (n < 1) n = 1;
+    if (n > 25) n = 25;
+    if (!tech_active) { pending_tech = (int8_t)(n - 1); return 0; }
+    *level_byte() = (uint8_t)(n - 1);
+    return 1;
 }
 
 /* every input poll (hotkeys.c): the new tech level after S, or -1 */

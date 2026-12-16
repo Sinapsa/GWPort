@@ -54,6 +54,7 @@
  *   key HEX [ms]                 press a set-1 scancode (held ms, def. 120)
  *   wait level|menu|options      (scripts) hold until that screen is up
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
+ *   tech N                       the tech level (1..25) now, or when the next level starts
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -817,6 +818,10 @@ static void run(char *line)
         LbInputKey(sc, 1, 0);
         rel_key = (int)sc;
         rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "tech") && n >= 2) {
+        int techlevel_set(int n);
+        int t = atoi(a[1]);
+        out(techlevel_set(t) ? "tech: tech level %d" : "tech: tech level %d when the next level starts", t < 1 ? 1 : t > 25 ? 25 : t);
     } else if (!_stricmp(a[0], "cheat") && n >= 2) {
         if (!_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
         else D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
