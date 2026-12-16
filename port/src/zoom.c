@@ -386,6 +386,8 @@ static int panel_wheel(float dy)
     int on = mx >= 0 && my >= 0 && my < GUI_H && (mx < le ||
              (lbScreenView.gui_w > 0 && mx < GUI_W && mask[my * GUI_W + mx]));
     if (!on) return 0;
+    int buildkeys_wheel(float dy);
+    if (buildkeys_wheel(dy)) return 1;
     if (menu_obj && lbFrameCount - menu_frame <= 2) {
         uint8_t *o = (uint8_t *)(uintptr_t)menu_obj;
         uint8_t *top = o + (int8_t)o[4] + 6;

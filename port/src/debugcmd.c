@@ -55,6 +55,8 @@
  *   wait level|menu|options      (scripts) hold until that screen is up
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
  *   tech N                       the tech level (1..25) now, or when the next level starts
+ *   lab make|left|right|state    the gene buildings' panel: make the creature, turn the list, show it
+ *   panel click N                click row N of the open building list (picks or unpicks)
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -694,7 +696,7 @@ static void run(char *line)
     if (!_stricmp(a[0], "help")) help();
     else if (!_stricmp(a[0], "settings")) debugcmd_settings();
     else if (!_stricmp(a[0], "list")) cmd_list();
-    else if (!_stricmp(a[0], "panel")) cmd_panel();
+    else if (!_stricmp(a[0], "panel") && n < 3) cmd_panel();
     else if (!_stricmp(a[0], "wait")) out("wait: %s reached", n > 1 ? a[1] : "?");
     else if (!_stricmp(a[0], "save") && n >= 2) cmd_save(atoi(a[1]), rest);
     else if (!_stricmp(a[0], "load") && n >= 2) {
@@ -818,6 +820,23 @@ static void run(char *line)
         LbInputKey(sc, 1, 0);
         rel_key = (int)sc;
         rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "lab") && n >= 2) {
+        /* the gene buildings' side panel (LabPad 0x859d6) */
+        int buildkeys_lab(int id);
+        const uint8_t *p = DPTR(0x859d6);
+        if (!_stricmp(a[1], "state")) {
+            out("lab: %s, building %08x, makeStatus %d, listPosition %d, scroll %d/%d",
+                D32(0x859bc) == g_data_base + 0x859d6 + 0x8d ? "shown" : "not shown",
+                *(const uint32_t *)(p + 4), p[8], (int8_t)p[0x62], (int8_t)p[0x63], (int8_t)p[0x64]);
+        } else {
+            int id = !_stricmp(a[1], "make") ? 8 : !_stricmp(a[1], "left") ? 9 : !_stricmp(a[1], "right") ? 10 : atoi(a[1]);
+            if (!id) out("lab make|left|right|state");
+            else out(buildkeys_lab(id) ? "lab: %s pressed" : "lab: no gene building's panel shown (%s)", a[1]);
+        }
+    } else if (!_stricmp(a[0], "panel") && n >= 3 && !_stricmp(a[1], "click")) {
+        int buildkeys_row(int row);
+        int r = atoi(a[2]);
+        out(buildkeys_row(r) ? "panel: row %d clicked" : "panel: no open building list or no row %d (own engineer selected, list open)", r);
     } else if (!_stricmp(a[0], "tech") && n >= 2) {
         int techlevel_set(int n);
         int t = atoi(a[1]);

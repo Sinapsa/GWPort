@@ -907,11 +907,12 @@ static void draw_help(void)
         {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"W A S D", L"scroll the map (option; not in the cheat mode)"},
         {L"Letters", L"engineer's buildings: E F X G R V U L H C O B I N"},
-        {L"Mouse wheel", L"zoom the map (Modern wide)"},
+        {L"Space", L"gene buildings: make the creature shown"},
+        {L"Mouse wheel", L"zoom the map (Modern wide); over the panel: its lists"},
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"}};
     for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
-        float y = 110 + i * 33;
+        float y = 108 + i * 30;
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
         text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);

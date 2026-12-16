@@ -43,6 +43,7 @@
 
 #include "game.h"
 #include "trap.h"
+#include "hook.h"
 
 #define ORDER_LIST    0x8595f
 #define LIST_GADGET_F 0x69f0     /* bit 0: the list is locked (busy specialist) */
@@ -89,11 +90,85 @@ static uint8_t *open_list(void)
     return l;
 }
 
+/* The gene buildings (Gene Pod / Machine / Lab): the side panel's LabPad
+ * (data 0x859d6; GWRecomp labpad.hpp: +4 the building, +8 makeStatus, +0x62
+ * listPosition; a Watcom virtual base: the vbtable at +0 gives +0x8d, the
+ * MainInterfacePad part, whose vtable is at +6) is the current pad when
+ * data 0x859bc points at that part. LabPad::Update (0x58380, eax = the pad,
+ * dx = the gadget) handles gadget 8, the red make button, and 9 / 10, the
+ * list's left / right arrows; each acts on a click's release (the mouse
+ * state at data 0x9f49c: bit 0x8; 0x8001 = held), and the make button only
+ * after a hover (no bits) has set makeStatus to 2. Space makes the creature
+ * shown, the mouse wheel over the panel turns the list: queued, and run
+ * inside the game's next LabPad::Update call (wrapped) with the mouse state
+ * set for it and put back. */
+#define LABPAD        0x859d6
+#define LABPAD_BASE   (LABPAD + 0x8d)
+#define CUR_PAD       0x859bc
+#define MOUSE_STATE   0x9f49c
+#define LABPAD_UPDATE 0x58380
+#define LAB_MAKE      8
+#define LAB_LEFT      9
+#define LAB_RIGHT     10
+
+static int lab_pending;   /* gadget to press in the pad's next update; 0 none */
+
+static int lab_shown(void)
+{
+    return D32(CURRENT_IFC) == g_data_base + IFC_LEVEL && !D32(PENDING_IFC)
+        && D32(CUR_PAD) == g_data_base + LABPAD_BASE;
+}
+
+static void *orig_labupd;   /* LabPad::Update, wrapped (buildkeys_labupd) */
+
+/* inside the game's own LabPad::Update call: the gadget's hover (the make
+ * button arms on it) and release; returns the last call's result */
+static uint32_t lab_press(uint32_t pad, int id, uint32_t b, uint32_t c)
+{
+    uint16_t keep = D16(MOUSE_STATE);
+    if (id == LAB_MAKE) {
+        D16(MOUSE_STATE) = 0;
+        wc_call(orig_labupd, pad, (uint32_t)id, b, c);
+    }
+    D16(MOUSE_STATE) = 8;
+    uint32_t r = wc_call(orig_labupd, pad, (uint32_t)id, b, c);
+    D16(MOUSE_STATE) = keep;
+    return r;
+}
+
+/* LabPad::Update (0x58380), every turn while the pad is shown: a queued
+ * press runs here, in the game's own update, so the packet the make button
+ * writes (*0x157f4: type 0xc, the species and the building) goes out with
+ * the turn. From the input poll it was overwritten before it was sent. */
+uint32_t buildkeys_labupd(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t buildkeys_labupd(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (lab_pending && a == g_data_base + LABPAD) {
+        int id = lab_pending;
+        lab_pending = 0;
+        return lab_press(a, id, b, c);
+    }
+    return wc_call(orig_labupd, a, d, b, c);
+}
+
+/* zoom.c: the wheel over the panel; 1 = taken */
+int buildkeys_wheel(float dy);
+int buildkeys_wheel(float dy)
+{
+    if (!lab_shown()) return 0;
+    lab_pending = dy > 0 ? LAB_LEFT : LAB_RIGHT;
+    return 1;
+}
+
 /* the key hook (hotkeys.c): 1 = the key was taken */
 int buildkeys_key(int sc, int down);
 int buildkeys_key(int sc, int down)
 {
     if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) return 0;
+    if (sc == SDL_SCANCODE_SPACE && lab_shown()) {
+        if (down) lab_pending = LAB_MAKE;
+        return 1;
+    }
     for (int k = 0; k < NKEYS; k++)
         if ((int)keys[k].sc == sc) {
             if (!open_list()) return 0;
@@ -163,11 +238,34 @@ int buildkeys_cancel(void)
     return 1;
 }
 
+/* debug commands (debugcmd.c, on the game's thread) */
+/* `lab make|left|right|N`: press a LabPad gadget in its next update; 0 =
+ * no gene pad shown */
+int buildkeys_lab(int id);
+int buildkeys_lab(int id)
+{
+    if (!lab_shown()) return 0;
+    lab_pending = id;
+    return 1;
+}
+
+/* `panel click N`: the game's click on row N of the open list (as a click
+ * on it: picks it, or unpicks the picked row); 0 = no list open */
+int buildkeys_row(int row);
+int buildkeys_row(int row)
+{
+    uint8_t *l = open_list();
+    if (!l || row < 0 || row >= l[0x4c]) return 0;
+    click_row(l, row);
+    return 1;
+}
+
 /* every input poll, on the game's thread */
 void buildkeys_poll(void);
 void buildkeys_poll(void)
 {
     help_keys();
+    if (lab_pending && !lab_shown()) lab_pending = 0;
     if (pending_cancel) {
         pending_cancel = 0;
         uint8_t *l = open_list();
@@ -185,4 +283,14 @@ void buildkeys_poll(void)
     if (row < 0) return;   /* not (yet) in this engineer's list */
     l[9] = 0xff;   /* a click on the picked row would unpick it */
     click_row(l, row);
+}
+
+
+/* hook.c */
+void buildkeys_install(void);
+void buildkeys_install(void)
+{
+    extern char wct_buildkeys_labupd[];
+    static const uint8_t pro[] = {0x53, 0x51, 0x56, 0x57, 0x55, 0x89, 0xe5};
+    orig_labupd = hook_wrap(0x58380, wct_buildkeys_labupd, sizeof pro, pro, sizeof pro);
 }

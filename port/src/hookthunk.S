@@ -486,3 +486,4 @@ _gf_win_thunk:
         mov     %dh, (%ecx,%eax)
         pop     %ecx
         jmp     *_tech_win_back
+        WC_THUNK buildkeys_labupd, 4
