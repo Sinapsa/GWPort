@@ -27,9 +27,13 @@ While playing
 Music
 -----
 The CD's audio tracks are played from MP3 files in a MUSIC folder inside the
-GAME folder, in name order (the first file is the CD's track 2, the first
-audio track). Rip them from your CD, e.g. as Track01.mp3 ... Track04.mp3.
-Without them the game runs with sound effects and speech only.
+GAME folder. Rip the 4 audio tracks of your Gene Wars CD to MP3 and put them
+in GAME\MUSIC. Their names do not matter, only their order: the files are
+played in name order, the first file as the first audio track (the CD's
+track 2), the second as the next, and so on. So name them so they sort in the
+CD's order, with leading zeros, e.g. Track01.mp3 ... Track04.mp3, or
+"02 Background Sounds.mp3" ... "05 ....mp3". Keep other MP3 files out of
+the folder. Without the music the game runs with sound effects and speech only.
 
 Problems
 --------
