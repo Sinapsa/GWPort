@@ -83,7 +83,7 @@ void launcher_load(GwSettings *s)
     memset(s, 0, sizeof *s);   /* the defaults: the user's settings of 2026-12-16 */
     s->view = VIEW_MODERN;
     s->speed = SPEED_NORMAL;
-    s->videos = VIDEOS_NOINTRO;
+    s->videos = VIDEOS_ALL;   /* user: films play all */
     s->show = 1;
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
