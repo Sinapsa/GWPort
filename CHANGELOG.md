@@ -2,6 +2,9 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
+## v0.9 - Release (v0.9.0, 2026-12-16)
+- Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
+
 ## v0.8 - The launcher (v0.8.0 - v0.8.89, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
