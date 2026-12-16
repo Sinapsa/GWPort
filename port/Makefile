@@ -89,7 +89,8 @@ $(BUILD)/obj/%.o: src/%.S | $(BUILD)/obj
 # its functions are still empty stubs, hence -Wno-return-type
 $(BUILD)/obj/er/bio/%.o: CXXFLAGS += -I$(ER)/bio/include -I$(ER)/bfmydraw/include     -I$(ER)/bfsoundlib/include -I$(ER)/bfnet2lib/include -I$(ER)/smacklib/include     -Wno-return-type -Wno-overloaded-virtual
 
-$(BUILD)/obj/er/%.o: $(ER)/%.cpp $(wildcard $(ER)/bflibrary/include/*.h) $(wildcard $(ER)/bflibrary/src/x86-win-sdl/*.h)
+$(BUILD)/obj/er/%.o: $(ER)/%.cpp $(wildcard $(ER)/bflibrary/include/*.h) $(wildcard $(ER)/bflibrary/src/x86-win-sdl/*.h) \
+                     $(wildcard $(ER)/bflibrary/src/x86-win-sdl/shaders/*.h)
 	mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 

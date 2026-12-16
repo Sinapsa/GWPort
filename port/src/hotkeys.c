@@ -169,8 +169,8 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         return 1;
     case SDL_SCANCODE_KP_4:
         if (down && !repeat) {
-            lbScreenFilter = !lbScreenFilter;
-            show_notice("Filter: %s", lbScreenFilter ? "EPX" : "Sharp");
+            lbScreenFilter = (lbScreenFilter + 1) % (LbScreenShaders() ? LB_SCREEN_FILTERS : 2);
+            show_notice("Filter: %s", filter_name(lbScreenFilter));
         }
         return 1;
     case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
@@ -276,6 +276,7 @@ void hotkeys_install(void)
     if (v && v[0] == '0') lbScreenVSync = 0;
     const char *e = getenv("GWPORT_SCROLL_SPEED");   /* the launcher's setting */
     if (e && *e >= '0' && *e <= '2') map_scroll_speed = *e - '0';
-    e = getenv("GWPORT_FILTER");   /* sharp | epx */
-    if (e && !_stricmp(e, "epx")) lbScreenFilter = 1;
+    e = getenv("GWPORT_FILTER");   /* sharp | epx | crt | crtpro | ntsc */
+    for (int i = 0; e && i < LB_SCREEN_FILTERS; i++)
+        if (!_stricmp(e, filter_key(i))) lbScreenFilter = i;
 }

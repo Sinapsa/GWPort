@@ -40,7 +40,7 @@ static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
 static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
 static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
-static const char *const filter_ini[2] = {"sharp", "epx"};
+static const char *const filter_ini[5] = {"sharp", "epx", "crt", "crtpro", "ntsc"};
 static const char *const panel_ini[2] = {"original", "fit"};
 static const char *const controls_ini[2] = {"classic", "modern"};
 
@@ -129,7 +129,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "smooth_scroll")) s->smooth = atoi(v) != 0;
         else if (!_stricmp(k, "plant_balance")) s->plants = atoi(v) != 0;
-        else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 2, s->filter);
+        else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 5, s->filter);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
         else if (!_stricmp(k, "wasd_scroll")) s->wasd = atoi(v) != 0;
@@ -167,7 +167,7 @@ static int save_settings(const GwSettings *s)
                "scroll_speed = %s\n"
                "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
                "smooth_scroll = %d\n"
-               "; scaling filter: sharp, epx (Numpad 4 changes it while playing)\n"
+               "; screen filter: sharp, epx, crt, crtpro, ntsc (Numpad 4 changes it while playing)\n"
                "filter = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n"
@@ -785,6 +785,18 @@ static void draw_tip(void)
     wrap(cv.f_small, x + 14, y + 11, w - 28, 19, C_TEXT, ui.tip, -1e9f, 1e9f);
 }
 
+/* the shader filters (CRT, CRT Pro, NTSC) need Direct3D 12 (the game's GPU
+ * renderer, sscreen.cpp); without it they are greyed out */
+static int shaders_ok(void)
+{
+    static int ok = -1;
+    if (ok < 0) {
+        const char *e = getenv("GWPORT_GPU");
+        ok = !(e && e[0] == '0') && SDL_GPUSupportsShaderFormats(SDL_GPU_SHADERFORMAT_DXIL, "direct3d12");
+    }
+    return ok;
+}
+
 static void draw_options(void)
 {
     GwSettings *s = ui.s;
@@ -820,10 +832,14 @@ static void draw_options(void)
     c = opt_row(L"VSync", L"On: each picture waits for the display's refresh, so a scrolling map does not tear. "
                 L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);
     if (c >= 0) { s->vsync = c; changed(); }
-    static const wchar_t *const filters[2] = {L"Sharp", L"EPX"};
-    c = opt_row(L"Filter", L"How the pixels are enlarged. Sharp: square pixels with softened seams. EPX: rounds off "
+    static const wchar_t *const filters[5] = {L"Sharp", L"EPX", L"CRT", L"CRT Pro", L"NTSC"};
+    c = opt_row(L"Filter", L"How the picture is shown. Sharp: square pixels with softened seams. EPX: rounds off "
                 L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
-                L"Numpad 4 changes it while playing.", filters, 2, s->filter, 0);
+                L"CRT: scanlines and a colour stripe. CRT Pro: a fuller picture tube: glowing scanlines that "
+                L"widen on bright colours, an aperture grille and a soft glow. NTSC: the colour of a composite "
+                L"TV signal, colours bleeding past edges. The last three run on the graphics card (Direct3D 12) "
+                L"and are greyed out without one. "
+                L"Numpad 4 changes it while playing.", filters, 5, s->filter, shaders_ok() ? 0 : 0x1c);
     if (c >= 0) { s->filter = c; changed(); }
     static const wchar_t *const panels[2] = {L"Original", L"Fit height"};
     c = opt_row(L"Panel", L"The side panel in Modern wide. Original: its size next to the map, with a strip of map "
@@ -912,7 +928,7 @@ static void draw_help(void)
     static const wchar_t *const keys[][2] = {
         {L"Numpad 0", L"all water and GOOP effects on or off"},
         {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
-        {L"Numpad 4", L"filter: sharp or EPX"},
+        {L"Numpad 4", L"filter: sharp, EPX, CRT, CRT Pro, NTSC"},
         {L"Numpad 5", L"game speed: slow, normal, fast"},
         {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
         {L"Numpad 7", L"cheat mode (SALMONAXE) off"},

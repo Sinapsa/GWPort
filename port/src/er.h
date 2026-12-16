@@ -51,7 +51,21 @@ typedef struct TbScreenView {
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
-extern int lbScreenFilter;
+extern int lbScreenFilter;   /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 NTSC */
+#define LB_SCREEN_FILTERS 5
+extern char lbScreenRendererName[64];
+int LbScreenShaders(void);   /* 1: the shader filters 2..4 can run */
+extern char lbScreenShotName[64];   /* debug `shot`: the next present saves the output there */
+static inline const char *filter_name(int f)
+{
+    static const char *const n[LB_SCREEN_FILTERS] = {"Sharp", "EPX", "CRT", "CRT Pro", "NTSC"};
+    return f >= 0 && f < LB_SCREEN_FILTERS ? n[f] : "?";
+}
+static inline const char *filter_key(int f)   /* GWPORT_FILTER / gwport.ini */
+{
+    static const char *const n[LB_SCREEN_FILTERS] = {"sharp", "epx", "crt", "crtpro", "ntsc"};
+    return f >= 0 && f < LB_SCREEN_FILTERS ? n[f] : "?";
+}
 extern int lbScreenVSync;
 extern int lbScreenSwapping;
 extern unsigned long long lbScreenPresentDone;

@@ -239,6 +239,20 @@ static void debug_shot(int w, int h, bool window)
 
 TbScreenView lbScreenView;
 
+/* Port addition (debug `shot NAME`): the next present saves the window's
+ * output, as shown, to lbScreenShotName (.bmp) in the current folder */
+char lbScreenShotName[64];
+static void requested_shot(void)
+{
+    if (!lbScreenShotName[0]) return;
+    SDL_Surface *o = SDL_RenderReadPixels(lbSdlRenderer, NULL);
+    if (o) {
+        SDL_SaveBMP(o, lbScreenShotName);
+        SDL_DestroySurface(o);
+    }
+    lbScreenShotName[0] = 0;
+}
+
 /* Sharp bilinear scaling (as GWRecomp's "sharp" filter): the source rect is
  * enlarged by the next whole number with nearest-neighbour sampling into a
  * render target, then that is fitted to the destination with linear
@@ -295,6 +309,95 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
  * output is at least twice the picture. The effects run before, on the
  * 1x picture, so water and GOOP work with it. */
 int lbScreenFilter;
+
+/* The screen filters 2..4 (CRT, CRT Pro, NTSC) are pixel shaders
+ * (the .hlsl files in shaders/, compiled to DXIL by tools/build_shaders.py) run by SDL's
+ * GPU renderer on Direct3D 12: the finished picture (game, GUI layer,
+ * messages) is drawn into fx_tex, the output's size, and that to the
+ * output through the shader; the cursor and the debug text come after,
+ * unfiltered. Without the GPU renderer (GWPORT_GPU=0, or no Direct3D 12)
+ * they are not offered (LbScreenShaders) and show as Sharp. */
+#include "shaders/crt.frag.dxil.h"
+#include "shaders/crtpro.frag.dxil.h"
+#include "shaders/ntsc.frag.dxil.h"
+
+static SDL_GPUDevice *gpu_dev;
+static SDL_GPUShader *fx_shader[3];
+static SDL_GPURenderState *fx_state[3];
+static int fx_ok[3];   /* 0 not tried, 1 ready, -1 failed */
+static SDL_Texture *fx_tex;
+static int fx_w, fx_h;
+char lbScreenRendererName[64] = "none";
+
+static void SDLCALL sdl_log_stderr(void *, int category, SDL_LogPriority priority, const char *message)
+{
+    fprintf(stderr, "SDL %d/%d: %s\n", category, (int)priority, message);
+    fflush(stderr);
+}
+
+static SDL_Renderer *make_renderer(SDL_Window *win)
+{
+    const char *e = getenv("GWPORT_GPU");
+    SDL_Renderer *r = NULL;
+    const char *dbg = getenv("GWPORT_GPU_DEBUG");   /* 1: the debug layer, SDL's messages on stderr */
+    bool debug = dbg && dbg[0] == '1';
+    if (debug) {
+        SDL_SetLogOutputFunction(sdl_log_stderr, NULL);
+        SDL_SetLogPriorities(SDL_LOG_PRIORITY_VERBOSE);
+    }
+    if (!(e && e[0] == '0')) {
+        gpu_dev = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXIL, debug, "direct3d12");
+        if (gpu_dev) {
+            r = SDL_CreateGPURenderer(gpu_dev, win);
+            if (!r) {
+                fprintf(stderr, "GPU renderer failed: %s\n", SDL_GetError());
+                SDL_DestroyGPUDevice(gpu_dev);
+                gpu_dev = NULL;
+            }
+        } else
+            fprintf(stderr, "no Direct3D 12 GPU device: %s\n", SDL_GetError());
+    }
+    if (!r) r = SDL_CreateRenderer(win, NULL);
+    if (r) {
+        const char *n = SDL_GetRendererName(r);
+        snprintf(lbScreenRendererName, sizeof lbScreenRendererName, "%s%s", n ? n : "?",
+                 gpu_dev ? " (direct3d12, shader filters)" : "");
+    }
+    return r;
+}
+
+static bool fx_ready(int i)
+{
+    if (!gpu_dev) return false;
+    if (fx_ok[i]) return fx_ok[i] > 0;
+    static const unsigned char *const code[3] = { crt_frag_dxil, crtpro_frag_dxil, ntsc_frag_dxil };
+    static const size_t size[3] = { sizeof crt_frag_dxil, sizeof crtpro_frag_dxil, sizeof ntsc_frag_dxil };
+    SDL_GPUShaderCreateInfo info;
+    SDL_zero(info);
+    info.code = code[i];
+    info.code_size = size[i];
+    info.entrypoint = "main";
+    info.format = SDL_GPU_SHADERFORMAT_DXIL;
+    info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+    info.num_samplers = 1;
+    info.num_uniform_buffers = 1;
+    fx_shader[i] = SDL_CreateGPUShader(gpu_dev, &info);
+    if (fx_shader[i]) {
+        SDL_GPURenderStateCreateInfo ci;
+        SDL_zero(ci);
+        ci.fragment_shader = fx_shader[i];
+        fx_state[i] = SDL_CreateGPURenderState(lbSdlRenderer, &ci);
+    }
+    fx_ok[i] = fx_state[i] ? 1 : -1;
+    if (!fx_state[i]) fprintf(stderr, "screen filter %d: shader failed: %s\n", i + 2, SDL_GetError());
+    return fx_ok[i] > 0;
+}
+
+/* 1 when the shader filters can run (the GPU renderer is up) */
+extern "C" int LbScreenShaders(void)
+{
+    return gpu_dev != NULL;
+}
 
 void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
 
@@ -487,6 +590,20 @@ static void LbScreenPresent1(void)
         }
     }
     const TbScreenView *v = &lbScreenView;
+    /* the shader filters: the picture goes to fx_tex first */
+    int fx = lbScreenFilter >= 2 && lbScreenFilter <= 4 ? lbScreenFilter - 2 : -1;
+    SDL_Texture *fx_prev = NULL;
+    bool gpu_fx = fx >= 0 && fx_ready(fx);
+    if (gpu_fx) {
+        if (!fx_tex || fx_w != ow || fx_h != oh) {
+            if (fx_tex) SDL_DestroyTexture(fx_tex);
+            fx_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, ow, oh);
+            fx_w = fx_tex ? ow : 0;
+            fx_h = fx_tex ? oh : 0;
+        }
+        fx_prev = SDL_GetRenderTarget(lbSdlRenderer);
+        if (!fx_tex || !SDL_SetRenderTarget(lbSdlRenderer, fx_tex)) gpu_fx = false;
+    }
     float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
     if (v->view_w > 0 && v->view_h > 0) { lw = v->view_w; lh = v->view_h; }
     float sc = SDL_min((float)ow / lw, (float)oh / lh);
@@ -606,6 +723,22 @@ static void LbScreenPresent1(void)
             draw_sharp(3, msg_tex, &src_r, &dst_r, true);
         }
     }
+    /* the screen filter over the picture, before the cursor */
+    if (gpu_fx) {
+        float lines = v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows > 0 ? v->gui_rows : lh;
+        {
+            SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
+            float u[8] = { area.x, area.y, area.w, area.h, (float)ow, (float)oh, lines, 0 };
+            SDL_SetGPURenderStateFragmentUniforms(fx_state[fx], 0, u, sizeof u);
+            SDL_SetTextureBlendMode(fx_tex, SDL_BLENDMODE_NONE);
+            SDL_SetTextureScaleMode(fx_tex, SDL_SCALEMODE_LINEAR);
+            bool ok1 = SDL_SetGPURenderState(lbSdlRenderer, fx_state[fx]);
+            bool ok2 = ok1 && SDL_RenderTexture(lbSdlRenderer, fx_tex, NULL, NULL);
+            SDL_SetGPURenderState(lbSdlRenderer, NULL);
+            static int reported;
+            if (!ok2 && reported++ < 5) fprintf(stderr, "screen filter %d: draw failed (%d): %s\n", fx + 2, ok1, SDL_GetError());
+        }
+    }
     /* the cursor layer, at the pointer in the window */
     if (v->cursor && v->cursor_w > 0 && v->cursor_h > 0 && SDL_GetMouseFocus() == lbSdlWindow) {
         int cw = v->cursor_w, ch = v->cursor_h;
@@ -650,6 +783,7 @@ static void LbScreenPresent1(void)
         SDL_SetRenderScale(lbSdlRenderer, 1, 1);
     }
     if (shot_window) debug_shot(w, h, true);
+    if (out_k == 1.0f) requested_shot();
     bool moved = memcmp(&last_area, &area, sizeof area) || memcmp(&last_crop, &crop, sizeof crop)
         || last_tex_w != w || last_tex_h != h;
     last_area = area;
@@ -664,8 +798,12 @@ static void LbScreenPresent1(void)
         SDL_RenderClear(lbSdlRenderer);
         SDL_FRect cs = { 0, 0, (float)ow, (float)oh }, cd = { 0, 0, (float)full_w, (float)full_h };
         draw_sharp(4, cap_tex, &cs, &cd, false);
+        requested_shot();
     }
-    SDL_RenderPresent(lbSdlRenderer);
+    if (!SDL_RenderPresent(lbSdlRenderer)) {
+        static int reported;
+        if (reported++ < 5) fprintf(stderr, "present failed: %s\n", SDL_GetError());
+    }
     lbScreenPresentDone = SDL_GetTicksNS();
     if (moved) lb_sdl_mouse_refresh();
     if (lbScreenAfterPresent) lbScreenAfterPresent();
@@ -760,7 +898,7 @@ static TbBool open_window(int w, int h)
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         return false;
     }
-    lbSdlRenderer = SDL_CreateRenderer(lbSdlWindow, NULL);
+    lbSdlRenderer = make_renderer(lbSdlWindow);
     if (!lbSdlRenderer) {
         fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
         return false;

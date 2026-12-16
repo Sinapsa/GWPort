@@ -55,6 +55,8 @@
  *   wait level|menu|options      (scripts) hold until that screen is up
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
  *   tech N                       the tech level (1..25) now, or when the next level starts
+ *   filter [N|name]              the screen filter (0 sharp .. 4 ntsc) and the renderer
+ *   shot [NAME]                  the next picture as shown -> NAME.bmp in the game folder
  *   lab make|left|right|state    the gene buildings' panel: make the creature, turn the list, show it
  *   panel click N                click row N of the open building list (picks or unpicks)
  */
@@ -65,6 +67,7 @@
 #include <string.h>
 #include <windows.h>
 
+#include "er.h"
 #include "game.h"
 #include "trap.h"
 
@@ -671,6 +674,7 @@ static void help(void)
     out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
     out("pclick X Y [r] (panel / menus, 640x480 GUI coordinates)");
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
+    out("filter [N|sharp|epx|crt|crtpro|ntsc] (screen filter) | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
 }
 
@@ -837,6 +841,19 @@ static void run(char *line)
         int buildkeys_row(int row);
         int r = atoi(a[2]);
         out(buildkeys_row(r) ? "panel: row %d clicked" : "panel: no open building list or no row %d (own engineer selected, list open)", r);
+    } else if (!_stricmp(a[0], "shot")) {   /* shot [NAME]: the output as shown -> NAME.bmp */
+        snprintf(lbScreenShotName, sizeof lbScreenShotName, "%s.bmp", n >= 2 ? a[1] : "shot");
+        out("shot: %s at the next picture", lbScreenShotName);
+    } else if (!_stricmp(a[0], "filter")) {   /* filter [N|name]: the screen filter */
+        if (n >= 2) {
+            int f = -1;
+            for (int i = 0; i < LB_SCREEN_FILTERS; i++)
+                if (!_stricmp(a[1], filter_key(i))) f = i;
+            if (f < 0 && a[1][0] >= '0' && a[1][0] <= '9') f = atoi(a[1]);
+            if (f >= 0 && f < LB_SCREEN_FILTERS) lbScreenFilter = f;
+        }
+        out("filter: %d %s%s (renderer %s)", lbScreenFilter, filter_name(lbScreenFilter),
+            lbScreenFilter >= 2 && !LbScreenShaders() ? ", no GPU: shown as Sharp" : "", lbScreenRendererName);
     } else if (!_stricmp(a[0], "tech") && n >= 2) {
         int techlevel_set(int n);
         int t = atoi(a[1]);
@@ -991,6 +1008,8 @@ void debugcmd_settings(void)
         {"GWPORT_SCROLL_SPEED", "port default"},
         {"GWPORT_PRESENT_FPS", "in-between pictures on (Modern wide)"},
         {"GWPORT_GLIDE", "smooth glide on"},
+        {"GWPORT_GPU", "GPU renderer (Direct3D 12) with the shader filters (0: SDL's default renderer)"},
+        {"GWPORT_GPU_DEBUG", "off (1: Direct3D 12 debug layer, SDL messages on stderr; slow)"},
         {"GWPORT_PLANT_BALANCE", "plants spread more slowly from 256 plants (0: as v1.1)"},
         {"GWPORT_DEBUG", "cheat mode off at start"},
         {"GWPORT_NO_FIX", "original-game fixes on"},
@@ -1004,7 +1023,8 @@ void debugcmd_settings(void)
     }
     extern unsigned int lbFrameRateLimit;
     extern int lbScreenFilter, lbScreenVSync;
-    gw_log("  live: turns/s %u, vsync %d, filter %s", lbFrameRateLimit, lbScreenVSync, lbScreenFilter ? "epx" : "sharp");
+    gw_log("  live: turns/s %u, vsync %d, filter %s, renderer %s", lbFrameRateLimit, lbScreenVSync,
+           filter_name(lbScreenFilter), lbScreenRendererName);
     const char *c = getenv("GWPORT_CONTROLS");
     gw_log("  => %s controls", c && !_stricmp(c, "modern") ? "MODERN (map: right click moves/orders, left on ground deselects)"
                                                        : "CLASSIC v1.1 (map: left selects / moves / orders on a target, right deselects)");

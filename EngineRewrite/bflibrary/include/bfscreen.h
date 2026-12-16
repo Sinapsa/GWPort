@@ -278,8 +278,16 @@ void LbScreenPresentTween(const unsigned char *src);
 int LbScreenPointerToMsg(long *x, long *y);
 extern TbScreenView lbScreenView;
 /** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
- * (Scale2x first, when the output is at least 2x). */
+ * (Scale2x first, when the output is at least 2x), 2 CRT, 3 CRT Pro, 4 NTSC
+ * (pixel shaders on the GPU renderer; without it they show as Sharp). */
 extern int lbScreenFilter;
+#define LB_SCREEN_FILTERS 5
+/** Port addition: the renderer in use, for the log */
+extern char lbScreenRendererName[64];
+/** Port addition: 1 when the shader filters (2..4) can run */
+int LbScreenShaders(void);
+/** Port addition: set to a file name, the next present saves the window's output there */
+extern char lbScreenShotName[64];
 /** Port addition: 1 (default) = pictures wait for the display's refresh
  * (SDL_SetRenderVSync), set before the window is made; 0 if it failed. */
 extern int lbScreenVSync;
