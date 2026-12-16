@@ -2,9 +2,10 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.2, 2026-12-16)
+## v0.9 - Release (v0.9.0 - v0.9.3, 2026-12-16)
 - Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
 - README: how to put the music rips in GAME\MUSIC; they play in name order, so name them in the CD's order.
+- The numpad keys are grouped by kind, a row each: picture (7 filter, 8 NTSC), speed (4 game speed, 5 turbo while held, + and - scroll speed), effects (0 all, 1 ripples, 2 waves, 3 GOOP); Numpad / turns the cheat mode off.
 
 ## v0.8 - The launcher (v0.8.0 - v0.8.89, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.

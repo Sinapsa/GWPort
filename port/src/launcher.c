@@ -169,7 +169,7 @@ static int save_settings(const GwSettings *s)
                "scroll_speed = %s\n"
                "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
                "smooth_scroll = %d\n"
-               "; screen filter: sharp, epx, crt, crtpro, guest (Numpad 4 changes it while playing)\n"
+               "; screen filter: sharp, epx, crt, crtpro, guest (Numpad 7 changes it while playing)\n"
                "filter = %s\n"
                "; NTSC colour under the filter: off, simple, guest (Numpad 8 changes it while playing)\n"
                "ntsc = %s\n"
@@ -844,7 +844,7 @@ static void draw_options(void)
                 L"widen on bright colours, an aperture grille and a soft glow. CRT Guest: guest(r)'s "
                 L"crt-guest-advanced, the shader under the CyberLab presets (beam, mask, glow, bloom). "
                 L"The last three run on the graphics card (Direct3D 12) and are greyed out without one. "
-                L"Numpad 4 changes it while playing.", filters, 5, s->filter, shaders_ok() ? 0 : 0x1c);
+                L"Numpad 7 changes it while playing.", filters, 5, s->filter, shaders_ok() ? 0 : 0x1c);
     if (c >= 0) { s->filter = c; changed(); }
     static const wchar_t *const ntscs[3] = {L"Off", L"Simple", L"Guest"};
     c = opt_row(L"NTSC", L"The colour of a composite TV signal, under any filter: colours bleed past edges, fine "
@@ -874,7 +874,7 @@ static void draw_options(void)
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Game ticks per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
-                L"for a quicker one. Numpad 5 changes it while playing.", speed_names, 3, s->speed, 0);
+                L"for a quicker one. Numpad 4 changes it while playing.", speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
     static const wchar_t *const onoff_s[2] = {L"Off", L"On"};
@@ -937,14 +937,13 @@ static void draw_help(void)
     rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
+        {L"Numpad 7 / 8", L"filter / NTSC colour (picture)"},
+        {L"Numpad 4", L"game speed: slow, normal, fast"},
+        {L"Numpad 5 (hold)", L"turbo: up to 4 times the game speed"},
+        {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"Numpad 0", L"all water and GOOP effects on or off"},
         {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
-        {L"Numpad 4", L"filter: sharp, EPX, CRT, CRT Pro, CRT Guest"},
-        {L"Numpad 8", L"NTSC colour: off, simple, Guest"},
-        {L"Numpad 5", L"game speed: slow, normal, fast"},
-        {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
-        {L"Numpad 7", L"cheat mode (SALMONAXE) off"},
-        {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
+        {L"Numpad /", L"cheat mode (SALMONAXE) off"},
         {L"W A S D", L"scroll the map (option; not in the cheat mode)"},
         {L"Letters", L"engineer's buildings: E F X G R V U L H C O B I N"},
         {L"Space", L"gene buildings: make the creature shown"},

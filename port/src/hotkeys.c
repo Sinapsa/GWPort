@@ -4,19 +4,26 @@
  * Keys (taken through lbKeyHook before the game sees them), all on the
  * numpad, clear of the game's keys and of the SALMONAXE cheat keys (letters
  * and F5..F10; GOALS "Keys clear of the cheat keys"):
+ * By kind, a row each (v0.9.3; GOALS "group the numpad keys by kind"):
+ *   picture (top row)
+ *   Numpad 7      scaling filter: Sharp / EPX / CRT / CRT Pro / CRT Guest
+ *                 (lbScreenFilter, ER sscreen.cpp; the last three GPU only)
+ *   Numpad 8      NTSC colour: off / simple / Guest (GPU only)
+ *   speed (middle row, and + / - beside it)
+ *   Numpad 4      game speed: Slow 30 / Normal 45 / Fast 60 turns per second
+ *                 (the frame cap, lbFrameRateLimit: one turn per frame)
+ *   Numpad 5      turbo while held: 4 x the game speed (up to 240 turns a
+ *                 second; pictures still at most at the display's rate)
+ *   Numpad + / -  scroll speed in a level: Slow / Medium / Fast (ER
+ *                 MapDisplay::ScrollHandler, map_scroll_speed)
+ *   effects (bottom row)
  *   Numpad 0      water and GOOP effects on / off (fx.c)
  *   Numpad 1/2/3  water ripples / shore waves / GOOP shine on / off
  *                 (fx.c fx_toggle_group; also the launcher's three options)
- *   Numpad 4      scaling filter: Sharp / EPX (lbScreenFilter, ER sscreen.cpp)
- *   Numpad 5      game speed: Slow 30 / Normal 45 / Fast 60 turns per second
- *                 (the frame cap, lbFrameRateLimit: one turn per frame)
- *   Numpad 6      turbo while held: 4 x the game speed (up to 240 turns a
- *                 second; pictures still at most at the display's rate)
- *   Numpad 7      the v1.1 cheat mode (SALMONAXE) off: v1.1 has no way back
+ *   apart
+ *   Numpad /      the v1.1 cheat mode (SALMONAXE) off: v1.1 has no way back
  *                 (0x54cb0 stops reading keys once it is on, and typing it
  *                 again would run the cheat keys). Also ends --debug's.
- *   Numpad + / -  scroll speed in a level: Slow / Medium / Fast (ER
- *                 MapDisplay::ScrollHandler, map_scroll_speed)
  *   W A S D       scroll the map in a level, like the arrow keys (launcher
  *                 option, on by default; GWPORT_WASD=0 off). They hold the
  *                 extended arrows in lbKeyOn, which the scroller, ER
@@ -24,7 +31,8 @@
  *                 always gets the letters too; with the cheat mode on they do
  *                 not scroll (they are cheat keys then).
  * Until v0.8.62 these were F10, F7, F9, F8 and + / -, with Ctrl+F1..F5 for
- * the five water layers.
+ * the five water layers; until v0.9.2 Numpad 4 was the filter, 5 the game
+ * speed, 6 the turbo and 7 the cheat mode off.
  * F2 is the game's own (0x6185b).
  * Changes last for the session; the launcher keeps the saved settings.
  *
@@ -138,7 +146,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
     }
     if (pb && !down) pan_held &= ~(unsigned)pb;
     switch (sc) {
-    case SDL_SCANCODE_KP_6:
+    case SDL_SCANCODE_KP_5:   /* turbo while held */
         if (down && !turbo_base) {
             turbo_base = lbFrameRateLimit ? lbFrameRateLimit : 60;
             lbFrameRateLimit = turbo_base * 4;
@@ -154,7 +162,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             notice_until = 0;
         }
         return 1;
-    case SDL_SCANCODE_KP_5:
+    case SDL_SCANCODE_KP_4:   /* game speed */
         if (down && !repeat) {
             unsigned cur = turbo_base ? turbo_base : lbFrameRateLimit;
             int i = 0;
@@ -168,7 +176,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             show_notice("Game speed: %s %u", speed_names[i], speeds[i]);
         }
         return 1;
-    case SDL_SCANCODE_KP_4:
+    case SDL_SCANCODE_KP_7:   /* the scaling filter */
         if (down && !repeat) {
             lbScreenFilter = (lbScreenFilter + 1) % (LbScreenShaders() ? LB_SCREEN_FILTERS : 2);
             show_notice("Filter: %s", filter_name(lbScreenFilter));
@@ -190,7 +198,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             show_notice("%s", b);
         }
         return 1;
-    case SDL_SCANCODE_KP_7:
+    case SDL_SCANCODE_KP_DIVIDE:   /* the cheat mode off */
         if (down) {
             int was = D8(RUN_FLAGS_1) & CHEAT_BIT;
             D8(RUN_FLAGS_1) &= (uint8_t)~CHEAT_BIT;

@@ -935,9 +935,9 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "ai")) {
         if (n >= 2 && !ai_set(_stricmp(a[1], "off") != 0)) { out("ai: the call is not where v1.1 has it"); return; }
         out("ai: computer players %s", ai_state() ? "on" : "off (they make no new plans)");
-    } else if (!_stricmp(a[0], "cheat") && n >= 2) {
-        if (!_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
-        else D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
+    } else if (!_stricmp(a[0], "cheat")) {   /* no argument: show the state */
+        if (n >= 2 && !_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
+        else if (n >= 2) D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
         out("cheat mode %s", D8(RUN_FLAGS_1) & 0x10 ? "on" : "off");
     } else out("unknown or incomplete: %s (try help)", a[0]);
 }
