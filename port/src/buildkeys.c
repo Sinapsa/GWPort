@@ -73,6 +73,7 @@ static const struct { SDL_Scancode sc; uint8_t family; } keys[] = {
 #define NKEYS ((int)(sizeof keys / sizeof keys[0]))
 
 static int pending = -1;   /* the key's index, run at the next poll */
+static int pending_cancel; /* unpick the armed building at the next poll */
 
 /* the engineer's building list is open and takes clicks */
 static uint8_t *open_list(void)
@@ -133,11 +134,46 @@ static void help_keys(void)
     }
 }
 
+/* the game's click on list row ROW (scrolled into view first): picks it,
+ * or unpicks it when it is the picked row */
+static void click_row(uint8_t *l, int row)
+{
+    int cnt = l[0x4c];
+    int top = l[6];
+    if (row < top) top = row;
+    if (row >= top + ROWS_SHOWN) top = row - ROWS_SHOWN + 1;
+    if (top > cnt - ROWS_SHOWN) top = cnt - ROWS_SHOWN;
+    if (top < 0) top = 0;
+    l[6] = (uint8_t)top;
+    int16_t keep = (int16_t)D16(POINTER_Y);
+    D16(POINTER_Y) = (uint16_t)(LIST_TOP + ROW_H * (row - top) + ROW_H / 2);
+    GAME_CALL(LIST_HANDLER, (uint32_t)(uintptr_t)l, EV_ROW_CLICK, 0, 0);
+    D16(POINTER_Y) = (uint16_t)keep;
+}
+
+/* the modern controls' right click while a building is armed (input.c): 1 =
+ * taken, the building is unpicked at the next poll (the engineer stays
+ * selected) */
+int buildkeys_cancel(void);
+int buildkeys_cancel(void)
+{
+    uint8_t *l = open_list();
+    if (!l || (int8_t)l[9] < 0 || !(l[0x50] & 1)) return 0;
+    pending_cancel = 1;
+    return 1;
+}
+
 /* every input poll, on the game's thread */
 void buildkeys_poll(void);
 void buildkeys_poll(void)
 {
     help_keys();
+    if (pending_cancel) {
+        pending_cancel = 0;
+        uint8_t *l = open_list();
+        int row = l ? (int8_t)l[9] : -1;
+        if (row >= 0 && (l[0x50] & 1)) click_row(l, row);
+    }
     int k = pending;
     pending = -1;
     if (k < 0) return;
@@ -147,15 +183,6 @@ void buildkeys_poll(void)
     for (int i = 0; i < cnt; i++)
         if (l[0xc + i] == keys[k].family) { row = i; break; }
     if (row < 0) return;   /* not (yet) in this engineer's list */
-    int top = l[6];
-    if (row < top) top = row;
-    if (row >= top + ROWS_SHOWN) top = row - ROWS_SHOWN + 1;
-    if (top > cnt - ROWS_SHOWN) top = cnt - ROWS_SHOWN;
-    if (top < 0) top = 0;
-    l[6] = (uint8_t)top;
     l[9] = 0xff;   /* a click on the picked row would unpick it */
-    int16_t keep = (int16_t)D16(POINTER_Y);
-    D16(POINTER_Y) = (uint16_t)(LIST_TOP + ROW_H * (row - top) + ROW_H / 2);
-    GAME_CALL(LIST_HANDLER, (uint32_t)(uintptr_t)l, EV_ROW_CLICK, 0, 0);
-    D16(POINTER_Y) = (uint16_t)keep;
+    click_row(l, row);
 }

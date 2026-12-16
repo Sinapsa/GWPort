@@ -431,8 +431,10 @@ static void mouse_button_raw(int button, unsigned char pressed)
  *   left click on ground -> right (deselect)
  *   right on ground      -> left  (move)
  *   right on a thing     -> right (its order)
- *   placing a building (MapDisplay flags bit 0x40): both as in v1.1 (left
- *   places, right cancels).
+ *   placing a building (MapDisplay flags bit 0x40): left places as in v1.1;
+ *   right cancels the building only (buildkeys.c: the list's own unpick,
+ *   the engineer stays selected; v1.1's right deselects him), and a right
+ *   click on the ground within REPEAT_MS of that deselects.
  * A press decides what its release sends. A left press on ground waits:
  * moved more than DRAG_PX it becomes v1.1's left press where it started
  * (a box), released before that it is a right click. */
@@ -444,6 +446,10 @@ static void mouse_button_raw(int button, unsigned char pressed)
 #define MD_HOVER       0x6cd88   /* MapDisplay +0x18: the thing under the pointer (DrawMapSprites
                                     copies it there from +0x37, which PutThingInBucket fills) */
 #define DRAG_PX 4
+#define REPEAT_MS 1500
+
+int buildkeys_cancel(void);
+static Uint64 cancelled_at;              /* a right click unpicked a building */
 
 static int modern = -1;
 static int sent_as[3] = {-1, -1, -1};   /* per real button: what its press sent */
@@ -492,12 +498,20 @@ void LbInputMouseButton(int button, unsigned char pressed)
             right_up_due = 1;
             return;
         }
+        if (sent_as[button] == -2) { sent_as[button] = -1; return; }   /* swallowed */
         int b = sent_as[button] >= 0 ? sent_as[button] : button;
         sent_as[button] = -1;
         mouse_button_raw(b, 0);
         return;
     }
     int b = button;
+    if (button == 1 && modern_on_map() && buildkeys_cancel()) {
+        sent_as[1] = -2;
+        cancelled_at = SDL_GetTicks();
+        return;
+    }
+    int repeat = cancelled_at && SDL_GetTicks() - cancelled_at < REPEAT_MS;
+    if (pressed) cancelled_at = 0;
     if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40)) {
         int thing = D32(MD_HOVER) != 0;
         if (button == 0 && !thing) {
@@ -506,7 +520,7 @@ void LbInputMouseButton(int button, unsigned char pressed)
             wait_y = ptr_y;
             return;
         }
-        if (button == 1) b = thing ? 1 : 0;
+        if (button == 1) b = thing || repeat ? 1 : 0;   /* repeat: v1.1's deselect */
     }
     sent_as[button] = b;
     mouse_button_raw(b, 1);
