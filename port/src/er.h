@@ -51,20 +51,32 @@ typedef struct TbScreenView {
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
-extern int lbScreenFilter;   /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 NTSC */
+extern int lbScreenFilter;   /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 CRT Guest */
+extern int lbScreenNtsc;     /* 0 off, 1 simple, 2 Guest (under any filter) */
 #define LB_SCREEN_FILTERS 5
 extern char lbScreenRendererName[64];
 int LbScreenShaders(void);   /* 1: the shader filters 2..4 can run */
 extern char lbScreenShotName[64];   /* debug `shot`: the next present saves the output there */
 static inline const char *filter_name(int f)
 {
-    static const char *const n[LB_SCREEN_FILTERS] = {"Sharp", "EPX", "CRT", "CRT Pro", "NTSC"};
+    static const char *const n[LB_SCREEN_FILTERS] = {"Sharp", "EPX", "CRT", "CRT Pro", "CRT Guest"};
     return f >= 0 && f < LB_SCREEN_FILTERS ? n[f] : "?";
 }
 static inline const char *filter_key(int f)   /* GWPORT_FILTER / gwport.ini */
 {
-    static const char *const n[LB_SCREEN_FILTERS] = {"sharp", "epx", "crt", "crtpro", "ntsc"};
+    static const char *const n[LB_SCREEN_FILTERS] = {"sharp", "epx", "crt", "crtpro", "guest"};
     return f >= 0 && f < LB_SCREEN_FILTERS ? n[f] : "?";
+}
+#define LB_SCREEN_NTSC 3
+static inline const char *ntsc_name(int f)
+{
+    static const char *const n[LB_SCREEN_NTSC] = {"Off", "Simple", "Guest"};
+    return f >= 0 && f < LB_SCREEN_NTSC ? n[f] : "?";
+}
+static inline const char *ntsc_key(int f)   /* GWPORT_NTSC / gwport.ini */
+{
+    static const char *const n[LB_SCREEN_NTSC] = {"off", "simple", "guest"};
+    return f >= 0 && f < LB_SCREEN_NTSC ? n[f] : "?";
 }
 extern int lbScreenVSync;
 extern int lbScreenSwapping;

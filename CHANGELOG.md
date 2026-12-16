@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.87, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.88, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -33,6 +33,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - For testing: `kill` removes a specialist, creature, plant or building (or all of a kind, or one player's), and `clear` empties the level; each dies the game's own way (corpses, falling plants, exploding buildings). `gridwatch`, `gridspy` and `turbo` watch the map's heights and the code writing them.
 - Options → Smooth scrolling (on by default): turn off the in-between pictures, so the map moves in whole steps as in the original.
 - Building shortcuts: with an engineer selected, a letter picks a building from his list (the list scrolls to it), ready to place: E Extractor, F First Stage Distributor, X Photon Processor, G Gene Pod, R Recycling Plant, V GOOP Vat, U Pulper, L Landing Pad, H Tech Facility, C Ethereal Detector, O Rotator, B Fusion Battery, I Shield Generator, N Stunner Turret. Only the first stages: the later ones are upgrades. P stays the pause key. They are listed on the launcher's Help page.
+- CRT Guest filter: guest(r)'s crt-guest-advanced, the shader under the CyberLab presets. NTSC colour is now its own option under any filter (Off, Simple, Guest; Numpad 8).
 - Three new screen filters on the graphics card: CRT (scanlines and a colour stripe), CRT Pro (a fuller picture tube: glowing scanlines, aperture grille, soft glow) and NTSC (composite TV colour). Launcher Options → Filter or Numpad 4; they need Direct3D 12 and are greyed out without it.
 - Plants spread more slowly as the map fills up (launcher Options, Gameplay: Plant spread; on by default), so there is room left for the botanists.
 - Numpad 7 turns the cheat mode (SALMONAXE) off.

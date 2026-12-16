@@ -55,7 +55,8 @@
  *   wait level|menu|options      (scripts) hold until that screen is up
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
  *   tech N                       the tech level (1..25) now, or when the next level starts
- *   filter [N|name]              the screen filter (0 sharp .. 4 ntsc) and the renderer
+ *   filter [N|name]              the screen filter (0 sharp .. 4 guest) and the renderer
+ *   ntsc [N|name]                the NTSC stage (0 off, 1 simple, 2 guest)
  *   shot [NAME]                  the next picture as shown -> NAME.bmp in the game folder
  *   lab make|left|right|state    the gene buildings' panel: make the creature, turn the list, show it
  *   panel click N                click row N of the open building list (picks or unpicks)
@@ -674,7 +675,7 @@ static void help(void)
     out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
     out("pclick X Y [r] (panel / menus, 640x480 GUI coordinates)");
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
-    out("filter [N|sharp|epx|crt|crtpro|ntsc] (screen filter) | shot [NAME] (the output -> NAME.bmp)");
+    out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
 }
 
@@ -844,6 +845,15 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "shot")) {   /* shot [NAME]: the output as shown -> NAME.bmp */
         snprintf(lbScreenShotName, sizeof lbScreenShotName, "%s.bmp", n >= 2 ? a[1] : "shot");
         out("shot: %s at the next picture", lbScreenShotName);
+    } else if (!_stricmp(a[0], "ntsc")) {   /* ntsc [N|off|simple|guest] */
+        if (n >= 2) {
+            int f = -1;
+            for (int i = 0; i < LB_SCREEN_NTSC; i++)
+                if (!_stricmp(a[1], ntsc_key(i))) f = i;
+            if (f < 0 && a[1][0] >= '0' && a[1][0] <= '9') f = atoi(a[1]);
+            if (f >= 0 && f < LB_SCREEN_NTSC) lbScreenNtsc = f;
+        }
+        out("ntsc: %d %s%s", lbScreenNtsc, ntsc_name(lbScreenNtsc), lbScreenNtsc && !LbScreenShaders() ? " (no GPU: off)" : "");
     } else if (!_stricmp(a[0], "filter")) {   /* filter [N|name]: the screen filter */
         if (n >= 2) {
             int f = -1;
@@ -1000,6 +1010,7 @@ void debugcmd_settings(void)
         {"GWPORT_PANEL", "original panel size"},
         {"GWPORT_FULLSCREEN", "window"},
         {"GWPORT_FILTER", "sharp"},
+        {"GWPORT_NTSC", "off"},
         {"GWPORT_FPS_LIMIT", "game default"},
         {"GWPORT_VSYNC", "on"},
         {"GWPORT_WATER_FX", "effects on"},
@@ -1023,8 +1034,8 @@ void debugcmd_settings(void)
     }
     extern unsigned int lbFrameRateLimit;
     extern int lbScreenFilter, lbScreenVSync;
-    gw_log("  live: turns/s %u, vsync %d, filter %s, renderer %s", lbFrameRateLimit, lbScreenVSync,
-           filter_name(lbScreenFilter), lbScreenRendererName);
+    gw_log("  live: turns/s %u, vsync %d, filter %s, ntsc %s, renderer %s", lbFrameRateLimit, lbScreenVSync,
+           filter_name(lbScreenFilter), ntsc_name(lbScreenNtsc), lbScreenRendererName);
     const char *c = getenv("GWPORT_CONTROLS");
     gw_log("  => %s controls", c && !_stricmp(c, "modern") ? "MODERN (map: right click moves/orders, left on ground deselects)"
                                                        : "CLASSIC v1.1 (map: left selects / moves / orders on a target, right deselects)");

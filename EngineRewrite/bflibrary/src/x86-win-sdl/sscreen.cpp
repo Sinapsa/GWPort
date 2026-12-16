@@ -258,8 +258,8 @@ static void requested_shot(void)
  * render target, then that is fitted to the destination with linear
  * filtering, so pixel interiors stay solid and only the seams blend. Plain
  * nearest when the scale is a whole number, plain linear when shrinking. */
-static SDL_Texture *sharp_tex[5];
-static int sharp_w[5], sharp_h[5];
+static SDL_Texture *sharp_tex[6];
+static int sharp_w[6], sharp_h[6];
 
 static bool whole(float v) { float r = SDL_roundf(v); return r >= 1.0f && SDL_fabsf(v - r) < 0.001f; }
 
@@ -310,7 +310,7 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
  * 1x picture, so water and GOOP work with it. */
 int lbScreenFilter;
 
-/* The screen filters 2..4 (CRT, CRT Pro, NTSC) are pixel shaders
+/* The screen filters 2 and 3 (CRT, CRT Pro) and NTSC Simple are pixel shaders
  * (the .hlsl files in shaders/, compiled to DXIL by tools/build_shaders.py) run by SDL's
  * GPU renderer on Direct3D 12: the finished picture (game, GUI layer,
  * messages) is drawn into fx_tex, the output's size, and that to the
@@ -397,6 +397,276 @@ static bool fx_ready(int i)
 extern "C" int LbScreenShaders(void)
 {
     return gpu_dev != NULL;
+}
+
+/* ---- slang pass chains (RetroArch shader presets, tools/build_slang.py) ----
+ * A chain runs pass by pass into render targets: each pass draws the
+ * texture its first sampler names (SDL binds it at slot 0) through its
+ * shader, the other textures bound by the render state. Names a pass can
+ * sample: Source (the previous pass, or the original), Original /
+ * OriginalHistory0, an earlier pass's alias or PassOutputN, <alias>Feedback
+ * (that pass's output of the last frame, copied after each run); the
+ * presets' LUT pictures are not used at the default settings and get a
+ * black dummy. Mipmaps (avg-lum) do not exist here: its average brightness
+ * comes from four plain samples. */
+enum { CHAIN_SOURCE, CHAIN_VIEWPORT, CHAIN_ABSOLUTE };
+#define CHAIN_MAX_TEX 10
+#define CHAIN_MAX_PASS 24
+struct ChainPass {
+    const unsigned char *code;
+    size_t size;
+    const char *alias;
+    int linear, fp;
+    int stx, sty;
+    float sx, sy;
+    int nsamplers, ntex;
+    const char *tex[CHAIN_MAX_TEX];
+};
+#include "shaders/chain_guest.h"
+#include "shaders/chain_guest_ntsc.h"
+#include "shaders/chain_ntsc.h"
+
+struct ChainUniforms {   /* the converter's ChainUniforms block (std140) */
+    float SourceSize[4], OriginalSize[4], OutputSize[4], FinalViewportSize[4];
+    uint32_t FrameCount;
+    int32_t FrameDirection;
+    uint32_t pad[2];
+    float TexSize[CHAIN_MAX_TEX][4];
+};
+
+struct Chain {
+    const char *name;
+    const ChainPass *p;
+    int n;
+    int ok;   /* 0 not made, 1 ready, -1 failed */
+    SDL_GPUShader *sh[CHAIN_MAX_PASS];
+    SDL_GPURenderState *st[CHAIN_MAX_PASS];
+    SDL_Texture *out[CHAIN_MAX_PASS], *fb[CHAIN_MAX_PASS];
+    int w[CHAIN_MAX_PASS], h[CHAIN_MAX_PASS];
+    bool need_fb[CHAIN_MAX_PASS];
+    SDL_Texture *orig;   /* the input the states were made with */
+    int in_w, in_h, vp_w, vp_h;
+    uint32_t frame;
+};
+static Chain chain_g, chain_gn, chain_n;
+
+static void chain_init(void)
+{
+    chain_g.name = "guest"; chain_g.p = chain_guest; chain_g.n = (int)SDL_arraysize(chain_guest);
+    chain_gn.name = "guest_ntsc"; chain_gn.p = chain_guest_ntsc; chain_gn.n = (int)SDL_arraysize(chain_guest_ntsc);
+    chain_n.name = "ntsc"; chain_n.p = chain_ntsc; chain_n.n = (int)SDL_arraysize(chain_ntsc);
+}
+static SDL_GPUSampler *chain_smp[2];   /* nearest, linear */
+static SDL_Texture *chain_dummy;
+int lbScreenNtsc;
+
+static SDL_GPUTexture *gpu_tex(SDL_Texture *t)
+{
+    return t ? (SDL_GPUTexture *)SDL_GetPointerProperty(SDL_GetTextureProperties(t), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, NULL) : NULL;
+}
+
+static void chain_free(Chain *c)
+{
+    for (int i = 0; i < c->n; i++) {
+        if (c->st[i]) SDL_DestroyGPURenderState(c->st[i]);
+        if (c->out[i]) SDL_DestroyTexture(c->out[i]);
+        if (c->fb[i]) SDL_DestroyTexture(c->fb[i]);
+        c->st[i] = NULL;
+        c->out[i] = c->fb[i] = NULL;
+    }
+    c->orig = NULL;
+}
+
+/* the texture a pass samples by name; NULL = unknown */
+static SDL_Texture *chain_lookup(Chain *c, int i, const char *name, SDL_Texture *orig)
+{
+    if (!strcmp(name, "Source")) return i ? c->out[i - 1] : orig;
+    if (!strcmp(name, "Original") || !strcmp(name, "OriginalHistory0")) return orig;
+    if (!strncmp(name, "SamplerLUT", 10)) return chain_dummy;
+    for (int j = 0; j < c->n; j++) {
+        char b[64];
+        if (c->p[j].alias[0] && !strcmp(name, c->p[j].alias)) return c->out[j];
+        snprintf(b, sizeof b, "PassOutput%d", j);
+        if (!strcmp(name, b)) return c->out[j];
+        snprintf(b, sizeof b, "%sFeedback", c->p[j].alias);
+        if (c->p[j].alias[0] && !strcmp(name, b)) return c->fb[j];
+        snprintf(b, sizeof b, "PassFeedback%d", j);
+        if (!strcmp(name, b)) return c->fb[j];
+    }
+    return NULL;
+}
+
+static SDL_Texture *chain_target(int w, int h, bool fp)
+{
+    SDL_Texture *t = fp ? SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_RGBA64_FLOAT, SDL_TEXTUREACCESS_TARGET, w, h) : NULL;
+    if (!t) t = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (t) {
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+        SDL_Texture *prev = SDL_GetRenderTarget(lbSdlRenderer);
+        SDL_SetRenderTarget(lbSdlRenderer, t);
+        SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 0);
+        SDL_RenderClear(lbSdlRenderer);
+        SDL_SetRenderTarget(lbSdlRenderer, prev);
+    }
+    return t;
+}
+
+static bool chain_make(Chain *c, SDL_Texture *orig, int iw, int ih, int vw, int vh)
+{
+    chain_free(c);
+    if (!chain_smp[0]) {
+        for (int k = 0; k < 2; k++) {
+            SDL_GPUSamplerCreateInfo si;
+            SDL_zero(si);
+            si.min_filter = si.mag_filter = k ? SDL_GPU_FILTER_LINEAR : SDL_GPU_FILTER_NEAREST;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            chain_smp[k] = SDL_CreateGPUSampler(gpu_dev, &si);
+        }
+        chain_dummy = chain_target(1, 1, false);
+    }
+    if (!chain_smp[0] || !chain_smp[1] || !chain_dummy) return false;
+    /* sizes and targets */
+    int pw = iw, ph = ih;
+    for (int i = 0; i < c->n; i++) {
+        const ChainPass *p = &c->p[i];
+        int w = p->stx == CHAIN_SOURCE ? (int)SDL_roundf(pw * p->sx) : p->stx == CHAIN_VIEWPORT ? (int)SDL_roundf(vw * p->sx) : (int)p->sx;
+        int h = p->sty == CHAIN_SOURCE ? (int)SDL_roundf(ph * p->sy) : p->sty == CHAIN_VIEWPORT ? (int)SDL_roundf(vh * p->sy) : (int)p->sy;
+        c->w[i] = w = SDL_max(w, 1);
+        c->h[i] = h = SDL_max(h, 1);
+        c->out[i] = chain_target(w, h, p->fp);
+        if (!c->out[i]) return false;
+        pw = w;
+        ph = h;
+    }
+    /* feedback copies for the passes something reads a frame later */
+    for (int i = 0; i < c->n; i++) {
+        c->need_fb[i] = false;
+        char b1[64], b2[64];
+        snprintf(b1, sizeof b1, "%sFeedback", c->p[i].alias);
+        snprintf(b2, sizeof b2, "PassFeedback%d", i);
+        for (int j = 0; j < c->n; j++)
+            for (int k = 0; k < c->p[j].ntex; k++)
+                if ((c->p[i].alias[0] && !strcmp(c->p[j].tex[k], b1)) || !strcmp(c->p[j].tex[k], b2)) c->need_fb[i] = true;
+        if (c->need_fb[i] && !(c->fb[i] = chain_target(c->w[i], c->h[i], c->p[i].fp))) return false;
+    }
+    /* shaders (once) and render states (with these textures) */
+    for (int i = 0; i < c->n; i++) {
+        const ChainPass *p = &c->p[i];
+        if (!c->sh[i]) {
+            SDL_GPUShaderCreateInfo info;
+            SDL_zero(info);
+            info.code = p->code;
+            info.code_size = p->size;
+            info.entrypoint = "main";
+            info.format = SDL_GPU_SHADERFORMAT_DXIL;
+            info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+            info.num_samplers = (Uint32)p->nsamplers;
+            info.num_uniform_buffers = 1;
+            c->sh[i] = SDL_CreateGPUShader(gpu_dev, &info);
+            if (!c->sh[i]) { fprintf(stderr, "chain %s pass %d: shader: %s\n", c->name, i, SDL_GetError()); return false; }
+        }
+        SDL_GPUTextureSamplerBinding bind[CHAIN_MAX_TEX];
+        SDL_zero(bind);
+        for (int k = 1; k < p->nsamplers; k++) {
+            SDL_Texture *t = chain_lookup(c, i, p->tex[k], orig);
+            if (!t) { fprintf(stderr, "chain %s pass %d: no texture %s\n", c->name, i, p->tex[k]); t = chain_dummy; }
+            bind[k - 1].texture = gpu_tex(t);
+            bind[k - 1].sampler = chain_smp[p->linear ? 1 : 0];
+            if (!bind[k - 1].texture) { fprintf(stderr, "chain %s pass %d: no GPU texture\n", c->name, i); return false; }
+        }
+        SDL_GPURenderStateCreateInfo ci;
+        SDL_zero(ci);
+        ci.fragment_shader = c->sh[i];
+        ci.num_sampler_bindings = p->nsamplers > 1 ? p->nsamplers - 1 : 0;
+        ci.sampler_bindings = bind;
+        c->st[i] = SDL_CreateGPURenderState(lbSdlRenderer, &ci);
+        if (!c->st[i]) { fprintf(stderr, "chain %s pass %d: state: %s\n", c->name, i, SDL_GetError()); return false; }
+    }
+    c->orig = orig;
+    c->in_w = iw; c->in_h = ih; c->vp_w = vw; c->vp_h = vh;
+    return true;
+}
+
+static void set4(float *d, float w, float h)
+{
+    d[0] = w; d[1] = h; d[2] = 1.0f / w; d[3] = 1.0f / h;
+}
+
+/* runs chain c over orig (iw x ih) for a viewport vw x vh; returns its
+ * last target (*rw x *rh) or NULL. The render target is left changed. */
+static SDL_Texture *chain_run(Chain *c, SDL_Texture *orig, int iw, int ih, int vw, int vh, int *rw, int *rh)
+{
+    if (!c->p) chain_init();
+    if (c->ok < 0) return NULL;
+    if (!c->ok || c->orig != orig || c->in_w != iw || c->in_h != ih || c->vp_w != vw || c->vp_h != vh) {
+        bool ok = chain_make(c, orig, iw, ih, vw, vh);
+        if (!ok) { chain_free(c); c->ok = -1; fprintf(stderr, "chain %s: off\n", c->name); return NULL; }
+        c->ok = 1;
+    }
+    ChainUniforms u;
+    for (int i = 0; i < c->n; i++) {
+        const ChainPass *p = &c->p[i];
+        SDL_Texture *src = p->nsamplers ? chain_lookup(c, i, p->tex[0], orig) : (i ? c->out[i - 1] : orig);
+        if (!src) src = chain_dummy;
+        SDL_zero(u);
+        set4(u.SourceSize, i ? (float)c->w[i - 1] : (float)iw, i ? (float)c->h[i - 1] : (float)ih);
+        set4(u.OriginalSize, (float)iw, (float)ih);
+        set4(u.OutputSize, (float)c->w[i], (float)c->h[i]);
+        set4(u.FinalViewportSize, (float)vw, (float)vh);
+        u.FrameCount = c->frame;
+        u.FrameDirection = 1;
+        for (int k = 0; k < p->ntex && k < CHAIN_MAX_TEX; k++) {
+            SDL_Texture *t = chain_lookup(c, i, p->tex[k], orig);
+            float tw = 1, th = 1;
+            if (t) SDL_GetTextureSize(t, &tw, &th);
+            set4(u.TexSize[k], tw, th);
+        }
+        SDL_SetRenderTarget(lbSdlRenderer, c->out[i]);
+        SDL_SetGPURenderStateFragmentUniforms(c->st[i], 0, &u, sizeof u);
+        SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(src, p->linear ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+        SDL_SetGPURenderState(lbSdlRenderer, c->st[i]);
+        SDL_RenderTexture(lbSdlRenderer, src, NULL, NULL);
+        SDL_SetGPURenderState(lbSdlRenderer, NULL);
+    }
+    for (int i = 0; i < c->n; i++)
+        if (c->need_fb[i]) {
+            SDL_SetRenderTarget(lbSdlRenderer, c->fb[i]);
+            SDL_SetTextureScaleMode(c->out[i], SDL_SCALEMODE_NEAREST);
+            SDL_RenderTexture(lbSdlRenderer, c->out[i], NULL, NULL);
+        }
+    c->frame++;
+    *rw = c->w[c->n - 1];
+    *rh = c->h[c->n - 1];
+    return c->out[c->n - 1];
+}
+
+/* an output-size shader (CRT, CRT Pro, NTSC simple) over src into the target */
+static void apply_fx(int i, SDL_Texture *src, const SDL_FRect *area, float tw, float th, float lines)
+{
+    float u[8] = { area->x, area->y, area->w, area->h, tw, th, lines, 0 };
+    SDL_SetGPURenderStateFragmentUniforms(fx_state[i], 0, u, sizeof u);
+    SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(src, SDL_SCALEMODE_LINEAR);
+    bool ok1 = SDL_SetGPURenderState(lbSdlRenderer, fx_state[i]);
+    bool ok2 = ok1 && SDL_RenderTexture(lbSdlRenderer, src, NULL, NULL);
+    SDL_SetGPURenderState(lbSdlRenderer, NULL);
+    static int reported;
+    if (!ok2 && reported++ < 5) fprintf(stderr, "screen filter shader %d: draw failed (%d): %s\n", i, ok1, SDL_GetError());
+}
+
+static SDL_Texture *orig_tex, *ntsc_tex;
+static int orig_w, orig_h, ntsc_w, ntsc_h;
+
+static bool ensure_target(SDL_Texture **t, int *tw, int *th, int w, int h)
+{
+    if (*t && *tw == w && *th == h) return true;
+    if (*t) SDL_DestroyTexture(*t);
+    *t = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, w, h);
+    *tw = *t ? w : 0;
+    *th = *t ? h : 0;
+    return *t != NULL;
 }
 
 void (*lbParallelFor)(int items, void (*fn)(void *ctx, int item, int thread), void *ctx);
@@ -590,20 +860,6 @@ static void LbScreenPresent1(void)
         }
     }
     const TbScreenView *v = &lbScreenView;
-    /* the shader filters: the picture goes to fx_tex first */
-    int fx = lbScreenFilter >= 2 && lbScreenFilter <= 4 ? lbScreenFilter - 2 : -1;
-    SDL_Texture *fx_prev = NULL;
-    bool gpu_fx = fx >= 0 && fx_ready(fx);
-    if (gpu_fx) {
-        if (!fx_tex || fx_w != ow || fx_h != oh) {
-            if (fx_tex) SDL_DestroyTexture(fx_tex);
-            fx_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, ow, oh);
-            fx_w = fx_tex ? ow : 0;
-            fx_h = fx_tex ? oh : 0;
-        }
-        fx_prev = SDL_GetRenderTarget(lbSdlRenderer);
-        if (!fx_tex || !SDL_SetRenderTarget(lbSdlRenderer, fx_tex)) gpu_fx = false;
-    }
     float lw = (float)w, lh = (float)lb_sdl_logical_height(h);
     if (v->view_w > 0 && v->view_h > 0) { lw = v->view_w; lh = v->view_h; }
     float sc = SDL_min((float)ow / lw, (float)oh / lh);
@@ -613,7 +869,27 @@ static void LbScreenPresent1(void)
     SDL_FRect crop = { 0, 0, (float)w, (float)h };
     if (v->crop_w > 0 && v->crop_h > 0)
         crop = (SDL_FRect){ v->crop_x, v->crop_y, v->crop_w, v->crop_h };
-    bool epx = lbScreenFilter == 1 && area.w >= 1.99f * crop.w && area.h >= 1.99f * crop.h;
+    /* the screen filters. lowres: the picture (all layers) is drawn at the
+     * game's own size (one pixel per GUI pixel, `lines` high) into orig_tex,
+     * for the NTSC stage and CRT Guest; out_fx: an output-size shader (CRT,
+     * CRT Pro) at the end, over fx_tex */
+    int filt = lbScreenFilter >= 2 && !gpu_dev ? 0 : lbScreenFilter;
+    int ntsc = gpu_dev ? lbScreenNtsc : 0;
+    float lines = v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows > 0 ? v->gui_rows : lh;
+    SDL_Texture *fx_prev = SDL_GetRenderTarget(lbSdlRenderer);
+    SDL_FRect area_full = area;
+    bool out_fx = (filt == 2 || filt == 3) && fx_ready(filt - 2);
+    bool lowres = gpu_dev && (ntsc || filt == 4) && lines >= 1;
+    if (lowres) {
+        int w2 = (int)SDL_roundf(area.w * lines / area.h), h2 = (int)SDL_roundf(lines);
+        if (ensure_target(&orig_tex, &orig_w, &orig_h, w2, h2) && SDL_SetRenderTarget(lbSdlRenderer, orig_tex))
+            area = (SDL_FRect){ 0, 0, (float)w2, (float)h2 };
+        else
+            lowres = false;
+    }
+    if (!lowres && out_fx && !(ensure_target(&fx_tex, &fx_w, &fx_h, ow, oh) && SDL_SetRenderTarget(lbSdlRenderer, fx_tex)))
+        out_fx = false;
+    bool epx = lbScreenFilter == 1 && !lowres && area.w >= 1.99f * crop.w && area.h >= 1.99f * crop.h;
     uint32_t *eb = epx ? epx_buffer((size_t)w * h) : NULL;
     if (!eb) epx = false;
 
@@ -724,20 +1000,45 @@ static void LbScreenPresent1(void)
         }
     }
     /* the screen filter over the picture, before the cursor */
-    if (gpu_fx) {
-        float lines = v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows > 0 ? v->gui_rows : lh;
-        {
-            SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
-            float u[8] = { area.x, area.y, area.w, area.h, (float)ow, (float)oh, lines, 0 };
-            SDL_SetGPURenderStateFragmentUniforms(fx_state[fx], 0, u, sizeof u);
-            SDL_SetTextureBlendMode(fx_tex, SDL_BLENDMODE_NONE);
-            SDL_SetTextureScaleMode(fx_tex, SDL_SCALEMODE_LINEAR);
-            bool ok1 = SDL_SetGPURenderState(lbSdlRenderer, fx_state[fx]);
-            bool ok2 = ok1 && SDL_RenderTexture(lbSdlRenderer, fx_tex, NULL, NULL);
-            SDL_SetGPURenderState(lbSdlRenderer, NULL);
-            static int reported;
-            if (!ok2 && reported++ < 5) fprintf(stderr, "screen filter %d: draw failed (%d): %s\n", fx + 2, ok1, SDL_GetError());
+    if (lowres) {
+        area = area_full;
+        SDL_Texture *src = orig_tex;
+        int sw = orig_w, sh = orig_h;
+        if (ntsc == 1 && fx_ready(2) && ensure_target(&ntsc_tex, &ntsc_w, &ntsc_h, sw, sh)) {   /* NTSC simple */
+            SDL_SetRenderTarget(lbSdlRenderer, ntsc_tex);
+            SDL_FRect a0 = { 0, 0, (float)sw, (float)sh };
+            apply_fx(2, src, &a0, (float)sw, (float)sh, (float)sh);
+            src = ntsc_tex;
         }
+        Chain *c = filt == 4 ? (ntsc == 2 ? &chain_gn : &chain_g) : ntsc == 2 ? &chain_n : NULL;
+        bool at_size = false;
+        if (c) {
+            int rw, rh;
+            SDL_Texture *r = chain_run(c, src, sw, sh, (int)area_full.w, (int)area_full.h, &rw, &rh);
+            if (r) { src = r; sw = rw; sh = rh; at_size = filt == 4; }
+        }
+        SDL_FRect s_r = { 0, 0, (float)sw, (float)sh };
+        if (out_fx && ensure_target(&fx_tex, &fx_w, &fx_h, ow, oh)) {
+            SDL_SetRenderTarget(lbSdlRenderer, fx_tex);
+            SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
+            SDL_RenderClear(lbSdlRenderer);
+            draw_sharp(5, src, &s_r, &area_full, false);
+            SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
+            apply_fx(filt - 2, fx_tex, &area_full, (float)ow, (float)oh, lines);
+        } else {
+            SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
+            SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
+            SDL_RenderClear(lbSdlRenderer);
+            if (at_size) {
+                SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
+                SDL_SetTextureScaleMode(src, SDL_SCALEMODE_NEAREST);
+                SDL_RenderTexture(lbSdlRenderer, src, NULL, &area_full);
+            } else
+                draw_sharp(5, src, &s_r, &area_full, false);
+        }
+    } else if (out_fx) {
+        SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
+        apply_fx(filt - 2, fx_tex, &area, (float)ow, (float)oh, lines);
     }
     /* the cursor layer, at the pointer in the window */
     if (v->cursor && v->cursor_w > 0 && v->cursor_h > 0 && SDL_GetMouseFocus() == lbSdlWindow) {

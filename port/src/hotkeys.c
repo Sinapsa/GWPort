@@ -173,6 +173,15 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             show_notice("Filter: %s", filter_name(lbScreenFilter));
         }
         return 1;
+    case SDL_SCANCODE_KP_8:   /* the NTSC stage: off, simple, Guest (GPU renderer only) */
+        if (down && !repeat) {
+            if (LbScreenShaders()) {
+                lbScreenNtsc = (lbScreenNtsc + 1) % LB_SCREEN_NTSC;
+                show_notice("NTSC: %s", ntsc_name(lbScreenNtsc));
+            } else
+                show_notice("NTSC needs Direct3D 12");
+        }
+        return 1;
     case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
         if (down && !repeat) {
             char b[72];
@@ -279,4 +288,7 @@ void hotkeys_install(void)
     e = getenv("GWPORT_FILTER");   /* sharp | epx | crt | crtpro | ntsc */
     for (int i = 0; e && i < LB_SCREEN_FILTERS; i++)
         if (!_stricmp(e, filter_key(i))) lbScreenFilter = i;
+    e = getenv("GWPORT_NTSC");   /* off | simple | guest */
+    for (int i = 0; e && i < LB_SCREEN_NTSC; i++)
+        if (!_stricmp(e, ntsc_key(i))) lbScreenNtsc = i;
 }

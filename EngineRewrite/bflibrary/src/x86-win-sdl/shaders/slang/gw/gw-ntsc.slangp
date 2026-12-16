@@ -1,0 +1,33 @@
+# Gene Wars port: the NTSC passes of crt-guest-advanced-ntsc alone (the NTSC
+# option layered under any filter). Pass 0 stands in for its PrePass0.
+shaders = 5
+shader0 = ../crt/shaders/guest/advanced/stock.slang
+filter_linear0 = false
+scale_type0 = source
+scale0 = 1.0
+alias0 = PrePass0
+shader1 = ../crt/shaders/guest/advanced/ntsc/ntsc-pass1.slang
+alias1 = NPass1
+filter_linear1 = false
+scale_type_x1 = source
+scale_type_y1 = source
+scale_x1 = 4.0
+scale_y1 = 1.0
+float_framebuffer1 = true
+shader2 = ../crt/shaders/guest/advanced/ntsc/ntsc-pass2.slang
+filter_linear2 = true
+float_framebuffer2 = true
+scale_type2 = source
+scale_x2 = 0.50
+scale_y2 = 1.00
+shader3 = ../crt/shaders/guest/advanced/ntsc/ntsc-pass3.slang
+filter_linear3 = true
+scale_type3 = source
+scale_x3 = 1.0
+scale_y3 = 1.0
+shader4 = ../crt/shaders/guest/advanced/custom-fast-sharpen.slang
+filter_linear4 = true
+scale_type4 = source
+scale_x4 = 1.0
+scale_y4 = 1.0
+alias4 = NtscPass

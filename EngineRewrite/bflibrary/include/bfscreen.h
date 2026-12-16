@@ -278,9 +278,12 @@ void LbScreenPresentTween(const unsigned char *src);
 int LbScreenPointerToMsg(long *x, long *y);
 extern TbScreenView lbScreenView;
 /** The scaling filter: 0 sharp (bilinear between whole multiples), 1 EPX
- * (Scale2x first, when the output is at least 2x), 2 CRT, 3 CRT Pro, 4 NTSC
- * (pixel shaders on the GPU renderer; without it they show as Sharp). */
+ * (Scale2x first, when the output is at least 2x), 2 CRT, 3 CRT Pro, 4 CRT
+ * Guest (pixel shaders on the GPU renderer; without it they show as Sharp). */
 extern int lbScreenFilter;
+/** Port addition: the NTSC stage under the filter: 0 off, 1 simple, 2 Guest
+ * (the NTSC passes of crt-guest-advanced-ntsc); GPU renderer only */
+extern int lbScreenNtsc;
 #define LB_SCREEN_FILTERS 5
 /** Port addition: the renderer in use, for the log */
 extern char lbScreenRendererName[64];

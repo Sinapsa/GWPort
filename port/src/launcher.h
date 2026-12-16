@@ -24,7 +24,8 @@ typedef struct {
     int scroll;       /* SCROLL_*: map scroll speed (+ / - while playing) */
     int plants;       /* 1: plants spread more slowly on a full map (GWPORT_PLANT_BALANCE=0 when off) */
     int smooth;       /* in-between pictures and the glide while scrolling (0: GWPORT_PRESENT_FPS=0, GWPORT_GLIDE=0) */
-    int filter;       /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 NTSC (lbScreenFilter; Numpad 4 while playing) */
+    int filter;       /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 CRT Guest (lbScreenFilter; Numpad 4 while playing) */
+    int ntsc;         /* 0 off, 1 simple, 2 Guest (lbScreenNtsc; Numpad 8 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */
     int wasd;         /* W A S D scroll the map (GWPORT_WASD=1, hotkeys.c) */
     int controls;     /* 0 classic (v1.1's mouse buttons), 1 modern (GWPORT_CONTROLS=modern, input.c) */

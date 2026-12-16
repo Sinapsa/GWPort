@@ -40,7 +40,8 @@ static const char *const view_ini[3] = {"classic", "classicwide", "modern"};
 static const int speed_fps[3] = {30, 45, 60};
 static const char *const videos_ini[3] = {"all", "nointro", "none"};
 static const char *const scroll_ini[3] = {"slow", "medium", "fast"};
-static const char *const filter_ini[5] = {"sharp", "epx", "crt", "crtpro", "ntsc"};
+static const char *const filter_ini[5] = {"sharp", "epx", "crt", "crtpro", "guest"};
+static const char *const ntsc_ini[3] = {"off", "simple", "guest"};
 static const char *const panel_ini[2] = {"original", "fit"};
 static const char *const controls_ini[2] = {"classic", "modern"};
 
@@ -130,6 +131,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "smooth_scroll")) s->smooth = atoi(v) != 0;
         else if (!_stricmp(k, "plant_balance")) s->plants = atoi(v) != 0;
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 5, s->filter);
+        else if (!_stricmp(k, "ntsc")) s->ntsc = pick(v, ntsc_ini, 3, s->ntsc);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
         else if (!_stricmp(k, "wasd_scroll")) s->wasd = atoi(v) != 0;
@@ -167,8 +169,10 @@ static int save_settings(const GwSettings *s)
                "scroll_speed = %s\n"
                "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
                "smooth_scroll = %d\n"
-               "; screen filter: sharp, epx, crt, crtpro, ntsc (Numpad 4 changes it while playing)\n"
+               "; screen filter: sharp, epx, crt, crtpro, guest (Numpad 4 changes it while playing)\n"
                "filter = %s\n"
+               "; NTSC colour under the filter: off, simple, guest (Numpad 8 changes it while playing)\n"
+               "ntsc = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n"
                "; mouse on the map: classic (v1.1), modern (right click moves, left click on the ground deselects)\n"
@@ -178,7 +182,7 @@ static int save_settings(const GwSettings *s)
                "; 1 = plants spread more slowly as the map fills up (from 256 of the 512 plants); 0 = as v1.1\n"
                "plant_balance = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
-            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], panel_ini[s->panel],
+            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants);
     fclose(f);
     return 1;
@@ -206,6 +210,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_WATER_FX", layers ? "" : "0");
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
+    put_env("GWPORT_NTSC", ntsc_ini[s->ntsc]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "" : "0");
     put_env("GWPORT_GLIDE", s->smooth ? "" : "0");
@@ -785,7 +790,7 @@ static void draw_tip(void)
     wrap(cv.f_small, x + 14, y + 11, w - 28, 19, C_TEXT, ui.tip, -1e9f, 1e9f);
 }
 
-/* the shader filters (CRT, CRT Pro, NTSC) need Direct3D 12 (the game's GPU
+/* the shader filters (CRT, CRT Pro, CRT Guest, NTSC) need Direct3D 12 (the game's GPU
  * renderer, sscreen.cpp); without it they are greyed out */
 static int shaders_ok(void)
 {
@@ -832,15 +837,21 @@ static void draw_options(void)
     c = opt_row(L"VSync", L"On: each picture waits for the display's refresh, so a scrolling map does not tear. "
                 L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);
     if (c >= 0) { s->vsync = c; changed(); }
-    static const wchar_t *const filters[5] = {L"Sharp", L"EPX", L"CRT", L"CRT Pro", L"NTSC"};
+    static const wchar_t *const filters[5] = {L"Sharp", L"EPX", L"CRT", L"CRT Pro", L"CRT Guest"};
     c = opt_row(L"Filter", L"How the picture is shown. Sharp: square pixels with softened seams. EPX: rounds off "
                 L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
                 L"CRT: scanlines and a colour stripe. CRT Pro: a fuller picture tube: glowing scanlines that "
-                L"widen on bright colours, an aperture grille and a soft glow. NTSC: the colour of a composite "
-                L"TV signal, colours bleeding past edges. The last three run on the graphics card (Direct3D 12) "
-                L"and are greyed out without one. "
+                L"widen on bright colours, an aperture grille and a soft glow. CRT Guest: guest(r)'s "
+                L"crt-guest-advanced, the shader under the CyberLab presets (beam, mask, glow, bloom). "
+                L"The last three run on the graphics card (Direct3D 12) and are greyed out without one. "
                 L"Numpad 4 changes it while playing.", filters, 5, s->filter, shaders_ok() ? 0 : 0x1c);
     if (c >= 0) { s->filter = c; changed(); }
+    static const wchar_t *const ntscs[3] = {L"Off", L"Simple", L"Guest"};
+    c = opt_row(L"NTSC", L"The colour of a composite TV signal, under any filter: colours bleed past edges, fine "
+                L"detail shows rainbow fringes. Simple: a light version of it. Guest: the NTSC passes of "
+                L"crt-guest-advanced-ntsc (with CRT Guest, its whole NTSC chain). Graphics card (Direct3D 12) "
+                L"only. Numpad 8 changes it while playing.", ntscs, 3, s->ntsc, shaders_ok() ? 0 : 0x6);
+    if (c >= 0) { s->ntsc = c; changed(); }
     static const wchar_t *const panels[2] = {L"Original", L"Fit height"};
     c = opt_row(L"Panel", L"The side panel in Modern wide. Original: its size next to the map, with a strip of map "
                 L"below it. Fit height: enlarged to the screen's height (it covers a little more of the map).",
@@ -928,7 +939,8 @@ static void draw_help(void)
     static const wchar_t *const keys[][2] = {
         {L"Numpad 0", L"all water and GOOP effects on or off"},
         {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
-        {L"Numpad 4", L"filter: sharp, EPX, CRT, CRT Pro, NTSC"},
+        {L"Numpad 4", L"filter: sharp, EPX, CRT, CRT Pro, CRT Guest"},
+        {L"Numpad 8", L"NTSC colour: off, simple, Guest"},
         {L"Numpad 5", L"game speed: slow, normal, fast"},
         {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
         {L"Numpad 7", L"cheat mode (SALMONAXE) off"},
@@ -940,7 +952,7 @@ static void draw_help(void)
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"}};
     for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
-        float y = 108 + i * 30;
+        float y = 104 + i * 28;   /* 15 rows fit the card */
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
         text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);
