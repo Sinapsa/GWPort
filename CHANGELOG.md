@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.1, 2026-12-16)
+## v0.9 - Release (v0.9.0 - v0.9.2, 2026-12-16)
 - Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
 - README: how to put the music rips in GAME\MUSIC; they play in name order, so name them in the CD's order.
 
