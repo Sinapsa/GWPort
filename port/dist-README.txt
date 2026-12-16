@@ -47,10 +47,15 @@ the address field.
             203.0.113.7 or 203.0.113.7:5000), press Enter. The state shows
             CONNECTED and the host's game appears in the list: click it, then
             JOIN.
-  Over the internet the host must let the port in: on the router forward
-  TCP port 4545 (or the chosen one) to the host PC's local address, and
-  allow gwport.exe in the Windows firewall when it asks. Players join with
-  the host's public address (shown by any "what is my IP" web page).
+  Over the internet: when you host, GWPort asks the router to forward the
+  port to your PC (UPnP). If that works, the screen shows your internet
+  address next to NETWORK: give it to the other players. It shows NO UPNP
+  if the router did not answer or refused (UPnP off in the router's
+  settings); then forward TCP port 4545 (or the chosen one) to your PC by
+  hand in the router. CGNAT means your provider shares one internet address
+  among customers: others cannot reach you, join their game instead. Allow
+  gwport.exe in the Windows firewall when it asks. The forwarding is
+  removed when you quit.
   Two games on one PC: the second one cannot host on the same port and joins
   the first one by itself.
 If a player stops answering, the game pauses with "Waiting for ..."; it goes

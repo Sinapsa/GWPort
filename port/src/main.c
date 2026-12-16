@@ -54,6 +54,8 @@ void gw_fatal(const char *fmt, ...)
 
 void gw_exit(int code)
 {
+    void upnp_shutdown(void);
+    upnp_shutdown();   /* the router forwarding of network play */
     gw_log("game exited with code %d", code);
     gw_log("  cd path '%s' hd path '%s' flag1765b=%d",
            (char *)le_ptr(&img, 3, 0x174b1), (char *)le_ptr(&img, 3, 0x17531), *(uint8_t *)le_ptr(&img, 3, 0x1765b));

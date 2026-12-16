@@ -53,6 +53,10 @@
 #include "trap.h"
 #include "er.h"
 #include "hook.h"
+
+void upnp_forward(int port);
+int upnp_state(void);
+const char *upnp_public_ip(void);
 #include <SDL3/SDL.h>
 
 #define NET_INT      0x7a        /* the interrupt IPX drivers used */
@@ -504,7 +508,7 @@ static const char *mp_field(void)
 
 static void stop_tcp(void)
 {
-    if (lsock != INVALID_SOCKET) { closesocket(lsock); lsock = INVALID_SOCKET; }
+    if (lsock != INVALID_SOCKET) { closesocket(lsock); lsock = INVALID_SOCKET; upnp_forward(0); }
     for (int i = 0; i < MAX_CONN; i++) close_conn(&conns[i], "the address changed");
     if (pend != INVALID_SOCKET) { closesocket(pend); pend = INVALID_SOCKET; }
     no_answer_logged = 0;
@@ -579,7 +583,11 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     if (network) {
         static char st[40], pt[24];
         snprintf(pt, sizeof pt, "PORT %d", port);
-        snprintf(st, sizeof st, "%s", is_host ? (lsock != INVALID_SOCKET ? "HOSTING" : "HOST")
+        /* hosting: the UPnP state; the router's internet address once the port is open */
+        static const char *const ust[] = {"HOSTING", "OPENING PORT", "", "NO UPNP", "NO UPNP", "CGNAT"};
+        int u = upnp_state();
+        const char *hs = lsock == INVALID_SOCKET ? "HOST" : u == 2 ? (upnp_public_ip()[0] ? upnp_public_ip() : "PORT OPEN") : ust[u >= 0 && u <= 5 ? u : 0];
+        snprintf(st, sizeof st, "%s", is_host ? hs
                                     : conns[0].s != INVALID_SOCKET ? "CONNECTED" : no_answer_logged ? "NO ANSWER" : "CONNECTING");
         mp_text(st, 0x13d, 0x92);
         mp_text(pt, 0xcd, 0xb4);
@@ -619,6 +627,7 @@ static void start_tcp(void)
         }
         nonblock(lsock);
         NLOG("hosting on TCP port %d", port);
+        upnp_forward(port);   /* the router forwards the port (upnp.c) */
     } else
         try_connect();
 }
