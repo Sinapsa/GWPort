@@ -70,5 +70,4 @@ void hooks_install(void)
     er_hooks_install();
     movie_hooks_install();
     gamefix_install();
-    { void techlevel_install(void); techlevel_install(); }
 }
