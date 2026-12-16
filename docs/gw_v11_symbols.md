@@ -453,6 +453,29 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 | 0x6c280–0x6c450 | code | in-game terrain tile blit setup | — | guessed | Per 32-px tile: compares col*32 + view_x with GraphicsScreenWidth. Background-buffer address = b_screen + y*640 + x (640 pitch hard-coded). Calls setup_vecs from 0x6c2cc / 0x6c38d / 0x6c43c. The display object has +0x08/+0x0a = view x/y and +0x33/+0x35 = view w/h. |
 | 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
 
+## Network (Bullfrog dos_net library; the port's driver: `port/src/net.c`)
+
+The "IPX" service talks to an external real-mode driver through a shared command block, not to IPX itself. The port is that driver, over TCP. symbols_v11.csv's addresses for these library functions are wrong; the ones below are from the code.
+
+| Offset | Obj | Name | Type | Status | Notes |
+|---|---|---|---|---|---|
+| 0x8418e | code | command line `-i:N` | inline | verified | Lowercase only, the number from 2 characters after the letter (atoi 0x9b0f6). Calls LbNetworkSetupIPXAddress(N); 0 gives "NETWORK INITIALIZATION ERROR" (data 0xe420) and exit. Sets runFlags 0x17660 bit 2 (network mode). `-n` is not an option (usage, exit). |
+| 0x9bc94 | code | `LbNetworkSetupIPXAddress(addr)` | wc | verified | Clears the service record 0x9f654 (12 bytes) and stores addr at 0xa2490. |
+| 0xa2490 | data | the driver block pointer | u8* | verified | Linear address of the driver's command block. +0 interrupt, +2 function, +4 length, +8 socket, +0x0a session active (2 = playing), +0x0b list count, +0x0c/+0x0d player numbers, +0x0e/+0x12 destination network/node, +0x2a/+0x2e own network/node (the driver's), +0x46+i slot i full, +0x64 send buffer, +0x64 + i*0x21c receive slot i, +0x280 address list (14 bytes each). Functions: 1 poll, 2/4 send to one, 3 broadcast, 5/0x0b send to the list, 8 open socket, 9 close. Called by DPMI 0300h (helpers 0xabb1b, 0xabb43) with the interrupt from +0. |
+| 0x9f654 | data | `NetworkServicePtr` (TbNetworkService copy) | 12 bytes | verified | +6 (0x9f65a) the type: 1 IPX (the block), 2..5 serial / modem on COM1..4 (record +0x10a8 the port), 6 another driver (0xafea0..). The LbNetwork* functions switch on it. |
+| 0x9b4d8 | code | `LbNetworkServiceStart(service)` | wc | verified | IPX: socket = 0x4545 + service flags (+0x0a), at most 0x4fff, byte-swapped; driver function 8 (0xada6c). |
+| 0x9b6a8 | code | `LbNetworkReset` (service stop) | wc | verified | IPX: driver function 9 with the socket at +8 (0xadae8), then 40 polls; the type goes back to 0. |
+| 0xacb20 | code | the driver call (`CallIPX(fn)`) | wc | verified | Writes fn at +2 and calls the interrupt with empty registers. Most callers inline the same sequence. |
+| 0xacc44 | code | `ipx_create_session(name, ..)` | wc | verified | Polls 300 ms for a session of the same name (the slots, game id 0xa2496 at packet +2, name at +4), then sets up the header 0xa2494 ("BU", game id, name, node +0x1c, network +0x22, type +0x2a) and the player list 0xa24c1 (8 x 0x1c: network, node, name +0x0a, used +0x1a); count 0xa25a1, own number 0xa24bf. |
+| 0xacee8 | code | `ipx_join_session` | wc | verified | Packets of type 2 (function 2) to the host until it answers. |
+| 0xad470 | code | `ipx_session_list` | wc | verified | Collects type-1 packets (the host's session announcements, 0x10f bytes) from the slots. |
+| 0xad680 | code | `ipx_update` | wc | verified | The host broadcasts its session (function 3, 0x10f bytes) every 100 ms while the session is open. |
+| 0xad990 | code | send to one address | wc | verified | eax data, edx length, ebx node, ecx network; function 2. |
+| 0xae3ac / 0xae544 | code | send to every other player | wc | verified | Header + data, the list at +0x280 (skips the own number); functions 5 / 0x0b (0x0b adds a per-player value from 0xa29d8). |
+| 0x62b18 / 0x64550 | code | network-mode tests (runFlags bit 2) | inline | verified | The only users of the bit: the Multiplay screen's default connection (0 network) and SetService. |
+| 0x64540 | code | `IFCCustom::SetService(this, kind)` | wc | verified | IFCCustom (0x858e9) +0x3f9 kind: 0 network (only in network mode, else 1), 1 serial, 2 modem; service type +0x429 = 1 or COM port (+0x3fe) + 1. |
+| 0x63798 | code | the connection button's step (`jge` after `cmp $2`) | inline | patched | Steps 0 → 1 → 2 → 0. Port `net.c` makes it a `jmp`: always 0, NETWORK (modem and serial off). |
+
 ## Strings / misc data
 
 | Offset | Obj | Name | Notes |

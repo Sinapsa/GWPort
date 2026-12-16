@@ -681,6 +681,7 @@ static void help(void)
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
     out("ai on|off (the computer players' planning) | drag X1 Y1 X2 Y2 (a left-button box) | species (the numbers spawn takes)");
     out("group creature I J .. spec K .. | group clear (a box group without the box)");
+    out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
@@ -935,6 +936,11 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "ai")) {
         if (n >= 2 && !ai_set(_stricmp(a[1], "off") != 0)) { out("ai: the call is not where v1.1 has it"); return; }
         out("ai: computer players %s", ai_state() ? "on" : "off (they make no new plans)");
+    } else if (!_stricmp(a[0], "net")) {   /* net [log on|off]: network play (net.c) */
+        void net_status(void (*o)(const char *, ...));
+        void net_log(int on);
+        if (n >= 3 && !_stricmp(a[1], "log")) net_log(_stricmp(a[2], "off") != 0);
+        net_status(out);
     } else if (!_stricmp(a[0], "cheat")) {   /* no argument: show the state */
         if (n >= 2 && !_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
         else if (n >= 2) D8(RUN_FLAGS_1) &= (uint8_t)~0x10;

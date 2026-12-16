@@ -121,6 +121,10 @@ static void setup_runtime(int argc, char **argv)
         strncat(cmdline, " ", sizeof(cmdline) - strlen(cmdline) - 1);
         strncat(cmdline, argv[i], sizeof(cmdline) - strlen(cmdline) - 1);
     }
+    {
+        void net_init(char *cmd, size_t cmdsize);
+        net_init(cmdline, sizeof(cmdline));   /* GWPORT_NET: adds -i:<driver block> */
+    }
     D32(GW_DATA_LpPgmName) = (uint32_t)(uintptr_t)pgm;
     D32(GW_DATA_LpCmdLine) = (uint32_t)(uintptr_t)cmdline;
     D32(GW_DATA_Envptr) = (uint32_t)(uintptr_t)GetEnvironmentStringsA();
@@ -171,7 +175,8 @@ int main(int argc, char **argv)
     if (!CreateDirectoryA("SAVE", NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
         gw_log("cannot create the SAVE folder (error %lu)", GetLastError());
 
-    logf = fopen("gwport.log", "w");
+    /* GWPORT_LOG: another log file name (a second instance on this PC, for network tests) */
+    logf = fopen(getenv("GWPORT_LOG") && *getenv("GWPORT_LOG") ? getenv("GWPORT_LOG") : "gwport.log", "w");
     gw_log("gwport %s", GWPORT_VERSION);
     if (GetFileAttributesA("GW.EXE") == INVALID_FILE_ATTRIBUTES)
         gw_fatal("GW.EXE not found.\n\nInstall this port into your Gene Wars folder, or start it with --game-dir <folder>.");

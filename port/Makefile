@@ -35,7 +35,7 @@ CFLAGS   := $(filter-out -g,$(CFLAGS))
 CXXFLAGS := $(filter-out -g,$(CXXFLAGS))
 LDFLAGS  := $(filter-out -g,$(LDFLAGS)) -mwindows -s
 endif
-LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm -lgdi32 -lole32 -luuid -lshell32
+LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm -lgdi32 -lole32 -luuid -lshell32 -lws2_32
 
 # EngineRewrite sources that hold rewritten functions (the symbol file says
 # which functions each one replaces)

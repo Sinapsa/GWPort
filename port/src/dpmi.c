@@ -10,8 +10,12 @@
  * segment registers are in the raw RMI block (es at +0x22, ds at +0x24).
  * Returns 1 if emulated. Pointer-taking real-mode calls are added as the
  * game turns out to need them. */
+int net_driver_call(int num);
+
 static int rm_int(int num, CONTEXT *r, uint8_t *rmi)
 {
+    if (net_driver_call(num))   /* net.c: the network driver's interrupt */
+        return 1;
     if (num == 0x21 && AX(r) == 0x6300)   /* DBCS lead-byte table: none */
         return 0;
     return 0;
