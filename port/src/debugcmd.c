@@ -519,6 +519,15 @@ static void cmd_list(void)
  * rows), +9 + mode picked row, +0xc + i item, +0x2c + i disabled, +0x4c
  * count, +0x4e slide position, +0x50 bit 0 placement armed; the list
  * gadget's flags (0x69f0) bit 0 = locked (busy specialist) */
+/* a building family's name: the title of its first help topic (data
+ * 0x4a7c + 3 * family; topic k's title is the pointer at 0x15148 + 8 (k - 1)) */
+static const char *family_name(int fam)
+{
+    if (fam < 0 || fam > 13) return "?";
+    int topic = D8(0x4a7c + 3 * (uint32_t)fam);
+    uint32_t p = topic ? D32(0x15148 + 8 * (uint32_t)(topic - 1)) : 0;
+    return p ? (const char *)(uintptr_t)p : "?";
+}
 static void cmd_panel(void)
 {
     if (!in_level()) { out("panel: not in a level"); return; }
@@ -529,7 +538,7 @@ static void cmd_panel(void)
         mode, cnt, mode >= 0 && mode < 3 ? l[6 + mode] : -1, mode >= 0 && mode < 3 ? (int8_t)l[9 + mode] : -1,
         l[0x50] & 1, D8(0x69f0) & 1, (int8_t)l[0x4e], (int8_t)l[0x4f], pls ? "set" : "none");
     for (int i = 0; i < cnt && i < 32; i++)
-        out("  row %d: item %d %s%s", i, l[0xc + i], mode == 0 ? txt(TXT_BUILDING, l[0xc + i], 42) : "",
+        out("  row %d: item %d %s%s", i, l[0xc + i], mode == 0 ? family_name(l[0xc + i]) : "",
             l[0x2c + i] ? " (disabled)" : "");
 }
 

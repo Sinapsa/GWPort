@@ -4,32 +4,31 @@
  * side panel, a letter picks a building from that list, as a click on its
  * row would: the list scrolls so the row is in view, the building's help
  * text and sound come, and placement is armed (the building follows the
- * pointer). A key stands for a group of buildings (the list shows each at
- * the level it has reached, e.g. Third Stage Distributor for F); pressing
- * it again goes on to the next building of the group in the list.
+ * pointer). An engineer builds only the first stage of each building; the
+ * later stages are upgrades of a building that stands (an action on it),
+ * so they have no keys.
  *
- *   E Extractor               F Distributors (1st / 2nd / 3rd stage)
- *   P Photon Processor, Spectral Sponge, EM Trap
- *   G Genepod, Gene Machine, Gene Lab
- *   R Recycling Plant, Recyclotron, Goop Factory
- *   V GOOP Vat                U Pulper, Pulveriser, Mass Pulveriser
- *   L Landing Pad             H Tech Facility
- *   C Ethereal Detector, Scope, Observatory
- *   O Rotator, Wind Processor, Atmospheric Generator
- *   B Fusion Battery, Fusion Generator
- *   I Shield Generator, Sanctuary Generator, Denial Dome
- *   N Stunner, Zap, Blaster Turret
+ *   E Extractor               F First Stage Distributor
+ *   X Photon Processor        G Gene Pod
+ *   R Recycling Plant         V GOOP Vat
+ *   U Pulper                  L Landing Pad
+ *   H Tech Facility           C Ethereal Detector
+ *   O Rotator                 B Fusion Battery
+ *   I Shield Generator        N Stunner Turret
  *
- * W A S D are left to the scrolling. While the v1.1 cheat mode (SALMONAXE)
- * is on, the letters are its keys and do nothing here. Not with Ctrl or Alt.
+ * P stays the game's pause key, W A S D the scrolling. While the v1.1 cheat
+ * mode (SALMONAXE) is on, the letters are its keys and do nothing here.
+ * Not with Ctrl or Alt.
  *
  * The side panel's order list is data 0x8595f (gw_v11_symbols.md): +0
  * PlSpec, +4 mode (0 buildings), +6 + mode the first row shown (4 rows),
- * +9 + mode the picked row, +0xc + i the building type, +0x2c + i disabled,
- * +0x4c count, +0x4e slide (10 = open). Its gadget handler 0xfd40 (eax =
- * list, edx = event) takes event 0x15 as a click on the row under the
- * pointer y (data 0x9f4a4, GUI rows: (y - 216) / 32 + first row); the key
- * sets that y for the call and puts it back, so the pointer does not move. */
+ * +9 + mode the picked row, +0xc + i the row's building family (0..13, the
+ * help topics of its three stages at data 0x4a7c + 3 * family), +0x2c + i
+ * disabled, +0x4c count, +0x4e slide (10 = open). Its gadget handler
+ * 0xfd40 (eax = list, edx = event) takes event 0x15 as a click on the row
+ * under the pointer y (data 0x9f4a4, GUI rows: (y - 216) / 32 + first
+ * row); the key sets that y for the call and puts it back, so the pointer
+ * does not move. */
 #include <stdint.h>
 #include <SDL3/SDL.h>
 
@@ -51,32 +50,19 @@
 #define ROW_H         32
 #define ROWS_SHOWN    4
 
-static const struct { SDL_Scancode sc; uint8_t types[4]; } keys[] = {
-    {SDL_SCANCODE_E, {33, 0xff}},
-    {SDL_SCANCODE_F, {9, 10, 11, 0xff}},
-    {SDL_SCANCODE_P, {18, 19, 20, 0xff}},
-    {SDL_SCANCODE_G, {0, 1, 2, 0xff}},
-    {SDL_SCANCODE_R, {12, 13, 14, 0xff}},
-    {SDL_SCANCODE_V, {39, 0xff}},
-    {SDL_SCANCODE_U, {6, 7, 8, 0xff}},
-    {SDL_SCANCODE_L, {15, 0xff}},
-    {SDL_SCANCODE_H, {30, 0xff}},
-    {SDL_SCANCODE_C, {21, 22, 23, 0xff}},
-    {SDL_SCANCODE_O, {24, 25, 26, 0xff}},
-    {SDL_SCANCODE_B, {27, 28, 0xff}},
-    {SDL_SCANCODE_I, {36, 37, 38, 0xff}},
-    {SDL_SCANCODE_N, {3, 4, 5, 0xff}},
+/* building families (the list's items): 0 Gene Pod, 1 Stunner Turret,
+ * 2 Pulper, 3 First Stage Distributor, 4 Recycling Plant, 5 Landing Pad,
+ * 6 Photon Processor, 7 Ethereal Detector, 8 Rotator, 9 Fusion Battery,
+ * 10 Tech Facility, 11 Extractor, 12 Shield Generator, 13 GOOP Vat */
+static const struct { SDL_Scancode sc; uint8_t family; } keys[] = {
+    {SDL_SCANCODE_E, 11}, {SDL_SCANCODE_F, 3},  {SDL_SCANCODE_X, 6},  {SDL_SCANCODE_G, 0},
+    {SDL_SCANCODE_R, 4},  {SDL_SCANCODE_V, 13}, {SDL_SCANCODE_U, 2},  {SDL_SCANCODE_L, 5},
+    {SDL_SCANCODE_H, 10}, {SDL_SCANCODE_C, 7},  {SDL_SCANCODE_O, 8},  {SDL_SCANCODE_B, 9},
+    {SDL_SCANCODE_I, 12}, {SDL_SCANCODE_N, 1},
 };
 #define NKEYS ((int)(sizeof keys / sizeof keys[0]))
 
 static int pending = -1;   /* the key's index, run at the next poll */
-
-static int in_group(int k, int type)
-{
-    for (int j = 0; j < 4 && keys[k].types[j] != 0xff; j++)
-        if (keys[k].types[j] == type) return 1;
-    return 0;
-}
 
 /* the engineer's building list is open and takes clicks */
 static uint8_t *open_list(void)
@@ -115,18 +101,10 @@ void buildkeys_poll(void)
     if (k < 0) return;
     uint8_t *l = open_list();
     if (!l) return;
-    int cnt = l[0x4c], picked = (int8_t)l[9];
-    /* the next row of the group after the picked one (wrapping), an
-     * enabled one first; a disabled one gets the game's refusal sound */
-    int row = -1, first_any = -1;
-    for (int n = 1; n <= cnt; n++) {
-        int i = ((picked >= 0 && in_group(k, l[0xc + picked]) ? picked : -1) + n + cnt) % cnt;
-        if (!in_group(k, l[0xc + i])) continue;
-        if (first_any < 0) first_any = i;
-        if (!l[0x2c + i]) { row = i; break; }
-    }
-    if (row < 0) row = first_any;
-    if (row < 0) return;   /* not in this engineer's list */
+    int cnt = l[0x4c], row = -1;
+    for (int i = 0; i < cnt; i++)
+        if (l[0xc + i] == keys[k].family) { row = i; break; }
+    if (row < 0) return;   /* not (yet) in this engineer's list */
     int top = l[6];
     if (row < top) top = row;
     if (row >= top + ROWS_SHOWN) top = row - ROWS_SHOWN + 1;

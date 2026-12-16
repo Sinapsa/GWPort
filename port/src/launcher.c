@@ -903,13 +903,15 @@ static void draw_help(void)
         {L"Numpad 4", L"filter: sharp or EPX"},
         {L"Numpad 5", L"game speed: slow, normal, fast"},
         {L"Numpad 6 (hold)", L"turbo: up to 4 times the game speed"},
+        {L"Numpad 7", L"cheat mode (SALMONAXE) off"},
         {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
         {L"W A S D", L"scroll the map (option; not in the cheat mode)"},
+        {L"Letters", L"engineer's buildings: E F X G R V U L H C O B I N"},
         {L"Mouse wheel", L"zoom the map (Modern wide)"},
         {L"Alt + Enter", L"fullscreen or window"},
         {L"Scroll Lock", L"free or catch the mouse"}};
     for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) {
-        float y = 112 + i * 40;
+        float y = 110 + i * 33;
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
         text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);

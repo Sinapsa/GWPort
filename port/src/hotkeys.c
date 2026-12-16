@@ -12,6 +12,9 @@
  *                 (the frame cap, lbFrameRateLimit: one turn per frame)
  *   Numpad 6      turbo while held: 4 x the game speed (up to 240 turns a
  *                 second; pictures still at most at the display's rate)
+ *   Numpad 7      the v1.1 cheat mode (SALMONAXE) off: v1.1 has no way back
+ *                 (0x54cb0 stops reading keys once it is on, and typing it
+ *                 again would run the cheat keys). Also ends --debug's.
  *   Numpad + / -  scroll speed in a level: Slow / Medium / Fast (ER
  *                 MapDisplay::ScrollHandler, map_scroll_speed)
  *   W A S D       scroll the map in a level, like the arrow keys (launcher
@@ -175,6 +178,14 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
             char b[72];
             fx_toggle_group(sc - SDL_SCANCODE_KP_1, b, sizeof b);
             show_notice("%s", b);
+        }
+        return 1;
+    case SDL_SCANCODE_KP_7:
+        if (down) {
+            int was = D8(RUN_FLAGS_1) & CHEAT_BIT;
+            D8(RUN_FLAGS_1) &= (uint8_t)~CHEAT_BIT;
+            debug_mode = 0;
+            show_notice(was ? "Cheat mode off" : "Cheat mode is not on");
         }
         return 1;
     case SDL_SCANCODE_KP_0:

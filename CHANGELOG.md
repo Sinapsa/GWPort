@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.74, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.76, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -32,7 +32,8 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - For testing: debug commands (a script in GWPORT_CMDS, or a gwcmd.txt file in the game folder) save and load a slot without the menu, list everything in the level (every player's specialists with their number keys and panel places, creatures, plants and buildings by name), change bars and seeds, spawn creatures and plants, select, centre, scroll, zoom and click on map tiles or the panel. The game logs its settings at start and each screen change with its time.
 - For testing: `kill` removes a specialist, creature, plant or building (or all of a kind, or one player's), and `clear` empties the level; each dies the game's own way (corpses, falling plants, exploding buildings). `gridwatch`, `gridspy` and `turbo` watch the map's heights and the code writing them.
 - Options → Smooth scrolling (on by default): turn off the in-between pictures, so the map moves in whole steps as in the original.
-- Building shortcuts: with an engineer selected, E F P G R V U L H C O B I N pick a building from his list (the list scrolls to it), ready to place. Keys with several buildings (N turrets, G gene buildings, ...) go to the next one when pressed again.
+- Building shortcuts: with an engineer selected, a letter picks a building from his list (the list scrolls to it), ready to place: E Extractor, F First Stage Distributor, X Photon Processor, G Gene Pod, R Recycling Plant, V GOOP Vat, U Pulper, L Landing Pad, H Tech Facility, C Ethereal Detector, O Rotator, B Fusion Battery, I Shield Generator, N Stunner Turret. Only the first stages: the later ones are upgrades. P stays the pause key. They are listed on the launcher's Help page.
+- Numpad 7 turns the cheat mode (SALMONAXE) off.
 - Fixed: tooltips next to the side panel were cut in two when the map was zoomed.
 - Fixed: at 0.5x zoom, about half of the plants could be missing, and appeared or disappeared as the map scrolled.
 - Fixed: pressing a specialist's number twice did not centre him on the screen in wide mode.
@@ -69,6 +70,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Fixed: at Slow speed (30 turns) with vsync, scrolling stuttered: the in-between pictures were timed by the clock and drifted against the display, so some were skipped. The display's refreshes now pace them.
 - Fixed: the water effects could cost a frame at 0.5x zoom. A new animation step is now drawn over two pictures (every second row each), and unchanged parts of the last picture are reused in small pieces.
 - Fixed: the game speed changed the scroll speed (Slow scrolled at half the speed of Fast). Each scroll speed is now the same at every game speed and under the turbo key.
+- Fixed: the building shortcuts picked the wrong buildings (v0.8.74 read the list as building types; it holds building families).
 - Fixed (original game): a botanist planting a zone could not be given another plant; the click on the ground cancelled his work instead. Now picking a different plant and clicking the ground starts the new zone.
 
 ## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)
