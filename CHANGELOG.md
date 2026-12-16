@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.78, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.79, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -73,6 +73,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Fixed: the water effects could cost a frame at 0.5x zoom. A new animation step is now drawn over two pictures (every second row each), and unchanged parts of the last picture are reused in small pieces.
 - Fixed: the game speed changed the scroll speed (Slow scrolled at half the speed of Fast). Each scroll speed is now the same at every game speed and under the turbo key.
 - Fixed: the building shortcuts picked the wrong buildings (v0.8.74 read the list as building types; it holds building families).
+- Fixed: the cheat mode's S raised the level past the campaign's 25 (mission screen and in a level). The game then showed "Planet Invalid" with wrong colours, the lose text and broken terrain, and could not go on. It now stops at level 25 (and Shift+S at level 1).
 - Fixed (original game): a botanist planting a zone could not be given another plant; the click on the ground cancelled his work instead. Now picking a different plant and clicking the ground starts the new zone.
 
 ## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)

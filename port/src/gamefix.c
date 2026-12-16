@@ -131,6 +131,15 @@ uint32_t gamefix_list_busy(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
  * open on a busy botanist, a click on his own (flashing) plant does
  * nothing, as when the list was locked (leaves by 0x10204). */
 uint32_t gf_ownrow_back, gf_ownrow_skip;
+uint32_t gf_level_byte, gf_level_back, gf_techup_back;   /* hookthunk.S level thunks */
+
+/* an `incb/decb disp32(%eax)` (fe 80 / fe 88) at code offset off */
+static void check_incdec(uint32_t off, uint8_t modrm, uint32_t disp)
+{
+    const uint8_t *c = (const uint8_t *)(uintptr_t)(g_code_base + off);
+    if (c[0] != 0xfe || c[1] != modrm || *(const uint32_t *)(c + 2) != disp)
+        gw_fatal("gamefix: code at 0x%x differs - wrong GW.EXE version?", (unsigned)off);
+}
 int gamefix_own_row(uint32_t list);
 int gamefix_own_row(uint32_t list)
 {
@@ -210,4 +219,18 @@ void gamefix_install(void)
     extern char wct_gamefix_topo_update[];
     static const uint8_t tu[] = {0x53, 0x51, 0x52, 0x83, 0xec, 0x04};   /* push ebx, ecx, edx; sub $4, esp */
     orig_topo_update = hook_wrap(0x53b60, wct_gamefix_topo_update, sizeof tu, tu, sizeof tu);
+
+    /* the level byte (player +0x6e7) past the campaign's 25 levels: no
+     * LEVELS\hdrco header ("Planet Invalid"), no data\levscr06, wrong
+     * terrain. The cheat raised it without a limit. */
+    extern char gf_levup_thunk[], gf_levdown_thunk[], gf_techup_thunk[];
+    gf_level_byte = g_data_base + 0x18123;
+    gf_level_back = g_code_base + 0x7a7a;
+    gf_techup_back = g_code_base + 0x66c32;
+    check_incdec(0x7a74, 0x80, gf_level_byte);
+    check_incdec(0x7a5f, 0x88, gf_level_byte);
+    check_incdec(0x66c2c, 0x80, 0x6e7);
+    hook_jump(0x7a74, gf_levup_thunk, NULL, 0);
+    hook_jump(0x7a5f, gf_levdown_thunk, NULL, 0);
+    hook_jump(0x66c2c, gf_techup_thunk, NULL, 0);
 }

@@ -441,3 +441,31 @@ _gf_ownrow_thunk:
         mov     $0xffffffff, %eax
         jmp     *_gf_ownrow_back
 1:      jmp     *_gf_ownrow_skip
+
+/* gamefix.c: the level byte (player +0x6e7, eax = the player's offset from
+ * the first player, or the player) stays in the campaign's 0..24: the
+ * cheat's S on the mission screen (0x7a74 incb, 0x7a5f decb, both on to
+ * 0x7a7a) and the in-level raise packet (0x66c2c incb 0x6e7(%eax), on to
+ * 0x66c32). */
+        .globl  _gf_levup_thunk, _gf_levdown_thunk, _gf_techup_thunk
+_gf_levup_thunk:
+        push    %edx
+        mov     _gf_level_byte, %edx
+        cmpb    $24, (%edx,%eax)
+        jge     1f
+        incb    (%edx,%eax)
+1:      pop     %edx
+        jmp     *_gf_level_back
+_gf_levdown_thunk:
+        push    %edx
+        mov     _gf_level_byte, %edx
+        cmpb    $0, (%edx,%eax)
+        jle     1f
+        decb    (%edx,%eax)
+1:      pop     %edx
+        jmp     *_gf_level_back
+_gf_techup_thunk:
+        cmpb    $24, 0x6e7(%eax)
+        jge     1f
+        incb    0x6e7(%eax)
+1:      jmp     *_gf_techup_back
