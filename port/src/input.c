@@ -430,11 +430,17 @@ static void mouse_button_raw(int button, unsigned char pressed)
  *   left drag            -> left  (box selection, from where it started)
  *   left click on ground -> right (deselect)
  *   right on ground      -> left  (move)
- *   right on a thing     -> right (its order)
- *   placing a building (MapDisplay flags bit 0x40): left places as in v1.1;
- *   right cancels the building only (buildkeys.c: the list's own unpick,
- *   the engineer stays selected; v1.1's right deselects him), and a right
- *   click on the ground within REPEAT_MS of that deselects.
+ *   right on a thing     -> left  when it is an order on that thing: the
+ *                           specialist's map action under the pointer
+ *                           (0x85aa4 > 0: attack 8, study 9, ...), or a
+ *                           creature selected and the thing another
+ *                           player's (attack); else right
+ *   a row armed in the specialist's panel list (a building, a plant zone,
+ *   a ranger order; buildkeys.c) or a building being placed (MapDisplay
+ *   flags bit 0x40): left places it as in v1.1; right unpicks the row only
+ *   (the list's own unpick, the specialist stays selected; v1.1's right
+ *   deselects him), and a right click on the ground within REPEAT_MS of
+ *   that deselects.
  * A press decides what its release sends. A left press on ground waits:
  * moved more than DRAG_PX it becomes v1.1's left press where it started
  * (a box), released before that it is a right click. */
@@ -445,10 +451,17 @@ static void mouse_button_raw(int button, unsigned char pressed)
 #define MD_FLAGS       0x6cd8c   /* MapDisplay +0x1c: bit 0x40 while a building is being placed */
 #define MD_HOVER       0x6cd88   /* MapDisplay +0x18: the thing under the pointer (DrawMapSprites
                                     copies it there from +0x37, which PutThingInBucket fills) */
+#define MAP_ACTION     0x85aa4   /* s8: the map action under the pointer for the selected
+                                    specialist (6 plant zone, 8 attack, 9 study, 10 ranger
+                                    order; -1 none); not reset when he is deselected */
+#define SELECTED_THING 0x17434   /* Thing *: +6 kind (1 creature, 3 specialist, 4 building), +24 owner */
+#define LOCAL_PLAYER   0x17431
+#define GROUP_COUNT    0x85e1a   /* u16: things in the box group (GroupSelect +0x264) */
 #define DRAG_PX 4
 #define REPEAT_MS 1500
 
 int buildkeys_cancel(void);
+int buildkeys_armed(void);
 static Uint64 cancelled_at;              /* a right click unpicked a building */
 
 static int modern = -1;
@@ -465,6 +478,28 @@ static int modern_on_map(void)
     }
     return modern && D32(CUR_IFC) == g_data_base + IFC_LEVEL && !D32(PEND_IFC)
         && (int16_t)D16(GADGET_HIT) == 5;
+}
+
+/* a right click on the hovered thing is an order (v1.1's left on it): for
+ * a specialist when his map action shows one; for creatures (one, or a box
+ * group: GroupSelect at data 0x85bb6, GWRecomp grouppad.hpp, count at +0x264
+ * = 0x85e1a; the single selection is empty then) on another player's
+ * creature, specialist or building (attack) and on any plant (eat, or chop
+ * down for mules) */
+static int modern_order(uint32_t hover)
+{
+    const uint8_t *sel = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
+    const uint8_t *h = (const uint8_t *)(uintptr_t)hover;
+    uint8_t me = D8(LOCAL_PLAYER);
+    int creatures;
+    if (sel) {
+        if (sel[24] != me) return 0;
+        if (sel[6] == 3) return (int8_t)D8(MAP_ACTION) > 0;
+        creatures = sel[6] == 1;
+    } else creatures = D16(GROUP_COUNT) > 0;
+    if (!creatures) return 0;
+    if (h[6] == 2) return 1;
+    return h[24] != me && (h[6] == 1 || h[6] == 3 || h[6] == 4);
 }
 
 static void modern_move(void)
@@ -512,15 +547,16 @@ void LbInputMouseButton(int button, unsigned char pressed)
     }
     int repeat = cancelled_at && SDL_GetTicks() - cancelled_at < REPEAT_MS;
     if (pressed) cancelled_at = 0;
-    if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40)) {
-        int thing = D32(MD_HOVER) != 0;
-        if (button == 0 && !thing) {
+    if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40) && !buildkeys_armed()) {
+        uint32_t hover = D32(MD_HOVER);
+        if (button == 0 && !hover) {
             left_wait = 1;
             wait_x = ptr_x;
             wait_y = ptr_y;
             return;
         }
-        if (button == 1) b = thing || repeat ? 1 : 0;   /* repeat: v1.1's deselect */
+        if (button == 1)   /* repeat: v1.1's deselect */
+            b = hover ? (modern_order(hover) ? 0 : 1) : repeat ? 1 : 0;
     }
     sent_as[button] = b;
     mouse_button_raw(b, 1);

@@ -72,6 +72,10 @@
 #include "game.h"
 #include "trap.h"
 
+static int ai_set(int on);
+static void cmd_group(int n, char **a);
+static int ai_state(void);
+
 void LbInputKey(unsigned int set1_code, unsigned char pressed, unsigned char ascii);
 void LbInputMouseMove(long x, long y);
 void LbInputMouseButton(int button, unsigned char pressed);
@@ -675,6 +679,9 @@ static void help(void)
     out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
     out("pclick X Y [r] (panel / menus, 640x480 GUI coordinates)");
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
+    out("ai on|off (the computer players' planning) | drag X1 Y1 X2 Y2 (a left-button box) | species (the numbers spawn takes)");
+    out("group creature I J .. spec K .. | group clear (a box group without the box)");
+    out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
 }
@@ -683,7 +690,7 @@ void debugcmd_settings(void);
 
 static void run(char *line)
 {
-    char *a[8] = {0};
+    char *a[40] = {0};   /* group takes many numbers */
     int n = 0;
     {
         char echo[512];
@@ -692,7 +699,7 @@ static void run(char *line)
         if (echo[0]) out("> %s", echo);
     }
     char *rest = NULL;
-    for (char *t = strtok(line, " \t\r\n"); t && n < 8; t = strtok(NULL, " \t\r\n")) {
+    for (char *t = strtok(line, " \t\r\n"); t && n < 40; t = strtok(NULL, " \t\r\n")) {
         a[n++] = t;
         if (n == 2 && !_stricmp(a[0], "save")) { rest = strtok(NULL, "\r\n"); break; }
     }
@@ -739,6 +746,30 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "mapact")) {
+        /* what a click on the map would do now: the map action (0x85aa4),
+         * the thing under the pointer (MapDisplay +0x18), MapDisplay flags
+         * (+0x1c, 0x40 = placing a building), the side panel list (0x8595f:
+         * +4 mode 0 buildings / 1 plants / 2 ranger, +9 + mode the picked row, +0x50) */
+        const uint8_t *l = (const uint8_t *)DPTR(0x8595f);
+        uint32_t hv = D32(0x6cd88);
+        char hb[64];
+        snprintf(hb, sizeof hb, "%s", hv ? sel_name(hv) : "nothing");
+        /* the pointer animation: 0x17450 points at a row of the table at
+         * *0x8590c (10 bytes a row); null = the default arrow */
+        uint32_t pa = D32(0x17450), pt = D32(0x8590c);
+        int pan = pa && pt && pa >= pt ? (int)((pa - pt) / 10) : -1;
+        /* a specialist's PLSInterface (PlSpec +0x7e, GWRecomp plsiface.hpp):
+         * submode, then the class's part (+0x82 go) */
+        const uint8_t *sp = (const uint8_t *)(uintptr_t)D32(SELECTED);
+        int sub = sp && sp[6] == 3 ? (int8_t)sp[0x7e] : -99, go = sp && sp[6] == 3 ? (int8_t)sp[0x82] : -99;
+        out("mapact: pointer %d (0x%x), action %d, hover %s, md flags 0x%02x, list mode %d row %d +0x50 0x%02x, selected %s (group %d) submode %d go %d",
+            pan, pa, (int8_t)D8(0x85aa4), hb, D8(0x6cd8c), l[4], (int8_t)l[9 + (l[4] < 3 ? l[4] : 0)], l[0x50], sel_name(D32(SELECTED)), D16(0x85e1a), sub, go);
+        if (sp && sp[6] == 3) {
+            char ib[3 * 22 + 1];
+            for (int i = 0; i < 22; i++) snprintf(ib + 3 * i, 4, "%02x ", sp[0x7e + i]);
+            out("mapact: ifc %s", ib);
+        }
     } else if (!_stricmp(a[0], "point") && n >= 3) {
         /* move the pointer to a map tile (or a thing), no click */
         double x, y;
@@ -748,6 +779,39 @@ static void run(char *line)
         if (!screen_of(x, y, &cx, &cy)) { out("point: not in a level"); return; }
         LbInputMouseMove(cx, cy);
         out("point: tile %.2f,%.2f = canvas %ld,%ld", x, y, cx, cy);
+    } else if (!_stricmp(a[0], "group") && n >= 2) {
+        cmd_group(n, a);
+    } else if (!_stricmp(a[0], "species")) {
+        /* the numbers `spawn` takes: creature species, plants, building types */
+        char line[200];
+        int len = 0;
+        for (int i = 0; i < 25; i++) {
+            len += snprintf(line + len, sizeof line - (size_t)len, "%d %s, ", i, txt(TXT_CREATURE, i, 25));
+            if (len > 150 || i == 24) { out("creatures: %s", line); len = 0; }
+        }
+        for (int i = 0; i < 12; i++)
+            len += snprintf(line + len, sizeof line - (size_t)len, "%d %s, ", i, plant_names[i]);
+        out("plants: %s", line);
+        len = 0;
+        for (int i = 0; i < 42; i++) {
+            len += snprintf(line + len, sizeof line - (size_t)len, "%d %s, ", i, txt(TXT_BUILDING, i, 42));
+            if (len > 150 || i == 41) { out("buildings: %s", line); len = 0; }
+        }
+    } else if (!_stricmp(a[0], "drag") && n >= 5) {
+        /* a left-button box from one map tile to another (the button is
+         * released 150 ms later) */
+        long x1, y1, x2, y2;
+        if (!screen_of(atof(a[1]), atof(a[2]), &x1, &y1) || !screen_of(atof(a[3]), atof(a[4]), &x2, &y2)) {
+            out("drag: not in a level");
+            return;
+        }
+        LbInputMouseMove(x1, y1);
+        LbInputMouseButton(0, 1);
+        LbInputMouseMove((x1 + x2) / 2, (y1 + y2) / 2);
+        LbInputMouseMove(x2, y2);
+        rel_button = 0;
+        rel_at = GetTickCount() + 150;
+        out("drag: canvas %ld,%ld to %ld,%ld", x1, y1, x2, y2);
     } else if (!_stricmp(a[0], "pclick") && n >= 3) {
         /* the side panel / menus: pointer coordinates as they are */
         int r = n > 3 && a[3][0] == 'r';
@@ -868,11 +932,84 @@ static void run(char *line)
         int techlevel_set(int n);
         int t = atoi(a[1]);
         out(techlevel_set(t) ? "tech: tech level %d" : "tech: tech level %d when the next level starts", t < 1 ? 1 : t > 25 ? 25 : t);
+    } else if (!_stricmp(a[0], "ai")) {
+        if (n >= 2 && !ai_set(_stricmp(a[1], "off") != 0)) { out("ai: the call is not where v1.1 has it"); return; }
+        out("ai: computer players %s", ai_state() ? "on" : "off (they make no new plans)");
     } else if (!_stricmp(a[0], "cheat") && n >= 2) {
         if (!_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
         else D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
         out("cheat mode %s", D8(RUN_FLAGS_1) & 0x10 ? "on" : "off");
     } else out("unknown or incomplete: %s (try help)", a[0]);
+}
+
+/* The computer players: the turn's loop at 0x4aedd calls Computer::Update
+ * (0x1c8a0, eax = &computers[i], data 0x82c8c, 0x6be bytes each) for each
+ * player whose byte +2 is set (players 0x17a3c, 0x70d each). "ai off" turns
+ * that call at 0x4af0b into a 5-byte nop, so the enemies stop planning (their
+ * specialists and creatures finish what they were doing, and creatures still
+ * act on their own instincts); "ai on" puts it back. GWPORT_AI=0 (run-test
+ * -NoAI) starts with it off. */
+#define AI_CALL 0x4af0b
+static int ai_state(void)
+{
+    return *(const uint8_t *)(uintptr_t)(g_code_base + AI_CALL) == 0xE8;
+}
+static int ai_set(int on)
+{
+    static const uint8_t nop5[5] = {0x0f, 0x1f, 0x44, 0x00, 0x00};
+    static uint8_t orig[5];
+    uint8_t *p = (uint8_t *)(uintptr_t)(g_code_base + AI_CALL);
+    if (!orig[0]) {
+        int32_t rel;
+        memcpy(&rel, p + 1, 4);
+        if (p[0] != 0xE8 || AI_CALL + 5 + (uint32_t)rel != 0x1c8a0) return 0;   /* not v1.1 */
+        memcpy(orig, p, 5);
+    }
+    memcpy(p, on ? orig : nop5, 5);
+    return 1;
+}
+
+/* "group creature I J ... spec K L ...": your things as a box group, as
+ * GroupSelect::GroupSelectThings (0xe1e0) builds it: GroupSelect at data
+ * 0x85bb6 (GWRecomp grouppad.hpp; v1.1 offsets): +4 the creatures' thing
+ * indices (Thing +0xf, s16 x 300), +0x264 their count, +0x266 the number of
+ * specialists, +0x26d a bit per specialist (bit i = the player's slot i,
+ * player +4 + i = the spec number); then the level's GroupPad (data 0x85b93)
+ * is opened as after a box (0x1145d: 0x5bca0, edx 0). "group clear" empties it. */
+#define GROUP        0x85bb6
+#define GROUP_PAD    0x85b93
+#define F_OPEN_PAD   0x5bca0
+static void cmd_group(int n, char **a)
+{
+    uint8_t *g = (uint8_t *)DPTR(GROUP);
+    uint8_t me = D8(CUR_PLAYER);
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + PLAYER_SIZE * (uint32_t)me);
+    if (!in_level()) { out("group: not in a level"); return; }
+    *(uint16_t *)(g + 0x264) = 0;
+    g[0x266] = 0;
+    g[0x26d] = 0;
+    if (!_stricmp(a[1], "clear")) { out("group: cleared"); return; }
+    int kind = -1, nc = 0, ns = 0;
+    for (int i = 1; i < n; i++) {
+        if (!_stricmp(a[i], "creature")) { kind = T_CRE; continue; }
+        if (!_stricmp(a[i], "spec")) { kind = T_SPEC; continue; }
+        int k = atoi(a[i]);
+        if (kind == T_CRE && k >= 0 && k < CRE_COUNT) {
+            const uint8_t *c = (const uint8_t *)DPTR(CRE_TABLE + CRE_SIZE * (uint32_t)k);
+            if (c[6] != 1 || c[24] != me || nc >= 300) { out("group: creature %d is not yours", k); continue; }
+            ((int16_t *)(g + 4))[nc++] = *(const int16_t *)(c + 0xf);
+        } else if (kind == T_SPEC) {
+            int slot = -1;
+            for (int j = 0; j < (int8_t)pl[3] && j < 8; j++)
+                if ((int8_t)pl[4 + j] == k) slot = j;
+            if (slot < 0) { out("group: spec %d is not yours", k); continue; }
+            if (!(g[0x26d] & (1 << slot))) { g[0x26d] |= (uint8_t)(1 << slot); ns++; }
+        } else out("group: creature|spec, then numbers");
+    }
+    *(uint16_t *)(g + 0x264) = (uint16_t)nc;
+    g[0x266] = (uint8_t)ns;
+    if (nc + ns) GAME_CALL(F_OPEN_PAD, g_data_base + GROUP_PAD, 0, 0, 0);
+    out("group: %d creatures, %d specialists (mask 0x%02x)", nc, ns, g[0x26d]);
 }
 
 static const char *screen_name(uint32_t ifc)
@@ -942,6 +1079,8 @@ void debugcmd_poll(void)
         debugcmd_settings();
         const char *e = getenv("GWPORT_CMDS");
         if (e && *e) script = script_pos = _strdup(e);
+        e = getenv("GWPORT_AI");
+        if (e && *e == '0' && ai_set(0)) gw_log("ai: computer players off (GWPORT_AI=0)");
     }
     if (rel_at && (int32_t)(now - rel_at) >= 0) {
         if (rel_button >= 0) LbInputMouseButton(rel_button, 0);
@@ -985,6 +1124,20 @@ void debugcmd_poll(void)
         script_pos = end ? end + 1 : NULL;
         run(line);
     }
+    /* GWPORT_CMDS_EXIT=MS (run-test.ps1 unless -Linger): quit MS after the
+     * script's last step (and its key / button release) */
+    static uint64_t quit_at;
+    if (script && (!script_pos || !*script_pos) && !rel_at && !quit_at) {
+        const char *e = getenv("GWPORT_CMDS_EXIT");
+        if (e && *e) {
+            quit_at = SDL_GetTicks() + strtoul(e, NULL, 10) + 1;
+            gw_log("cmd: script done, quitting in %s ms", e);
+        } else quit_at = (uint64_t)-1;
+    }
+    if (quit_at && quit_at != (uint64_t)-1 && SDL_GetTicks() >= quit_at) {
+        gw_log("cmd: script done, quit");
+        gw_exit(0);
+    }
     if (now - file_at >= 200 && !rel_at) {
         file_at = now;
         FILE *f = fopen("gwcmd.txt", "r");
@@ -1017,6 +1170,8 @@ void debugcmd_settings(void)
         {"GWPORT_WATER_LAYERS", "all layers"},
         {"GWPORT_WASD", "WASD scrolls"},
         {"GWPORT_SCROLL_SPEED", "port default"},
+        {"GWPORT_EDGE_SCROLL", "the pointer on an edge scrolls"},
+        {"GWPORT_AI", "computer players on (0: off, debug)"},
         {"GWPORT_PRESENT_FPS", "in-between pictures on (Modern wide)"},
         {"GWPORT_GLIDE", "smooth glide on"},
         {"GWPORT_GPU", "GPU renderer (Direct3D 12) with the shader filters (0: SDL's default renderer)"},

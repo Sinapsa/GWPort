@@ -53,6 +53,7 @@
 #define PENDING_IFC   0x157ec
 #define IFC_LEVEL     0x85e9a
 
+extern int32_t map_edge_scroll;    /* ER mapdisp.cpp: 0 = no pointer edge scroll */
 extern int32_t map_scroll_speed;   /* ER mapdisp.cpp: 0 slow, 1 medium, 2 fast */
 int fx_enabled(void);
 void fx_set_enabled(int on);
@@ -285,6 +286,8 @@ void hotkeys_install(void)
     if (v && v[0] == '0') lbScreenVSync = 0;
     const char *e = getenv("GWPORT_SCROLL_SPEED");   /* the launcher's setting */
     if (e && *e >= '0' && *e <= '2') map_scroll_speed = *e - '0';
+    e = getenv("GWPORT_EDGE_SCROLL");   /* 0: the pointer on an edge does not scroll */
+    if (e && *e == '0') map_edge_scroll = 0;
     e = getenv("GWPORT_FILTER");   /* sharp | epx | crt | crtpro | ntsc */
     for (int i = 0; e && i < LB_SCREEN_FILTERS; i++)
         if (!_stricmp(e, filter_key(i))) lbScreenFilter = i;

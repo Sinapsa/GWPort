@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.88, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.89, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -41,6 +41,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - A tech level apart from the level: the cheat mode's S in a level raises only the tech level (more buildings), shown as "Tech level N". Each level starts at its own number; saves keep the tech level; winning goes on to the next level as usual.
 - Modern controls: a right click while placing a building cancels the building and keeps the engineer selected; a second right click right after deselects him.
 - Modern controls: each building's help box (? button, then the building) ends with its shortcut key.
+- Modern controls: a right click on a target gives the order the pointer shows (attack with creatures and box groups, chop or eat plants, a specialist's heal, research or attack); plants, ranger orders and buildings picked in the panel are placed with a left click, and a right click un-picks them.
 - Fixed: tooltips next to the side panel were cut in two when the map was zoomed.
 - Fixed: at 0.5x zoom, about half of the plants could be missing, and appeared or disappeared as the map scrolled.
 - Fixed: pressing a specialist's number twice did not centre him on the screen in wide mode.

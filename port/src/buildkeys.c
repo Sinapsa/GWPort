@@ -90,6 +90,22 @@ static uint8_t *open_list(void)
     return l;
 }
 
+/* the selected specialist's side panel list (any mode: 0 buildings, 1
+ * plants, 2 ranger orders) with a row armed (picked, +0x50 bit 0): the
+ * next left click on the map places it */
+static uint8_t *armed_list(void)
+{
+    if (D32(CURRENT_IFC) != g_data_base + IFC_LEVEL || D32(PENDING_IFC)) return NULL;
+    uint8_t *l = (uint8_t *)DPTR(ORDER_LIST);
+    uint32_t pls = *(uint32_t *)l;
+    if (!pls || pls != D32(SELECTED) || l[4] > 2) return NULL;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)pls;
+    if (p[6] != 3 || p[24] != D8(CUR_PLAYER)) return NULL;
+    if ((int8_t)l[0x4e] != 10 || D8(LIST_GADGET_F) & 1) return NULL;
+    if ((int8_t)l[9 + l[4]] < 0 || !(l[0x50] & 1)) return NULL;
+    return l;
+}
+
 /* The gene buildings (Gene Pod / Machine / Lab): the side panel's LabPad
  * (data 0x859d6; GWRecomp labpad.hpp: +4 the building, +8 makeStatus, +0x62
  * listPosition; a Watcom virtual base: the vbtable at +0 gives +0x8d, the
@@ -214,28 +230,34 @@ static void help_keys(void)
 static void click_row(uint8_t *l, int row)
 {
     int cnt = l[0x4c];
-    int top = l[6];
+    int top = l[6 + l[4]];   /* each mode keeps its own top row (0xff10..) */
     if (row < top) top = row;
     if (row >= top + ROWS_SHOWN) top = row - ROWS_SHOWN + 1;
     if (top > cnt - ROWS_SHOWN) top = cnt - ROWS_SHOWN;
     if (top < 0) top = 0;
-    l[6] = (uint8_t)top;
+    l[6 + l[4]] = (uint8_t)top;
     int16_t keep = (int16_t)D16(POINTER_Y);
     D16(POINTER_Y) = (uint16_t)(LIST_TOP + ROW_H * (row - top) + ROW_H / 2);
     GAME_CALL(LIST_HANDLER, (uint32_t)(uintptr_t)l, EV_ROW_CLICK, 0, 0);
     D16(POINTER_Y) = (uint16_t)keep;
 }
 
-/* the modern controls' right click while a building is armed (input.c): 1 =
- * taken, the building is unpicked at the next poll (the engineer stays
- * selected) */
+/* the modern controls' right click while a building, a plant or a ranger
+ * order is armed (input.c): 1 = taken, the row is unpicked at the next poll
+ * (the specialist stays selected) */
 int buildkeys_cancel(void);
 int buildkeys_cancel(void)
 {
-    uint8_t *l = open_list();
-    if (!l || (int8_t)l[9] < 0 || !(l[0x50] & 1)) return 0;
+    if (!armed_list()) return 0;
     pending_cancel = 1;
     return 1;
+}
+
+/* input.c: a row is armed, so a left click on the map places it */
+int buildkeys_armed(void);
+int buildkeys_armed(void)
+{
+    return armed_list() != NULL;
 }
 
 /* debug commands (debugcmd.c, on the game's thread) */
@@ -268,9 +290,8 @@ void buildkeys_poll(void)
     if (lab_pending && !lab_shown()) lab_pending = 0;
     if (pending_cancel) {
         pending_cancel = 0;
-        uint8_t *l = open_list();
-        int row = l ? (int8_t)l[9] : -1;
-        if (row >= 0 && (l[0x50] & 1)) click_row(l, row);
+        uint8_t *l = armed_list();
+        if (l) click_row(l, (int8_t)l[9 + l[4]]);
     }
     int k = pending;
     pending = -1;

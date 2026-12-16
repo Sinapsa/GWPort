@@ -360,6 +360,9 @@ void MapDisplay::ForceRedraw()
 #define SCROLL_VERTICAL 1.25f
 #define SCROLL_REF_TPS 60.0f
 extern "C" { SLONG map_scroll_speed = 2; float map_scroll_zoom = 1.0f; float map_scroll_rate; }
+/* Port addition: 0 = the pointer on a screen edge does not scroll (the keys
+ * still do); set by the port from GWPORT_EDGE_SCROLL */
+extern "C" { SLONG map_edge_scroll = 1; }
 /* Port addition: tiles added to the minimap's top corner (win - (0x26,
  * 0x30) in v1.1, for a 640 x 480 view), so the minimap stays centred on the
  * map shown at any canvas size and zoom (set by the port's zoom.c) */
@@ -376,10 +379,11 @@ BBOOL MapDisplay::ScrollHandler()
 
     flags &= ~0x20;
     if (!(gw_currentIFC == gw_ifcPls && (gw_unk_85e1d & 1))) {
-        if (lbKeyOn[0xC8] || gw_pointer_xy.y == 0) { dx--; dy--; }              /* up */
-        if (lbKeyOn[0xD0] || gw_pointer_xy.y == height - 1) { dx++; dy++; }     /* down */
-        if (lbKeyOn[0xCD] || gw_pointer_xy.x == pitch - 1) { dx++; dy--; }      /* right */
-        if (lbKeyOn[0xCB] || gw_pointer_xy.x == 0) { dx--; dy++; }              /* left */
+        BBOOL e = map_edge_scroll != 0;
+        if (lbKeyOn[0xC8] || (e && gw_pointer_xy.y == 0)) { dx--; dy--; }            /* up */
+        if (lbKeyOn[0xD0] || (e && gw_pointer_xy.y == height - 1)) { dx++; dy++; }   /* down */
+        if (lbKeyOn[0xCD] || (e && gw_pointer_xy.x == pitch - 1)) { dx++; dy--; }    /* right */
+        if (lbKeyOn[0xCB] || (e && gw_pointer_xy.x == 0)) { dx--; dy++; }            /* left */
         if (dx < -1) dx = -1; else if (dx > 1) dx = 1;
         if (dy < -1) dy = -1; else if (dy > 1) dy = 1;
     }
