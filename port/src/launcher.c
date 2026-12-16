@@ -80,16 +80,19 @@ static int pick(const char *v, const char *const *names, int n, int def)
 
 void launcher_load(GwSettings *s)
 {
-    memset(s, 0, sizeof *s);
+    memset(s, 0, sizeof *s);   /* the defaults: the user's settings of 2026-12-16 */
     s->view = VIEW_MODERN;
     s->speed = SPEED_NORMAL;
-    s->videos = VIDEOS_ALL;
+    s->videos = VIDEOS_NOINTRO;
     s->show = 1;
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
     s->plants = 1;
     s->vsync = 1;
-    s->scroll = SCROLL_FAST;
+    s->scroll = SCROLL_MEDIUM;
+    s->fullscreen = 1;
+    s->filter = 1;   /* EPX */
+    s->panel = 1;    /* fitted to the height */
     s->controls = 1;
     s->wasd = 1;
     /* installed into the game folder: that is the default folder */
