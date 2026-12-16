@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.8 - The launcher (v0.8.0 - v0.8.76, 2026-12-09/10)
+## v0.8 - The launcher (v0.8.0 - v0.8.77, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.
 - "Start directly" skips the window next time; hold Shift while starting (or use --launcher) to see it again.
 - Game speeds Slow 30, Normal 45 and Fast 60 turns per second.
@@ -34,6 +34,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Options → Smooth scrolling (on by default): turn off the in-between pictures, so the map moves in whole steps as in the original.
 - Building shortcuts: with an engineer selected, a letter picks a building from his list (the list scrolls to it), ready to place: E Extractor, F First Stage Distributor, X Photon Processor, G Gene Pod, R Recycling Plant, V GOOP Vat, U Pulper, L Landing Pad, H Tech Facility, C Ethereal Detector, O Rotator, B Fusion Battery, I Shield Generator, N Stunner Turret. Only the first stages: the later ones are upgrades. P stays the pause key. They are listed on the launcher's Help page.
 - Numpad 7 turns the cheat mode (SALMONAXE) off.
+- Modern controls: each building's help box (? button, then the building) ends with its shortcut key.
 - Fixed: tooltips next to the side panel were cut in two when the map was zoomed.
 - Fixed: at 0.5x zoom, about half of the plants could be missing, and appeared or disappeared as the map scrolled.
 - Fixed: pressing a specialist's number twice did not centre him on the screen in wide mode.

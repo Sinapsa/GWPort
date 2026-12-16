@@ -1,4 +1,4 @@
-/* Building shortcuts (GOALS "Building shortcuts and creature controls").
+﻿/* Building shortcuts (GOALS "Building shortcuts and creature controls").
  *
  * With one of your engineers selected and his building list open in the
  * side panel, a letter picks a building from that list, as a click on its
@@ -28,11 +28,21 @@
  * 0xfd40 (eax = list, edx = event) takes event 0x15 as a click on the row
  * under the pointer y (data 0x9f4a4, GUI rows: (y - 216) / 32 + first
  * row); the key sets that y for the call and puts it back, so the pointer
- * does not move. */
+ * does not move.
+ *
+ * In the modern controls the help box of each building (the ? button, then
+ * a click on the building or its row) ends with its key: the text pointer
+ * of the family's first-stage topic (data 0x4a7c + 3 * family; title and
+ * text pointers at 0x15148 + 8 (topic - 1), filled when the texts load) is
+ * pointed at a copy with "SHORTCUT KEY: E" added. */
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <SDL3/SDL.h>
 
 #include "game.h"
+#include "trap.h"
 
 #define ORDER_LIST    0x8595f
 #define LIST_GADGET_F 0x69f0     /* bit 0: the list is locked (busy specialist) */
@@ -92,10 +102,42 @@ int buildkeys_key(int sc, int down)
     return 0;
 }
 
+#define FAMILY_TOPICS 0x4a7c
+#define HELP_TEXTS    0x15148
+
+/* the modern controls' help texts with the keys (see the top) */
+static void help_keys(void)
+{
+    static int modern = -1;
+    static char *mine[NKEYS];
+    if (modern < 0) {
+        const char *e = getenv("GWPORT_CONTROLS");
+        modern = e && !_stricmp(e, "modern");
+    }
+    if (!modern) return;
+    for (int k = 0; k < NKEYS; k++) {
+        int topic = D8(FAMILY_TOPICS + 3 * (uint32_t)keys[k].family);
+        if (!topic) continue;
+        uint32_t *tp = (uint32_t *)DPTR(HELP_TEXTS + 8 * (uint32_t)(topic - 1) + 4);
+        const char *t = (const char *)(uintptr_t)*tp;
+        if (!t || t == mine[k]) continue;   /* not loaded yet, or done */
+        size_t n = strlen(t) + 40;
+        char *c = realloc(mine[k], n);
+        if (!c) continue;
+        snprintf(c, n, "%s\n\nSHORTCUT KEY: %s", t, SDL_GetScancodeName(keys[k].sc));
+        mine[k] = c;
+        *tp = (uint32_t)(uintptr_t)c;
+        gw_log("buildkeys: help topic %d (%s) +key %s, %u chars", topic,
+               (const char *)(uintptr_t)D32(HELP_TEXTS + 8 * (uint32_t)(topic - 1)),
+               SDL_GetScancodeName(keys[k].sc), (unsigned)strlen(c));
+    }
+}
+
 /* every input poll, on the game's thread */
 void buildkeys_poll(void);
 void buildkeys_poll(void)
 {
+    help_keys();
     int k = pending;
     pending = -1;
     if (k < 0) return;
