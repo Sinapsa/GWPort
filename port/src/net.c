@@ -513,6 +513,7 @@ static int cfg_port = NET_PORT;
 static char port_buf[8];    /* the port while it is typed */
 static volatile uint8_t port_clicked;   /* set by the jump table stubs */
 static volatile uint8_t mode_clicked;
+static int mode_queued;   /* a switch click waiting for the 1.5 s / the router */
 static int cfg_internet = 0;   /* (LOCAL by default) the LOCAL / INTERNET button (QUIT's place): UPnP on the host's router */
 void launcher_save_net(const char *address, int port, int internet);
 
@@ -663,11 +664,17 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         if (GetTickCount() - mp_drawn_at > 1000) prev_state = 0;   /* just opened */
         int st = D8(EDITING);
         char *buf = (char *)(uintptr_t)D32(EDIT_STATE);
-        static DWORD mode_at;   /* no spamming: 1.5 s between switches, none while the router is asked */
-        if (mode_clicked && (GetTickCount() - mode_at < 1500 || upnp_state() == 1)) {
+        /* no spamming: 1.5 s between switches, none while the router is
+         * asked; a click in that time is queued (the label shows it at
+         * once) and done when allowed, any more are dropped */
+        static DWORD mode_at;
+        int busy = GetTickCount() - mode_at < 1500 || upnp_state() == 1;
+        if (mode_clicked && busy) {
             mode_clicked = 0;
-            NLOG("LOCAL / INTERNET: click ignored (%s)", upnp_state() == 1 ? "the router is being asked" : "too soon");
+            if (!mode_queued) { mode_queued = 1; NLOG("LOCAL / INTERNET: click queued (%s)", upnp_state() == 1 ? "the router is being asked" : "too soon"); }
+            else NLOG("LOCAL / INTERNET: click dropped (one is queued)");
         }
+        if (!busy && mode_queued) { mode_queued = 0; mode_clicked = 1; }
         if (mode_clicked) {
             mode_clicked = 0;
             mode_at = GetTickCount();
@@ -698,7 +705,7 @@ uint32_t net_mp_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     /* QUIT's label (text 280, pointer 0x150cc) is the switch's while the screen draws */
     uint32_t quit_text = D32(0x150cc);
     static const char t_internet[] = "INTERNET", t_local[] = "LOCAL";
-    if (network) D32(0x150cc) = (uint32_t)(uintptr_t)(cfg_internet ? t_internet : t_local);
+    if (network) D32(0x150cc) = (uint32_t)(uintptr_t)(cfg_internet != mode_queued ? t_internet : t_local);   /* a queued click shows */
     uint32_t r = wc_call(orig_mp_draw, a, d, b, c);
     D32(0x150cc) = quit_text;
     if (network) {
