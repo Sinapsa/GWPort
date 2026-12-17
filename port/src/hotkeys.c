@@ -56,6 +56,7 @@
 #define LB_KEY_ON     0x9caf0   /* lbKeyOn[256], extended keys at 0x80 + scancode */
 #define RUN_FLAGS_1   0x17661   /* runFlags, second byte */
 #define CHEAT_BIT     0x10      /* set by SALMONAXE */
+#define CHEAT_TYPED   0x7fadc   /* the typed letters 0x54cb0 compares with "EXANOMLAS" */
 #define TURN_COUNTER  0x17472
 #define CURRENT_IFC   0x157e8
 #define PENDING_IFC   0x157ec
@@ -219,6 +220,10 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         if (down) {
             int was = D8(RUN_FLAGS_1) & CHEAT_BIT;
             D8(RUN_FLAGS_1) &= (uint8_t)~CHEAT_BIT;
+            /* the typed letters (data 0x7fadc, the last 9, newest first)
+             * still spell it: 0x54cb0, every turn, would set it again at
+             * the next key (Ctrl) */
+            memset(DPTR(CHEAT_TYPED), 0, 9);
             debug_mode = 0;
             show_notice(was ? "Cheat mode off" : "Cheat mode is not on");
         }

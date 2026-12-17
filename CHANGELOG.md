@@ -2,7 +2,9 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.40, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.41, 2026-12-17)
+- The pause clock stands in the middle of the map and keeps its size when the map is zoomed (Modern wide).
+- Numpad / turns the cheat mode off for good: the next key (Ctrl, ...) no longer turns it back on.
 - Shift + click queue: an engineer at work takes more buildings (pick one in his list and place it), a botanist at work takes seed gathering on a plant; the picked row stays picked with Shift for one more of the same.
 - Shift + click queues a specialist's orders: moves, buildings to place, plant zones and actions on things wait their turn and go out one by one as he finishes the last (a click without Shift gives a new order at once and drops the queue).
 - Gene buildings queue up to 5 creatures: Shift + Space or Shift + click on the make button adds one, Space or a click takes one off (with none queued: v1.1's make / cancel). The next one starts when the building is free and the GOOP is there; the count shows in yellow in the creature window's corner.

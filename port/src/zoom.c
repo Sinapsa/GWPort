@@ -1301,6 +1301,23 @@ uint32_t zoom_help_draw(uint32_t a)
     return r;
 }
 
+/* The pause clock: drawn at 0x13155 (0x863e0: eax x, edx y, ebx the
+ * sprite, centred there) at the middle of the map area of a 640x480 screen
+ * ((640 - leftEdge) / 2 + leftEdge, 240), so in the wide canvas it was left
+ * of the middle and it scaled with the map zoom. In a modern-mode level it
+ * goes to the message layer, in the middle of the map beside the panel. */
+#define CLOCK_DRAW_CALL 0x13155
+uint32_t zoom_pause_clock(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t zoom_pause_clock(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (!cursor_layer_on() || !msg_redirect(0, 0, width_for(BASE_ROWS), BASE_ROWS))
+        return GAME_CALL(0x863e0, a, d, b, c);
+    int x = (HELP_EDGE + msg_w) / 2, y = BASE_ROWS / 2;
+    uint32_t r = GAME_CALL(0x863e0, (uint32_t)x, (uint32_t)y, b, c);
+    msg_restore();
+    return r;
+}
+
 /* The tooltip (0x518b0: the panel's gadget help, the names of things under
  * the pointer). It sets and draws at once: a box (0x86a10, twice) and the
  * text in the 9 px font (0x5f120, template 0x86b68) at the pointer
@@ -1407,6 +1424,8 @@ void zoom_install(void)
         hook_call(MSG_DRAW_CALL, wct_zoom_msg_text, 0x5f120);
         extern char wct_zoom_help_draw[];
         hook_call(HELP_DRAW_CALL, wct_zoom_help_draw, 0x14c60);
+        extern char wct_zoom_pause_clock[];
+        hook_call(CLOCK_DRAW_CALL, wct_zoom_pause_clock, 0x863e0);
         extern char wct_zoom_box_draw[];
         hook_call(BOX_DRAW_CALL, wct_zoom_box_draw, 0x86ad0);
         extern char wct_zoom_drag_draw[];

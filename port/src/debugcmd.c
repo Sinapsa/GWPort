@@ -1143,7 +1143,7 @@ static void run(char *line)
         net_status(out);
     } else if (!_stricmp(a[0], "cheat")) {   /* no argument: show the state */
         if (n >= 2 && !_stricmp(a[1], "on")) D8(RUN_FLAGS_1) |= 0x10;
-        else if (n >= 2) D8(RUN_FLAGS_1) &= (uint8_t)~0x10;
+        else if (n >= 2) { D8(RUN_FLAGS_1) &= (uint8_t)~0x10; memset(DPTR(0x7fadc), 0, 9); }   /* and the typed SALMONAXE */
         out("cheat mode %s", D8(RUN_FLAGS_1) & 0x10 ? "on" : "off");
     } else out("unknown or incomplete: %s (try help)", a[0]);
 }
