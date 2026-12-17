@@ -112,6 +112,7 @@ dist:
 	-mv ../build-dist/gwport.ini.keep $(DISTDIR)/gwport.ini 2>/dev/null
 	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
 	cp dist-README.txt $(DISTDIR)/README.txt
+	cp res/OFL-Audiowide.txt $(DISTDIR)/OFL-Audiowide.txt
 	cp ../CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
 
 clean:

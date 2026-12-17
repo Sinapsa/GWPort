@@ -29,6 +29,7 @@
 
 #include "launcher.h"
 #include "gwlogo.h"
+#include "audiowide.h"
 #include "version.h"
 #include "changelog.h"
 
@@ -1342,14 +1343,20 @@ int launcher_run(GwSettings *s)
     cv.h = ph;
     cv.s = (float)pw / UW;
     cv.old = SelectObject(cv.dc, cv.bmp);
+    /* the titles, labels and buttons in Audiowide (SIL OFL, close to the
+     * briefing screen's lettering), from the exe for this process only;
+     * the body text stays Segoe UI */
+    DWORD nf = 0;
+    AddFontMemResourceEx((void *)audiowide_ttf, sizeof audiowide_ttf, NULL, &nf);
+    const wchar_t *tf = nf ? L"Audiowide" : L"Bahnschrift";
     cv.f_sub = font(11, FW_NORMAL, L"Segoe UI");
-    cv.f_head = font(26, FW_SEMIBOLD, L"Bahnschrift");
+    cv.f_head = font(26 * 0.9f, FW_BOLD, tf);
     cv.f_body = font(15, FW_NORMAL, L"Segoe UI");
     cv.f_small = font(13, FW_NORMAL, L"Segoe UI");
-    cv.f_label = font(13, FW_SEMIBOLD, L"Segoe UI");
-    cv.f_button = font(16, FW_SEMIBOLD, L"Segoe UI");
-    cv.f_start = font(30, FW_BOLD, L"Bahnschrift");
-    cv.f_key = font(16, FW_SEMIBOLD, L"Bahnschrift");
+    cv.f_label = font(13 * 0.9f, FW_BOLD, tf);
+    cv.f_button = font(16 * 0.9f, FW_BOLD, tf);
+    cv.f_start = font(30 * 0.9f, FW_BOLD, tf);
+    cv.f_key = font(16 * 0.9f, FW_BOLD, tf);
     draw_backdrop();
 
     const char *shot = getenv("GWPORT_LAUNCHER_SHOT");

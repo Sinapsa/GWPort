@@ -70,3 +70,9 @@ Problems
 --------
 gwport.log and GW.ERR in the GAME folder describe what happened; please
 include them when you report a problem.
+
+Credits
+-------
+The launcher's titles and buttons use the Audiowide font by Astigmatic
+(Brian J. Bonislawsky), under the SIL Open Font License 1.1: see
+OFL-Audiowide.txt.

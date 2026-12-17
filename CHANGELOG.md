@@ -2,10 +2,11 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.27, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.28, 2026-12-17)
 - The plant help (help mode, a click on a plant) shows how it spreads: how often it seeds, how far, its lifespan.
 - Launcher: Play from level starts a new game at any of the 25 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.
 - Launcher: type the level into Play from level's box; the stars behind the launcher drift down-left at 20 degrees and twinkle, the brightest with Hubble's four spikes (Options > Launcher > Animated stars); the Play page lost its settings chips and the Shift hint.
+- Launcher: titles, labels and buttons in the Audiowide font (SIL Open Font License, OFL-Audiowide.txt next to gwport.exe), close to the briefing screen's lettering.
 - Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
 - README: how to put the music rips in GAME\MUSIC; they play in name order, so name them in the CD's order.
 - The numpad keys are grouped by kind, a row each: picture (7 filter, 8 NTSC), speed (4 game speed, 5 turbo while held, + and - scroll speed), effects (0 all, 1 ripples, 2 waves, 3 GOOP); Numpad / turns the cheat mode off.
