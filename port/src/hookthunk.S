@@ -140,6 +140,7 @@ _wcs_\name:
         WC_THUNK vid_level_hit, 2
         WC_THUNK map_strip_window, 4
         WC_THUNK map_strip_window_thing, 4
+        WC_THUNK map_strip_clip, 4
         WC_THUNK zoom_cursor_draw, 4
         WC_THUNK zoom_mouse_place, 4
         WC_THUNK zoom_msg_text, 4

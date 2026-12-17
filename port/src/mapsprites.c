@@ -49,7 +49,7 @@ static void patch32(uint32_t off, uint32_t expect, uint32_t value)
  *  - StaticSetZones and DrawMapSprites set the graphics window to
  *    x = leftEdge and pass view-relative x to each thing's Draw; the window
  *    now starts at x = 0 and map_strip_dx (= leftEdge) is added to the x.
- *    The sprite clip window (0x5ee60, used by text) stays as it was;
+ *    DrawMapSprites' sprite clip (0x5ee60, used by text) moves the same way;
  *  - ER MapDisplay::Draw saves the panel (x < leftEdge, y < 480) before the
  *    sprite passes and restores it afterwards, so sprites only show in the
  *    strip. It also sets map_strip_dx / map_cull_left every frame. */
@@ -80,6 +80,17 @@ uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 uint32_t map_strip_window(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
 {
     return GAME_CALL(0x86338, x - (uint32_t)map_strip_dx, y, w + (uint32_t)map_strip_dx, h);
+}
+
+/* ...and DrawMapSprites' sprite clip (0x5ee60 at 0x6935c), the same
+ * window: the font renderer 0x5f120 draws relative to it, not to the
+ * graphics window, so text a thing draws (the other players' name labels
+ * over their people in a network game, 0x33fb0 / 0x34064) was moved right
+ * by leftEdge a second time. */
+uint32_t map_strip_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+uint32_t map_strip_clip(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    return GAME_CALL(0x5ee60, x - (uint32_t)map_strip_dx, y, w + (uint32_t)map_strip_dx, h);
 }
 
 /* The same for windows a thing's Draw sets itself, but only during a strip
@@ -223,6 +234,8 @@ static void strip_install(void)
     /* their graphics window (leftEdge, 0, W - leftEdge, H) */
     hook_call(0x69121, wct_map_strip_window, 0x86338);
     hook_call(0x69341, wct_map_strip_window, 0x86338);
+    extern char wct_map_strip_clip[];
+    hook_call(0x6935c, wct_map_strip_clip, 0x5ee60);
     /* A building's own Draw (the 0x75xxx thing drawer) sets absolute windows
      * at leftEdge: (leftEdge, 0, W - leftEdge, rows) to clip a building that
      * is rising out of the ground or sinking, then (leftEdge, 0, W, H) to
