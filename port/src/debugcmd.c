@@ -697,6 +697,7 @@ static void help(void)
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
     out("start N (a new game at level N, from the main menu) | team [nolaunch] (first of each class, the red button)");
     out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
+    out("goop [P] [N] (a player's GOOP: read, or set to N)");
     out("path [on|off] (A* routes: mode, counters) | mover spec|creature I (movement state, route) | goto spec|creature I X Y | passmap spec|creature I [R]");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("groupact (each box group member's own order on the thing under the pointer; modern right click)");
@@ -766,6 +767,23 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "goop")) {
+        /* a player's GOOP (Player +0x4a7, u32; the cheat overlay's G0 / G1
+         * pair, 0x73690), at most the stores' room (+0x5e6, vats raise it); +0x4a3
+         * counts GOOP that came in (the level's start, F10's 100, a full
+         * store's overflow at 0x66bb7). goop [P] reads, goop P N sets (up to
+         * the room; not a network order) */
+        int pl = n >= 2 ? atoi(a[1]) : (int)D8(0x17431);
+        if (pl < 0 || pl > 3) { out("goop [PLAYER 0..3] [N]"); return; }
+        uint32_t base = PLAYERS + PLAYER_SIZE * (uint32_t)pl;
+        if (n >= 3) {
+            int32_t v = atoi(a[2]), cap = (int32_t)D32(base + 0x5e6);
+            if (v > cap) v = cap;   /* the stores' room: more is cut back within a turn */
+            if (v < 0) v = 0;
+            D32(base + 0x4a7) = (uint32_t)v;
+        }
+        out("goop: player %d has %ld of %ld room (+0x4a3 %ld)", pl, (long)(int32_t)D32(base + 0x4a7),
+            (long)(int32_t)D32(base + 0x5e6), (long)(int32_t)D32(base + 0x4a3));
     } else if (!_stricmp(a[0], "path")) {
         /* A* routes (ER bio/src/pathfind.cpp): mode and counters */
         extern int pathfind_mode;
