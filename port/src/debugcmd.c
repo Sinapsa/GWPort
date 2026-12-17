@@ -322,6 +322,8 @@ static int rel_button = -1, rel_key = -1, rel_hotkey = -1;
  * drawn a frame and knows the thing under the pointer (the modern controls
  * decide by it: with none a left press is a click on the ground) */
 static int press_button = -1;
+static void cmd_team(int launch);
+static void start_begin(int level);
 static DWORD press_at;
 static DWORD rel_hotkey_at;
 static DWORD rel_at;
@@ -693,6 +695,7 @@ static void help(void)
     out("net lag MS | net loss PCT | net hang MS | net cut MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
+    out("start N (a new game at level N, from the main menu) | team [nolaunch] (first of each class, the red button)");
     out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
@@ -729,6 +732,8 @@ static void run(char *line)
         if (s < 1 || s > 8) out("load: slot 1..8");
         else { vid_autoload_request(s - 1); switch_pending = 1; out("load: slot %d requested", s); }
     } else if (!_stricmp(a[0], "level") && n >= 2) cmd_level(atoi(a[1]));
+    else if (!_stricmp(a[0], "start") && n >= 2) start_begin(atoi(a[1]));
+    else if (!_stricmp(a[0], "team")) cmd_team(!(n >= 2 && !_stricmp(a[1], "nolaunch")));
     else if (!_stricmp(a[0], "dump") && k >= 0) cmd_dump(k, n > 2 && !_stricmp(a[2], "all"));
     else if (!_stricmp(a[0], "set") && k >= 0 && n >= 5) cmd_set(k, atoi(a[2]), a[3], atoi(a[4]));
     else if (!_stricmp(a[0], "fill") && k >= 0 && n >= 3) cmd_fill(k, atoi(a[2]));
@@ -1167,7 +1172,7 @@ static void auto_click(int x, int y, const char *what)
     LbInputMouseButton(0, 1);
     rel_button = 0;
     rel_at = GetTickCount() + 150;
-    gw_log("net auto: %s (%d,%d) at %llu ms", what, x, y, (unsigned long long)SDL_GetTicks());
+    gw_log("auto click: %s (%d,%d) at %llu ms", what, x, y, (unsigned long long)SDL_GetTicks());
 }
 static void net_auto_set(const char *how, int n)
 {
@@ -1220,6 +1225,121 @@ static void net_auto_poll(void)
     }
 }
 
+/* start N: a new single-player game at level N, with no briefing to click
+ * through. From the main menu: SINGLE PLAYER (320, 100). The briefing
+ * screen (interface 0x86a11, the subobject at +0x9d1 of the briefing
+ * object 0x86040; no planet to choose) sets the level up in its first
+ * animation stages (object +0x9a9: 0, 1, 2, 3, then 7 = the text typing,
+ * ~2 s); a click at stage 9 starts the level (0x7b11: +0x9b7 = 1,
+ * IFCBase::plugIn 0x157ec = 0x85eb0, the level loader, pullOut 0x157f0 =
+ * the briefing). Once the stage is back at 7 the level byte (player +0x6e7)
+ * is set to N - 1 and that switch is made at once. Done when the level
+ * runs (`wait level`). */
+#define IFC_BRIEFING 0x86a11
+#define IFC_PLUG_IN  0x157ec
+#define IFC_PULL_OUT 0x157f0
+#define IFC_LOADER   0x85eb0
+#define BRIEF_OBJ    0x86040     /* the briefing object; its interface is +0x9d1 */
+#define BRIEF_STAGE  0x9a9
+#define BRIEF_GO     0x9b7
+static int start_state, start_level;
+static uint64_t start_at;
+static void start_poll(void)
+{
+    uint64_t now = SDL_GetTicks();
+    if (!start_state || now < start_at || rel_at) return;
+    int in_menu = cur_ifc == g_data_base + IFC_MAIN_MENU;
+    int in_brief = cur_ifc == g_data_base + IFC_BRIEFING;
+    switch (start_state) {
+    case 1:   /* the main menu */
+        if (in_brief) start_state = 2;
+        else if (in_menu && now - ifc_since >= 1500) { auto_click(320, 100, "start: SINGLE PLAYER"); start_at = now + 2000; }
+        break;
+    case 2:   /* the briefing: its stage is reset to 0 when it opens */
+        if (in_brief && D8(BRIEF_OBJ + BRIEF_STAGE) < 7) start_state = 3;
+        break;
+    case 3: { /* stage 7: set up, the text typing; straight on */
+        if (!in_brief || D8(BRIEF_OBJ + BRIEF_STAGE) < 7) break;
+        uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+        D8(pl + PLAYER_LEVEL) = (uint8_t)(start_level - 1);
+        D8(BRIEF_OBJ + BRIEF_GO) = 1;
+        D32(IFC_PLUG_IN) = g_data_base + IFC_LOADER;
+        D32(IFC_PULL_OUT) = g_data_base + IFC_BRIEFING;
+        gw_log("start: briefing skipped at %llu ms, level %d", (unsigned long long)now, start_level);
+        start_state = 4;
+        break;
+    }
+    case 4:
+        if (level_reported) {
+            gw_log("start: level %d running at %llu ms", start_level, (unsigned long long)now);
+            start_state = 0;
+        }
+        break;
+    }
+}
+
+static void start_begin(int level)
+{
+    if (level < 1 || level > 25) { out("start: level 1..25"); return; }
+    if (cur_ifc != g_data_base + IFC_MAIN_MENU && cur_ifc != g_data_base + IFC_BRIEFING) {
+        out("start: from the main menu or the briefing screen");
+        return;
+    }
+    start_level = level;
+    /* on a briefing already set up: straight on */
+    start_state = cur_ifc == g_data_base + IFC_BRIEFING && D8(BRIEF_OBJ + BRIEF_STAGE) >= 7 ? 3 : 1;
+    start_at = 0;
+    out("start: level %d", level);
+}
+
+/* team [nolaunch]: on a level's SELECT TEAM panel (the landing pad panel,
+ * from level 3 on), one specialist of each class into the team, then the
+ * big red button lands the rocket. The crew grid has a cell per class
+ * (engineer top left, botanist top right, geneticist bottom left, ranger
+ * bottom right); a click on a cell adds that class's next specialist
+ * (GWRecomp ClonePad::FindBestSpecialist). An empty class has no figure
+ * and the click does nothing. The ship's crew (player +0x15, TheShip:
+ * numCrew, crew[32] of 36 bytes: name[20], sex, race +21, class +22,
+ * ability +23, flags +32, bit 0 = landed) is logged. */
+#define SHIP_OFF   0x15
+#define CUR_PAD_PTR 0x859bc   /* the side panel's open pad */
+#define CLONE_PAD  0x85b89    /* the landing pad panel (GWRecomp ClonePad) */
+#define CREW_SIZE  36
+static int team_step = -1, team_launch;
+static uint64_t team_at;
+static void cmd_team(int launch)
+{
+    static const char *cls[4] = {"engineer", "botanist", "geneticist", "ranger"};
+    uint32_t ship = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER) + SHIP_OFF;
+    int n = D8(ship);
+    if (D32(CUR_PAD_PTR) != g_data_base + CLONE_PAD) {
+        out("team: no SELECT TEAM panel (levels 1..3 land their team by themselves)");
+        return;
+    }
+    if (n < 1 || n > 32) { out("team: no crew (%d)", n); return; }
+    int per[4] = {0};
+    for (int i = 0; i < n; i++) {
+        uint32_t s = ship + 1 + CREW_SIZE * (uint32_t)i;
+        if (D8(s + 22) < 4 && !(D8(s + 32) & 1)) per[D8(s + 22)]++;
+    }
+    out("team: crew %d: %d %s, %d %s, %d %s, %d %s (the game picks the best of each)", n,
+        per[0], cls[0], per[1], cls[1], per[2], cls[2], per[3], cls[3]);
+    D8(0x80bfc + 0x48) = 0;   /* the SELECT TEAM help bubble */
+    team_launch = launch;
+    team_step = 0;
+    team_at = 0;
+}
+static void team_poll(void)
+{
+    static const short cell[5][2] = {{31, 204}, {75, 206}, {31, 240}, {75, 242}, {40, 357}};
+    uint64_t now = SDL_GetTicks();
+    if (team_step < 0 || now < team_at || rel_at) return;
+    if (team_step == 4 && !team_launch) { team_step = -1; return; }
+    auto_click(cell[team_step][0], cell[team_step][1], team_step < 4 ? "team: crew cell" : "team: the red button");
+    team_at = now + 400;
+    if (++team_step > 4) team_step = -1;
+}
+
 /* GWPORT_CMDS: "ms:command;+ms:command;..." (ms from the start, +ms after
  * the previous step) */
 static char *script;
@@ -1267,6 +1387,8 @@ void debugcmd_poll(void)
     }
     watch_screen();
     net_auto_poll();
+    start_poll();
+    team_poll();
     gridwatch_poll();
     if (zoom_left && SDL_GetTicks() >= zoom_at) {
         int d = zoom_left > 0 ? 1 : -1;
