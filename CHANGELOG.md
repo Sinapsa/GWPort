@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.17, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.18, 2026-12-17)
 - Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
 - README: how to put the music rips in GAME\MUSIC; they play in name order, so name them in the CD's order.
 - The numpad keys are grouped by kind, a row each: picture (7 filter, 8 NTSC), speed (4 game speed, 5 turbo while held, + and - scroll speed), effects (0 all, 1 ripples, 2 waves, 3 GOOP); Numpad / turns the cheat mode off.
@@ -18,6 +18,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - A LOCAL / INTERNET switch in place of the Multiplay screen's QUIT button (the X leaves the screen): INTERNET opens the port on the router (UPnP), LOCAL (the default) leaves the router alone. A click while the router is being asked is queued (the label changes at once) and done afterwards.
 - Network game in Modern wide: the other players' name labels stand over their people again (they were drawn too far right).
 - Modern wide: a level starts with the view centred on your landing site, as in classic (it was at the bottom right).
+- Modern controls: creatures take an order on your own buildings (crabs helping an upgrade) with a right click, as everywhere else; a left click there selects the building.
 
 ## v0.8 - The launcher (v0.8.0 - v0.8.89, 2026-12-09/10)
 - A settings window opens before the game: the Gene Wars folder with Browse and checks, view, screen, game speed and films. Every choice is saved in gwport.ini.

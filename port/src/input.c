@@ -441,7 +441,12 @@ static void mouse_button_raw(int button, unsigned char pressed)
  *                           specialist's map action under the pointer
  *                           (0x85aa4 > 0: attack 8, study 9, ...), or a
  *                           creature selected and the thing another
- *                           player's (attack); else right
+ *                           player's (attack), or the pointer showing an
+ *                           order for them (0x17450, e.g. a crab helping an
+ *                           upgrade on your own building); else right
+ *   left on a thing that is such a creature order -> right, then left: v1.1's
+ *                           right on it deselects them, the left then selects
+ *                           the thing instead of giving the order
  *   a row armed in the specialist's panel list (a building, a plant zone,
  *   a ranger order; buildkeys.c) or a building being placed (MapDisplay
  *   flags bit 0x40): left places it as in v1.1; right unpicks the row only
@@ -464,6 +469,7 @@ static void mouse_button_raw(int button, unsigned char pressed)
 #define SELECTED_THING 0x17434   /* Thing *: +6 kind (1 creature, 3 specialist, 4 building), +24 owner */
 #define LOCAL_PLAYER   0x17431
 #define GROUP_COUNT    0x85e1a   /* u16: things in the box group (GroupSelect +0x264) */
+#define POINTER_ANIM   0x17450   /* the pointer's animation row (table *0x8590c); 0 = the arrow */
 #define DRAG_PX 4
 #define REPEAT_MS 1500
 
@@ -475,6 +481,7 @@ static int modern = -1;
 static int sent_as[3] = {-1, -1, -1};   /* per real button: what its press sent */
 static int left_wait, wait_x, wait_y;
 static int right_up_due;                 /* a synthetic right click's release, next poll */
+static int sel_stage, sel_up_early, left_up_due;   /* left on a creature order: right, then left */
 
 static int modern_on_map(void)
 {
@@ -505,8 +512,17 @@ static int modern_order(uint32_t hover)
         creatures = sel[6] == 1;
     } else creatures = D16(GROUP_COUNT) > 0;
     if (!creatures) return 0;
-    if (h[6] == 2) return 1;
+    if (h[6] == 2 || D32(POINTER_ANIM)) return 1;
     return h[24] != me && (h[6] == 1 || h[6] == 3 || h[6] == 4);
+}
+
+/* modern_order for selected creatures only (a specialist's left click on a
+ * thing still gives his map action, as before) */
+static int modern_creature_order(uint32_t hover)
+{
+    const uint8_t *sel = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
+    if (sel ? sel[6] != 1 : !D16(GROUP_COUNT)) return 0;
+    return modern_order(hover);
 }
 
 static void modern_move(void)
@@ -527,6 +543,18 @@ static void modern_poll(void)
         right_up_due = 0;
         mouse_button_raw(1, 0);
     }
+    if (left_up_due) {
+        left_up_due = 0;
+        mouse_button_raw(0, 0);
+    }
+    if (sel_stage == 1) {          /* the deselecting right click's release */
+        sel_stage = 2;
+        mouse_button_raw(1, 0);
+    } else if (sel_stage == 2) {   /* then the left press that selects */
+        sel_stage = 0;
+        mouse_button_raw(0, 1);
+        if (sel_up_early) { sel_up_early = 0; left_up_due = 1; }
+    }
 }
 
 void LbInputMouseButton(int button, unsigned char pressed)
@@ -540,6 +568,7 @@ void LbInputMouseButton(int button, unsigned char pressed)
             right_up_due = 1;
             return;
         }
+        if (button == 0 && sel_stage) { sel_up_early = 1; sent_as[0] = -1; return; }
         if (sent_as[button] == -2) { sent_as[button] = -1; return; }   /* swallowed */
         int b = sent_as[button] >= 0 ? sent_as[button] : button;
         sent_as[button] = -1;
@@ -560,6 +589,12 @@ void LbInputMouseButton(int button, unsigned char pressed)
             left_wait = 1;
             wait_x = ptr_x;
             wait_y = ptr_y;
+            return;
+        }
+        if (button == 0 && hover && !sel_stage && modern_creature_order(hover)) {
+            sel_stage = 1;
+            sent_as[0] = 0;
+            mouse_button_raw(1, 1);
             return;
         }
         if (button == 1)   /* repeat: v1.1's deselect */
