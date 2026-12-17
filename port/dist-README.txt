@@ -12,7 +12,9 @@ Starting
 3. Press Browse... and choose the GAME folder of your Gene Wars installation
    (picking the CD or install folder above it also works). The checks under
    the path turn on when the folder is right.
-4. Choose view, screen, game speed and films, then press START GAME.
+4. Choose view, screen, game speed and films (Options), then press START.
+   CONTINUE loads your newest save. PLAY FROM LEVEL starts a new game at
+   any of the 25 levels, from its briefing or straight on the planet.
 
 Your choices are saved in gwport.ini next to gwport.exe. With "Start directly"
 the game starts at once next time; hold Shift while starting gwport.exe to

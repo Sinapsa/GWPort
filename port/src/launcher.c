@@ -97,6 +97,8 @@ void launcher_load(GwSettings *s)
     s->wasd = 1;
     s->net_port = 4545;
     s->net_internet = 0;   /* user: LOCAL by default */
+    s->start_level = 1;
+    s->start_brief = 1;   /* user: the briefing shows */
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -143,6 +145,8 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", v);
         else if (!_stricmp(k, "net_port")) { int p = atoi(v); if (p > 0 && p <= 65535) s->net_port = p; }
         else if (!_stricmp(k, "net_play")) s->net_internet = _stricmp(v, "local") != 0;
+        else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 25) s->start_level = l; }
+        else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
     }
     fclose(f);
 }
@@ -193,10 +197,14 @@ static int save_settings(const GwSettings *s)
                "net_address = %s\n"
                "net_port = %d\n"
                "; internet (the host's router opens the port by UPnP) or local\n"
-               "net_play = %s\n",
+               "net_play = %s\n"
+               "; the launcher's Play from level: the level (1..25), 1 = stop on its briefing screen\n"
+               "start_level = %d\n"
+               "start_briefing = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
-            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port, s->net_internet ? "internet" : "local");
+            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port, s->net_internet ? "internet" : "local",
+            s->start_level, s->start_brief);
     fclose(f);
     return 1;
 }
@@ -246,6 +254,11 @@ void launcher_apply(const GwSettings *s)
     if (s->load_slot >= 1 && s->load_slot <= 8) {   /* Continue */
         snprintf(n, sizeof n, "%d", s->load_slot);
         put_env("GWPORT_LOAD", n);
+        put_env("GWPORT_NOINTRO", "1");
+    }
+    if (s->play_level && s->start_level >= 1 && s->start_level <= 25) {   /* Play from level (debugcmd.c start) */
+        snprintf(n, sizeof n, s->start_brief ? "%d brief" : "%d", s->start_level);
+        put_env("GWPORT_START", n);
         put_env("GWPORT_NOINTRO", "1");
     }
 }
@@ -740,26 +753,39 @@ static void draw_play(void)
     }
     if (!ui.st.ready) text(cv.f_body, 266, 168, C_WARN, L"Choose your Gene Wars folder below.", 0);
 
-    float cx = 268;
-    chip(&cx, 196, view_names[s->view]);
-    chip(&cx, 196, speed_names[s->speed]);
-    chip(&cx, 196, s->fullscreen ? L"Fullscreen" : L"Window");
+    if (ui.st.ready) {   /* else the folder warning is there */
+        float cx = 268;
+        chip(&cx, 176, view_names[s->view]);
+        chip(&cx, 176, speed_names[s->speed]);
+        chip(&cx, 176, s->fullscreen ? L"Fullscreen" : L"Window");
+    }
 
-    text(cv.f_label, 266, 238, C_AMBER, L"MOVIES", 0);
-    static const wchar_t *const vids[3] = {L"Play all", L"Skip intro", L"Skip all"};
-    int c = segments(266, 260, 452, 28, vids, 3, s->videos, 0);
-    if (c >= 0) { s->videos = c; changed(); }
-    static const wchar_t *const vid_help[3] = {
-        L"The Bullfrog logo, the intro and every movie in the game.",
-        L"Skips the logo, intro and title movies; the others still play.",
-        L"No movies at all."};
-    text(cv.f_small, 268, 294, C_DIM, vid_help[s->videos], 0);
+    /* Play from level: a new game at level N, its briefing shown or skipped */
+    text(cv.f_label, 266, 214, C_AMBER, L"PLAY FROM LEVEL", 0);
+    if (button(266, 236, 32, 28, L"\u2212", s->start_level > 1 ? B_GHOST : B_DISABLED, cv.f_button)) {
+        s->start_level--; changed();
+    }
+    wchar_t lv[8];
+    swprintf(lv, 8, L"%d", s->start_level);
+    rr_fill(302, 236, 44, 28, 8, C_SCREEN, C_SCREEN, 1);
+    rr_line(302, 236, 44, 28, 8, 1, C_SCREEN2, 1);
+    text_in(cv.f_button, 302, 236, 44, 28, C_TEAL, lv);
+    if (button(350, 236, 32, 28, L"+", s->start_level < 25 ? B_GHOST : B_DISABLED, cv.f_button)) {
+        s->start_level++; changed();
+    }
+    static const wchar_t *const brief[2] = {L"Briefing", L"Skip briefing"};
+    int c = segments(394, 236, 220, 28, brief, 2, s->start_brief ? 0 : 1, 0);
+    if (c >= 0) { s->start_brief = c == 0; changed(); }
+    if (button(626, 236, 92, 28, L"PLAY", ui.st.ready ? B_PRIMARY : B_DISABLED, cv.f_button)) {
+        s->play_level = 1;
+        ui.result = 1;
+    }
 
-    text(cv.f_label, 266, 338, C_AMBER, L"LAUNCHER", 0);
+    text(cv.f_label, 266, 290, C_AMBER, L"LAUNCHER", 0);
     static const wchar_t *const show[2] = {L"Show at start", L"Skip"};
-    c = segments(266, 360, 452, 28, show, 2, s->show ? 0 : 1, 0);
+    c = segments(266, 312, 452, 28, show, 2, s->show ? 0 : 1, 0);
     if (c >= 0) { s->show = c == 0; changed(); }
-    text(cv.f_small, 268, 394, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
+    text(cv.f_small, 268, 346, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
 }
 
 /* ---- options: a scrolling list; an option's explanation is a tooltip on its name */
@@ -881,6 +907,11 @@ static void draw_options(void)
                 L"below it. Fit height: enlarged to the screen's height (it covers a little more of the map).",
                 panels, 2, s->panel, 0);
     if (c >= 0) { s->panel = c; changed(); }
+    static const wchar_t *const vids[3] = {L"Play all", L"Skip intro", L"Skip all"};
+    c = opt_row(L"Movies", L"Play all: the Bullfrog logo, the intro and every movie in the game. Skip intro: skips "
+                L"the logo, intro and title movies; the others still play. Skip all: no movies at all.",
+                vids, 3, s->videos, 0);
+    if (c >= 0) { s->videos = c; changed(); }
 
     opt_header(L"CONTROLS");
     static const wchar_t *const ctl[2] = {L"Classic", L"Modern"};

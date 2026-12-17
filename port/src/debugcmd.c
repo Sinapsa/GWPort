@@ -323,7 +323,7 @@ static int rel_button = -1, rel_key = -1, rel_hotkey = -1;
  * decide by it: with none a left press is a click on the ground) */
 static int press_button = -1;
 static void cmd_team(int launch);
-static void start_begin(int level);
+static void start_begin(int level, int brief);
 static DWORD press_at;
 static DWORD rel_hotkey_at;
 static DWORD rel_at;
@@ -732,7 +732,7 @@ static void run(char *line)
         if (s < 1 || s > 8) out("load: slot 1..8");
         else { vid_autoload_request(s - 1); switch_pending = 1; out("load: slot %d requested", s); }
     } else if (!_stricmp(a[0], "level") && n >= 2) cmd_level(atoi(a[1]));
-    else if (!_stricmp(a[0], "start") && n >= 2) start_begin(atoi(a[1]));
+    else if (!_stricmp(a[0], "start") && n >= 2) start_begin(atoi(a[1]), n >= 3 && !_stricmp(a[2], "brief"));
     else if (!_stricmp(a[0], "team")) cmd_team(!(n >= 2 && !_stricmp(a[1], "nolaunch")));
     else if (!_stricmp(a[0], "dump") && k >= 0) cmd_dump(k, n > 2 && !_stricmp(a[2], "all"));
     else if (!_stricmp(a[0], "set") && k >= 0 && n >= 5) cmd_set(k, atoi(a[2]), a[3], atoi(a[4]));
@@ -1242,21 +1242,32 @@ static void net_auto_poll(void)
 #define BRIEF_OBJ    0x86040     /* the briefing object; its interface is +0x9d1 */
 #define BRIEF_STAGE  0x9a9
 #define BRIEF_GO     0x9b7
-static int start_state, start_level;
+static int start_state, start_level, start_brief;   /* start_brief: stay on the briefing */
 static uint64_t start_at;
 static void start_poll(void)
 {
     uint64_t now = SDL_GetTicks();
-    if (!start_state || now < start_at || rel_at) return;
+    if (!start_state) return;
     int in_menu = cur_ifc == g_data_base + IFC_MAIN_MENU;
     int in_brief = cur_ifc == g_data_base + IFC_BRIEFING;
+    if (start_state == 1 && !in_brief) {   /* the level byte, every frame until the briefing reads it */
+        uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+        D8(pl + PLAYER_LEVEL) = (uint8_t)(start_level - 1);
+    }
+    if (now < start_at || rel_at) return;
     switch (start_state) {
     case 1:   /* the main menu */
         if (in_brief) start_state = 2;
         else if (in_menu && now - ifc_since >= 1500) { auto_click(320, 100, "start: SINGLE PLAYER"); start_at = now + 2000; }
         break;
     case 2:   /* the briefing: its stage is reset to 0 when it opens */
-        if (in_brief && D8(BRIEF_OBJ + BRIEF_STAGE) < 7) start_state = 3;
+        if (in_brief && D8(BRIEF_OBJ + BRIEF_STAGE) < 7) {
+            /* the level byte before the briefing sets the level up */
+            uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+            D8(pl + PLAYER_LEVEL) = (uint8_t)(start_level - 1);
+            gw_log("start: level %d set at briefing stage %d", start_level, D8(BRIEF_OBJ + BRIEF_STAGE));
+            start_state = start_brief ? 0 : 3;
+        }
         break;
     case 3: { /* stage 7: set up, the text typing; straight on */
         if (!in_brief || D8(BRIEF_OBJ + BRIEF_STAGE) < 7) break;
@@ -1278,8 +1289,9 @@ static void start_poll(void)
     }
 }
 
-static void start_begin(int level)
+static void start_begin(int level, int brief)
 {
+    start_brief = brief;
     if (level < 1 || level > 25) { out("start: level 1..25"); return; }
     if (cur_ifc != g_data_base + IFC_MAIN_MENU && cur_ifc != g_data_base + IFC_BRIEFING) {
         out("start: from the main menu or the briefing screen");
@@ -1363,6 +1375,17 @@ void debugcmd_poll(void)
             int pn = 2;
             sscanf(e, "%7s %d", how, &pn);
             net_auto_set(how, pn);
+        }
+        e = getenv("GWPORT_START");   /* "N" or "N brief": the launcher's Play from level */
+        if (e && *e) {
+            int lv = atoi(e);
+            if (lv >= 1 && lv <= 25) {
+                start_level = lv;
+                start_brief = strstr(e, "brief") != NULL;
+                start_state = 1;   /* waits for the main menu */
+                start_at = 0;
+                gw_log("start: level %d from GWPORT_START%s", lv, start_brief ? ", to its briefing" : "");
+            }
         }
         e = getenv("GWPORT_AI");
         if (e && *e == '0' && ai_set(0)) gw_log("ai: computer players off (GWPORT_AI=0)");
@@ -1480,6 +1503,7 @@ void debugcmd_settings(void)
         {"GWPORT_DEBUG", "cheat mode off at start"},
         {"GWPORT_NO_FIX", "original-game fixes on"},
         {"GWPORT_LOAD", "no autoload"},
+        {"GWPORT_START", "no new game at a level (N or \"N brief\": the launcher's Play from level)"},
     };
     gw_log("settings:");
     for (unsigned i = 0; i < sizeof s / sizeof s[0]; i++) {
