@@ -64,6 +64,7 @@ _wcs_\name:
         .endm
 
         /* Miles AIL 3.03 replacement (EngineRewrite bfsoundlib/src/x86-win-sdl/ail_sdl.c), cdecl */
+        CDECL_THUNK specinfo_tip, 5
         CDECL_THUNK AILSDL_startup, 0
         CDECL_THUNK AILSDL_shutdown, 0
         CDECL_THUNK AILSDL_set_preference, 2
@@ -142,6 +143,9 @@ _wcs_\name:
         WC_THUNK map_strip_window_thing, 4
         WC_THUNK map_strip_clip, 4
         WC_THUNK map_centre_on, 4
+        WC_THUNK specinfo_box_text, 4
+        WC_THUNK specinfo_tip_show, 4
+        WC_THUNK specinfo_tip_width, 4
         WC_THUNK zoom_cursor_draw, 4
         WC_THUNK zoom_mouse_place, 4
         WC_THUNK zoom_msg_text, 4

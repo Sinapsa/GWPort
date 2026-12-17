@@ -364,6 +364,7 @@ int zoom_cursor_layer(void);
 void zoom_before_present(void);
 void zoom_install(void);
 void goophelp_install(void);
+void specinfo_install(void);
 /* mapsprites.c: screen size for the inlined on-screen tests and the strip */
 extern int32_t map_os_w, map_os_h;
 #define LB_KEY_ON_ESC 0x9caf1   /* lbKeyOn[1] */
@@ -784,6 +785,7 @@ void video_hooks_install(void)
     map_sprites_install(wide_screen ? ww : 640, wide_screen ? wh : 480);
     zoom_install();
     goophelp_install();   /* goop capacity in the goop tooltip (goophelp.c) */
+    specinfo_install();   /* specialist speed and race in the panel (specinfo.c) */
     void pool_install(void);
     pool_install();   /* helper threads for the port's picture work (pool.c) */
     void fx_install(void);
