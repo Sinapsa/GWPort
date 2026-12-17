@@ -493,6 +493,31 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 | 0x6c280–0x6c450 | code | in-game terrain tile blit setup | — | guessed | Per 32-px tile: compares col*32 + view_x with GraphicsScreenWidth. Background-buffer address = b_screen + y*640 + x (640 pitch hard-coded). Calls setup_vecs from 0x6c2cc / 0x6c38d / 0x6c43c. The display object has +0x08/+0x0a = view x/y and +0x33/+0x35 = view w/h. |
 | 0x829e0 | code | game screen-mode setup (MAIN.MAP name unreliable) | wc | guessed | Mode 13 640x480 (or mode 1 320x200 when low-res), SetGraphicsWindow 640x480, LbMouseSetup, allocates b_screen. |
 
+## Movement (SmartMovingThing; A* routes: EngineRewrite `bio/src/pathfind.cpp`)
+
+Field offsets (EngineRewrite `smvthing.hpp`, checked against the code): Thing loc +0x07, tgt +0x0b, idx +0x0f, flags +0x15/+0x16, vtable +0x23; MovingThing altitude +0x27, velocity +0x2d, vector +0x39 (angle, pitch, speed); SmartMovingThing avoid +0x45, mflags +0x49 (u16), desiredAngle +0x4b, tgtBuilding +0x4d, moveTgt +0x50 (ThingIDX: s16 index, u8 type), impassableBits +0x53, routeTries +0x54. mflags: bits 0-1 avoiding (3 = waiting), 0x04 rescan, 0x08 rescan, 0x10 moving to the target, 0x20/0x200 done, 0x40/0x100 gave up. The map wraps: tile = (coord >> 8) & 0x7f, differences are taken in 15 bits (0x4ec60).
+
+| Offset | Obj | Name | Signature | Status | Notes |
+|---|---|---|---|---|---|
+| 0x49f60 | code | `gw_SmartMovingThing_Physics(thing)` | wc | verified | SmartMovingThing::Physics, vtable +0x94 of creatures (0x11d04) and specialists (0x12060), which the port points at `pathfind_physics` (the original is still run). Every 32nd turn: out of an impassable spot (0x72dd0 / 0x156e0). (mflags & 3) == 3 (waiting): retest the target tile every 4th turn (vtable +0x8c), routeTries 20 → give up (mflags \|= 0x140). Moving (0x10): every 4th turn or on rescan picks where to go (avoid point, else tgt; a followed thing's place; an impassable tgt moved by 0x4ff20), line test 0x4f890 from loc (or the avoid point); blocked: ScanAroundObstacle (0x494c0). Then steering (vtable +0xb4), move (0x48330). Walkers arrive (0x4aa7e) at speed ≤ 0x100 within 32 units (0x4ec60 ≤ 0x400) and call vtable +0x98; flyers use SquareTrueRange (vtable +0xb8) ≤ 0x190. |
+| 0x11d98 / 0x120f4 | data | Physics slot (+0x94) of the Creature / PlSpec vtables | code pointer | patched | Points at the port's `wct_pathfind_physics` (er_hooks.c `pathfind_install`; checked to hold 0x49f60 first). |
+| 0x49b60 | code | SmartMovingThing::SquareTrueRangeToWhereGoingTo | wc | verified | Vtable +0xb8 (creatures override: 0x37700). Followed thing → range to it; flying → 3D range to tgt; avoiding (mflags & 3) → to the avoid point; else to tgt. |
+| 0x49c10 | code | SmartMovingThing::VectorToWhereGoingTo(Vector &) | wc | verified | Vtable +0xbc (creatures: 0x37880). Same choice of point as 0x49b60. |
+| 0x50260 | code | `gw_XY_IsPassable(xy, impassableBits, allowedBuilding, mover)` | wc → u8 | verified | eax = &XY. Building at the point (0x4f740) unless it is the allowed one; flying creatures (species move byte 3) pass; terrain (0x70d00) must not be in impassableBits; tile clutter (0x70910) < 10. |
+| 0x4f890 | code | `gw_LineOfPassage(from, to, impassableBits, lastFree, mover, allowedBuilding)` | wc → u8 | verified | eax = &from, edx = to (XY), ecx = &lastFree; mover and building on the stack (ret 8). Steps 64 units along the line with the 0x50260 tests (inlined). 1 = clear (also when from itself is blocked), 0 = blocked and lastFree = the last free point. |
+| 0x4ab40 | code | SmartMovingThing::SetMoveInDir(angle, distance, flag) | wc | verified | Up to 16 tries of a point at angle / distance (sine tables 0x87fc / 0x7ffc), each tested with 0x50190. Found: tgt = point, routeTries 20, moving; else gave up (mflags \|= 0x140). 13 callers. |
+| 0x48150 | code | MovingThing thrust (vtable +0xa0) | wc | verified | Adds a thrust along the thing's angles to the velocity (+0x2d) and recomputes the vector (+0x39). |
+| 0x3910 | code | SmartMovingThing::SetMoveToTgt(XY) | wc | verified | tgt = XY, +0x16 &= 0x3f, mflags \|= 0x14 and &= 0xeffc, routeTries 20, tgtBuilding and moveTgt cleared. Debug command `goto`. |
+| 0x38e0 | code | SmartMovingThing::SetMoveToThing(Thing *) | wc | verified | As 0x3910, with moveTgt = the thing. |
+| 0x3940 / 0x3950 / 0x3960 | code | SetRescanPath / ClearAvoidLooping / ClearAvoidActive | wc | verified | mflags \|= 4 / +0x16 &= 0x7f / mflags &= 0xeffc and +0x16 &= 0x7f. |
+| 0x47920 | code | ThingIDX → Thing * | wc | verified | By type: creature 0x52f86 × 124, plant 0x5c0d6 × 51, specialist 0x622d6 × 200, building 0x63276 × 67, effect 0x67576 × 81, event 0x6b4be × 61, drone 0x6bade × 97, ethereal 0x6c6fe. |
+| 0x4ec60 | code | wrapped squared distance (XY *, XY) | wc | verified | Differences in 15 bits (shl 1, sar 1). |
+| 0x17472 | data | `gw_game_turn` | u32 | verified | The game turn counter (also in Game state). |
+| 0x472c | data | `gw_species_move` | 2 bytes per species | verified | Byte 0 == 3: the species flies (0x50260, 0x4f890). |
+| 0x52f86 | data | `gw_creatures` | Creature[300], 124 bytes | verified | Vtable 0x11d04. |
+| 0x622d6 | data | `gw_plspecs` | PlSpec[20], 200 bytes | verified | Vtable 0x12060. |
+| 0x63276 | data | `gw_buildings` | Building[256], 67 bytes | verified | |
+
 ## Network (Bullfrog dos_net library; the port's driver: `port/src/net.c`)
 
 The "IPX" service talks to an external real-mode driver through a shared command block, not to IPX itself. The port is that driver, over TCP. symbols_v11.csv's addresses for these library functions are wrong; the ones below are from the code.

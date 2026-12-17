@@ -42,7 +42,7 @@ LIBS     := -L$(SDL3)/lib -lSDL3 -lwinmm -lgdi32 -lole32 -luuid -lshell32 -lws2_
 ER_SRCS := \
     bflibrary/src/x86-win-sdl/sscreen.cpp \
     bflibrary/src/x86-win-sdl/spalette.cpp \
-    bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp bio/src/map.cpp
+    bflibrary/src/x86-win-sdl/swindows.cpp     bio/src/mapdisp.cpp bio/src/map.cpp bio/src/pathfind.cpp
 ER_CSRCS := bflibrary/src/general/poly_setup.c \
     bfsoundlib/src/x86-win-sdl/ail_sdl.c bfsoundlib/src/x86-win-sdl/cd_mp3.c
 

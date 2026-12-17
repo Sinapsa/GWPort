@@ -208,6 +208,27 @@ static void hook_er(const char *name, uint32_t off, void *target, const uint8_t 
         hook_jump(off, target, expect, len);
 }
 
+/* A* routes (ER bio/src/pathfind.cpp): the Physics slot (+0x94) of the
+ * creature and specialist vtables goes to pathfind_physics, which runs the
+ * original SmartMovingThing::Physics (0x49f60) with the route's corner as the
+ * target. GWPORT_PATHFIND=v11 (launcher Options) starts with v1.1 movement;
+ * the slot stays patched, pathfind_mode switches (net.c: the host's mode). */
+extern int pathfind_mode;
+void wct_pathfind_physics(void);
+static void pathfind_install(void)
+{
+    const char *m = getenv("GWPORT_PATHFIND");
+    if (m && (!_stricmp(m, "v11") || !strcmp(m, "0"))) pathfind_mode = 0;
+    static const uint32_t vtables[] = {0x11d04, 0x12060};   /* Creature, PlSpec */
+    for (unsigned i = 0; i < 2; i++) {
+        uint32_t *slot = (uint32_t *)DPTR(vtables[i] + 0x94);
+        if (*slot != (uint32_t)(uintptr_t)CODE(0x49f60))
+            gw_fatal("pathfind: vtable 0x%x +0x94 is 0x%x, not Physics", vtables[i], *slot);
+        *slot = (uint32_t)(uintptr_t)wct_pathfind_physics;
+    }
+    gw_log("pathfind: %s", pathfind_mode ? "A* routes" : "v1.1 movement");
+}
+
 void er_hooks_install(void)
 {
     const char *off = getenv("GWPORT_NO_ER");
@@ -252,4 +273,5 @@ void er_hooks_install(void)
         for (unsigned i = 0; i < sizeof fills / sizeof fills[0]; i++)
             hook_call(fills[i], wct_er_FillRefreshColumns, 0x86c10);
     }
+    pathfind_install();
 }

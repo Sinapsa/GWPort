@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.33, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.34, 2026-12-17)
+- A\* pathfinding: creatures and specialists of every player plan a route around water, walls and buildings instead of feeling their way round them, so they no longer get stuck behind a lake or in a bay. Options > Gameplay > Pathfinding switches back to the original; in a network game the host's setting counts.
 - The plant help (help mode, a click on a plant) shows how it spreads: how often it seeds, how far, its lifespan.
 - Launcher: Play from level starts a new game at any of the 25 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.
 - Launcher: type the level into Play from level's box; the stars behind the launcher drift down-left at 20 degrees and twinkle, the brightest with Hubble's four spikes (Options > Launcher > Animated stars); the Play page lost its settings chips and the Shift hint.

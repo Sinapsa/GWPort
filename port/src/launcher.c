@@ -45,6 +45,7 @@ static const char *const filter_ini[5] = {"sharp", "epx", "crt", "crtpro", "gues
 static const char *const ntsc_ini[3] = {"off", "simple", "guest"};
 static const char *const panel_ini[2] = {"original", "fit"};
 static const char *const controls_ini[2] = {"classic", "modern"};
+static const char *const pathfind_ini[2] = {"v11", "astar"};
 
 static void exe_dir(char *out, size_t n)
 {
@@ -89,6 +90,7 @@ void launcher_load(GwSettings *s)
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
     s->plants = 1;
+    s->pathfind = 1;
     s->vsync = 1;
     s->scroll = SCROLL_MEDIUM;
     s->fullscreen = 1;
@@ -139,6 +141,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "scroll_speed")) s->scroll = pick(v, scroll_ini, 3, s->scroll);
         else if (!_stricmp(k, "smooth_scroll")) s->smooth = atoi(v) != 0;
         else if (!_stricmp(k, "plant_balance")) s->plants = atoi(v) != 0;
+        else if (!_stricmp(k, "pathfinding")) s->pathfind = pick(v, pathfind_ini, 2, s->pathfind);
         else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 5, s->filter);
         else if (!_stricmp(k, "ntsc")) s->ntsc = pick(v, ntsc_ini, 3, s->ntsc);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
@@ -196,6 +199,8 @@ static int save_settings(const GwSettings *s)
                "wasd_scroll = %d\n"
                "; 1 = plants spread more slowly as the map fills up (from 256 of the 512 plants); 0 = as v1.1\n"
                "plant_balance = %d\n"
+               "; how units find their way: astar (routes around water, walls and buildings), v11 (as in 1996)\n"
+               "pathfinding = %s\n"
                "; network play (the Multiplay screen's fields): the host to join, the TCP port\n"
                "net_address = %s\n"
                "net_port = %d\n"
@@ -208,7 +213,7 @@ static int save_settings(const GwSettings *s)
                "launcher_stars = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
-            controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port, s->net_internet ? "internet" : "local",
+            controls_ini[s->controls], s->wasd, s->plants, pathfind_ini[s->pathfind], s->net_address, s->net_port, s->net_internet ? "internet" : "local",
             s->start_level, s->start_brief, s->stars);
     fclose(f);
     return 1;
@@ -252,6 +257,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "" : "0");
     put_env("GWPORT_GLIDE", s->smooth ? "" : "0");
     put_env("GWPORT_PLANT_BALANCE", s->plants ? "" : "0");
+    put_env("GWPORT_PATHFIND", pathfind_ini[s->pathfind]);
     put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
     put_env("GWPORT_WASD", s->wasd ? "" : "0");
     snprintf(n, sizeof n, "%d", s->scroll);
@@ -1029,6 +1035,12 @@ static void draw_options(void)
                 L"and the fastest kinds slow down the most, so there is room left for your botanists. Off: as in the "
                 L"original. Changes the game; all players of a network game need the same setting.", onoff_s, 2, s->plants, 0);
     if (c >= 0) { s->plants = c; changed(); }
+    static const wchar_t *const paths[2] = {L"Original", L"A*"};
+    c = opt_row(L"Pathfinding", L"How creatures and specialists find their way. A*: they plan a route around water, "
+                L"walls and buildings before they set off, so they no longer get stuck behind a lake or in a bay. "
+                L"Original: they walk straight and feel their way round what is in the way, as in 1996. In a "
+                L"network game the host's setting counts.", paths, 2, s->pathfind, 0);
+    if (c >= 0) { s->pathfind = c; changed(); }
 
     opt_header(L"EFFECTS");
     static const wchar_t *const onoff[2] = {L"Off", L"On"};

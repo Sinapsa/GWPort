@@ -186,14 +186,33 @@ static void deliver(const uint8_t *p, int len)
     st_recv++;
 }
 
+/* The port's own settings that change the game, from the host to each player
+ * that connects (a frame "to the host only" address, which the game never
+ * sends to players): "GWPS", then the pathfinding mode (ER pathfind.cpp). */
+extern int pathfind_mode;
+static void send_port_settings(struct conn *c)
+{
+    const uint8_t ps[5] = {'G', 'W', 'P', 'S', (uint8_t)pathfind_mode};
+    send_frame(c, ZERO6, my_node, ps, sizeof ps);
+}
+
 /* A frame from connection c (host side: route it; client side: it's ours). */
 static void on_frame(struct conn *c, const uint8_t *dest, const uint8_t *src, const uint8_t *p, int len)
 {
-    if (!is_host) { deliver(p, len); return; }
+    if (!is_host) {
+        if (!memcmp(dest, ZERO6, 6) && len >= 5 && !memcmp(p, "GWPS", 4)) {
+            if (pathfind_mode != p[4]) NLOG("pathfinding: the host's %s", p[4] ? "A*" : "v1.1");
+            pathfind_mode = p[4];
+            return;
+        }
+        deliver(p, len);
+        return;
+    }
     if (!c->known || memcmp(c->node, src, 6)) {
         memcpy(c->node, src, 6);
         c->known = 1;
         NLOG("player node %02x%02x%02x%02x%02x%02x connected", src[0], src[1], src[2], src[3], src[4], src[5]);
+        send_port_settings(c);
     }
     if (!memcmp(dest, ZERO6, 6)) return;   /* hello */
     int bcast = !memcmp(dest, BCAST, 6);

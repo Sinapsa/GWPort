@@ -347,6 +347,7 @@ _wct_vid_setup_vecs:
         WC_THUNK er_RegisterPoint, 3
         WC_THUNK er_FillRefreshColumns, 3
         WC_THUNK er_RadarDot, 3
+        WC_THUNK pathfind_physics, 1
 
         /* movie options (movie.c) */
         WC_THUNK movie_play, 4

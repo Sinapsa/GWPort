@@ -697,6 +697,7 @@ static void help(void)
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
     out("start N (a new game at level N, from the main menu) | team [nolaunch] (first of each class, the red button)");
     out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
+    out("path [on|off] (A* routes: mode, counters) | mover spec|creature I (movement state, route) | goto spec|creature I X Y | passmap spec|creature I [R]");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("groupact (each box group member's own order on the thing under the pointer; modern right click)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
@@ -765,6 +766,49 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "path")) {
+        /* A* routes (ER bio/src/pathfind.cpp): mode and counters */
+        extern int pathfind_mode;
+        extern unsigned long pathfind_plans, pathfind_expanded, pathfind_partial, pathfind_straight, pathfind_waited;
+        if (n >= 2) pathfind_mode = !_stricmp(a[1], "on") || !_stricmp(a[1], "astar") || !strcmp(a[1], "1");
+        out("path: %s; plans %lu (straight %lu, partial %lu), nodes %lu, waited %lu", pathfind_mode ? "A*" : "v1.1",
+            pathfind_plans, pathfind_straight, pathfind_partial, pathfind_expanded, pathfind_waited);
+    } else if (!_stricmp(a[0], "mover") && (k == T_SPEC || k == T_CRE) && n >= 3) {
+        /* a mover's SmartMovingThing state and its A* route */
+        uint8_t *p = thing(k, atoi(a[2]));
+        if (!p) { out("no %s %s", kinds[k].name, a[2]); return; }
+        int pathfind_describe(uint8_t *t, char *buf, int size);
+        char rb[700];
+        pathfind_describe(p, rb, sizeof rb);
+        out("mover %s %d: at %.2f,%.2f tgt %.2f,%.2f mflags 0x%04x routeTries %d impassable 0x%02x moveTgt %d/%d tgtBuilding %d/%d avoid %.2f,%.2f speed %d",
+            kinds[k].name, atoi(a[2]), *(int16_t *)(p + 7) / 256.0, *(int16_t *)(p + 9) / 256.0,
+            *(int16_t *)(p + 0xb) / 256.0, *(int16_t *)(p + 0xd) / 256.0, *(uint16_t *)(p + 0x49), p[0x54], p[0x53],
+            *(int16_t *)(p + 0x50), p[0x52], *(int16_t *)(p + 0x4d), p[0x4f],
+            *(int16_t *)(p + 0x45) / 256.0, *(int16_t *)(p + 0x47) / 256.0, *(int16_t *)(p + 0x3d));
+        out("mover %s %d: %s", kinds[k].name, atoi(a[2]), rb);
+    } else if (!_stricmp(a[0], "goto") && (k == T_SPEC || k == T_CRE) && n >= 5) {
+        /* SmartMovingThing::SetMoveToTgt (0x3910): walk to tile X Y (not a network order) */
+        uint8_t *p = thing(k, atoi(a[2]));
+        if (!p) { out("no %s %s", kinds[k].name, a[2]); return; }
+        GAME_CALL(0x3910, (uint32_t)(uintptr_t)p, xy_pack(atof(a[3]), atof(a[4])), 0, 0);
+        out("goto: %s %d to %.2f,%.2f", kinds[k].name, atoi(a[2]), atof(a[3]), atof(a[4]));
+    } else if (!_stricmp(a[0], "passmap") && (k == T_SPEC || k == T_CRE) && n >= 3) {
+        /* the tiles around a mover as its route planner sees them */
+        uint8_t *p = thing(k, atoi(a[2]));
+        if (!p) { out("no %s %s", kinds[k].name, a[2]); return; }
+        int rad = n >= 4 ? atoi(a[3]) : 12;
+        if (rad < 1) rad = 1;
+        if (rad > 30) rad = 30;
+        int pathfind_map(uint8_t *t, int rad, char *buf, int size);
+        static char mb[64 * 64 + 64];
+        pathfind_map(p, rad, mb, sizeof mb);
+        out("passmap %s %d (# blocked, . free, @ mover, G target, a.. route corners), %d tiles around:", kinds[k].name, atoi(a[2]), rad);
+        for (char *l = mb, *e; *l; l = e + 1) {
+            e = strchr(l, '\n');
+            if (!e) break;
+            *e = 0;
+            out("  %s", l);
+        }
     } else if (!_stricmp(a[0], "groupact")) {
         void modern_group_actions(void (*)(const char *, ...));
         modern_group_actions(out);
