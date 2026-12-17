@@ -276,6 +276,19 @@ uint32_t snd_vol(uint32_t d, uint32_t base)
     return v < 1 ? 1 : v;   /* still in range: quiet, never stopped */
 }
 
+/* samples that always play through a low-pass (Hz), whatever the distance:
+ * 14 LASDOWN2.WAV, the shield's pass-through sound (see SHIELD_PASS_VOL) */
+#define SHIELD_PASS_SAMPLE 14
+#define SHIELD_PASS_LP     1800.0f
+
+/* the distance low-pass hz (0 = none) for the request's sample */
+static float sample_lowpass(uint32_t req, float hz)
+{
+    if (req && *(uint8_t *)(uintptr_t)(req + 0x10) == SHIELD_PASS_SAMPLE)
+        return hz > 0 && hz < SHIELD_PASS_LP ? hz : SHIELD_PASS_LP;
+    return hz;
+}
+
 static void set_lowpass(uint32_t entry, float hz)
 {
     if (entry) AILSDL_set_sample_lowpass((HSAMPLE)(uintptr_t)*(uint32_t *)(uintptr_t)entry, hz);
@@ -286,7 +299,7 @@ static void set_lowpass(uint32_t entry, float hz)
 uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req);
 uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req)
 {
-    set_lowpass(*(uint32_t *)(uintptr_t)req, dist_lowpass(d));
+    set_lowpass(*(uint32_t *)(uintptr_t)req, sample_lowpass(req, dist_lowpass(d)));
     if (AILSDL_trace >= 2) gw_log("snd: update at distance %u: volume %u -> %u", d, base & 0xff, snd_vol(d, base));
     return snd_vol(d, base);
 }
@@ -317,7 +330,8 @@ uint32_t snd_start_vol(uint32_t vol, uint32_t req, uint32_t mgr)
 void snd_started(uint32_t req, uint32_t entry);
 void snd_started(uint32_t req, uint32_t entry)
 {
-    if (start_lp > 0) set_lowpass(entry, start_lp);
+    float hz = sample_lowpass(req, start_lp);
+    if (hz > 0) set_lowpass(entry, hz);
 }
 
 /* overwrite `n` bytes of code at `off`, which must hold `expect` */
@@ -345,8 +359,21 @@ static void patch_call_jmp(uint32_t off, const uint8_t *expect, const uint8_t *p
     patch(off, expect, b, npre + 7);
 }
 
+/* The shield's pass-through sound (the user: "too loud and obnoxious"):
+ * the shield's scan of the things in its range (0x27480; ShieldScan, ER
+ * scanadv.hpp) lets an allowed thing through with effect 0x41 and
+ * Thing::Sound (vtable +0x44) LASDOWN2.WAV (sample 14) at pitch 75 and
+ * volume 0x7f, the loudest, from four places. Now SHIELD_PASS_VOL. (The
+ * bounce off a shield, 0x27442, plays LASHIELD.WAV and stays as it was.) */
+static const uint32_t shield_pass_push[] = {0x275af, 0x27643, 0x276bb, 0x27852};   /* push $0x7f */
+#define SHIELD_PASS_VOL 0x40
+
 static void distant_sound_install(void)
 {
+    for (int i = 0; i < 4; i++) {
+        static const uint8_t px[] = {0x6a, 0x7f}, pp[] = {0x6a, SHIELD_PASS_VOL};
+        patch(shield_pass_push[i], px, pp, 2);
+    }
     extern char wct_snd_vol[], wct_snd_vol_update[], wct_snd_start[];
     /* ComputeVolume, after the distance: movzx edx, byte [esp+4] (the volume) */
     static const uint8_t cv_x[] = {0x3d, 0x00, 0x1a, 0x00, 0x00, 0x7d, 0x49, 0x3d, 0x00, 0x0c, 0x00, 0x00};

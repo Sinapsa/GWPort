@@ -2,11 +2,12 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.29, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.31, 2026-12-17)
 - The plant help (help mode, a click on a plant) shows how it spreads: how often it seeds, how far, its lifespan.
 - Launcher: Play from level starts a new game at any of the 25 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.
 - Launcher: type the level into Play from level's box; the stars behind the launcher drift down-left at 20 degrees and twinkle, the brightest with Hubble's four spikes (Options > Launcher > Animated stars); the Play page lost its settings chips and the Shift hint.
 - Launcher: titles, labels and buttons in the Audiowide font (SIL Open Font License, OFL-Audiowide.txt next to gwport.exe), close to the briefing screen's lettering.
+- The shield's sound when something passes through it is half as loud and muffled (low-passed).
 - Modern controls: a specialist's order on a thing (upgrade, repair, study, ...) is the right click, the left click selects the thing; a box group's right click on a thing gives each member its own order there (the engineer upgrades, the crabs then help).
 - Release v0.9.0: everything below, from the launcher and the modern controls to the GPU screen filters.
 - README: how to put the music rips in GAME\MUSIC; they play in name order, so name them in the CD's order.
