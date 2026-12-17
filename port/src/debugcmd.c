@@ -148,6 +148,7 @@ static const struct { int kind; const char *name; int off, size; } fields[] = {
     {T_CRE, "life", 102, 2},         {T_CRE, "energy", 104, 2},
     {T_CRE, "health", 106, 2},       {T_CRE, "state", 94, 1},
     {T_CRE, "mode", 95, 1},          {T_CRE, "species", 122, 1},
+    {T_CRE, "flags", 0x61, 1},       /* bit 4 (4): its special power, as after a Monolith */
     {T_PLANT, "health", 44, 2},      {T_PLANT, "age", 47, 1},
     {T_PLANT, "wood", 48, 1},        {T_PLANT, "species", 43, 1},
     {T_BLD, "health", 43, 2},        {T_BLD, "type", 45, 1},
@@ -317,6 +318,11 @@ static int zoom_left;          /* wheel notches still to turn (one per 150 ms: o
 static uint64_t zoom_at;
 static int switch_pending;   /* `load` ran and the screen has not changed yet (watch_screen) */
 static int rel_button = -1, rel_key = -1, rel_hotkey = -1;
+/* `click`: the press comes 100 ms after the pointer moved, so the game has
+ * drawn a frame and knows the thing under the pointer (the modern controls
+ * decide by it: with none a left press is a click on the ground) */
+static int press_button = -1;
+static DWORD press_at;
 static DWORD rel_hotkey_at;
 static DWORD rel_at;
 
@@ -336,9 +342,8 @@ static void cmd_click(double x, double y, int right)
     long cx, cy;
     if (!screen_of(x, y, &cx, &cy)) { out("click: not in a level"); return; }
     LbInputMouseMove(cx, cy);
-    LbInputMouseButton(right, 1);
-    rel_button = right;
-    rel_at = GetTickCount() + 150;
+    press_button = right;
+    press_at = GetTickCount() + 100;
     out("click: %s at tile %.2f,%.2f = canvas %ld,%ld", right ? "right" : "left", x, y, cx, cy);
 }
 
@@ -1191,6 +1196,12 @@ void debugcmd_poll(void)
         }
         e = getenv("GWPORT_AI");
         if (e && *e == '0' && ai_set(0)) gw_log("ai: computer players off (GWPORT_AI=0)");
+    }
+    if (press_button >= 0 && (int32_t)(now - press_at) >= 0) {
+        LbInputMouseButton(press_button, 1);
+        rel_button = press_button;
+        rel_at = now + 150;
+        press_button = -1;
     }
     if (rel_at && (int32_t)(now - rel_at) >= 0) {
         if (rel_button >= 0) LbInputMouseButton(rel_button, 0);
