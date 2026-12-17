@@ -169,6 +169,10 @@ extern int AILSDL_trace;
  * with the mixer locked at its first mix after a start: quick, and no
  * AILSDL calls */
 extern float (*AILSDL_pitch_for)(HSAMPLE S);
+/* Optional: play only part of a one-shot sample. Asked at its first mix;
+ * returns 1 and w = {start, fade-in end, fade-out start, end} as fractions
+ * of its length: it plays from start, fading in, and stops at end. */
+extern int (*AILSDL_window_for)(HSAMPLE S, float w[4]);
 /* low-pass a sample at hz (0 = off), for distant sounds; reset when it starts */
 void AILSDL_set_sample_lowpass(HSAMPLE S, float hz);          /* 1: log sample starts and files, 2: also stream buffers */
 

@@ -218,6 +218,25 @@ static float pitch_for(HSAMPLE S)
     return 1.0f;
 }
 
+/* The shield's pass-through (LASDOWN2.WAV, sample 14, at the game's pitch
+ * 75; see SHIELD_PASS_VOL) plays only a part (the user: "play it with fade
+ * in at around 40% from start and fade out on 60 to 75%"): from 40%, faded
+ * in by 45%, out from 60% to 75%, where it stops; about 0.45 s instead of
+ * 1.5. Laser shots play the same sample at pitch 100 and stay whole. */
+static int window_for(HSAMPLE S, float w[4])
+{
+    for (int i = 0; i < SAMPLE_INFO_N; i++) {
+        uint32_t e = SAMPLE_INFO + (uint32_t)i * 25;
+        if (D32(e) != (uint32_t)(uintptr_t)S) continue;
+        int id = (int16_t)D16(e + 18), pitch = (int16_t)D16(e + 8);
+        if (AILSDL_trace) gw_log("snd: window? slot %d id %d pitch %d rate %d", i, id, pitch, (int)S->playback_rate);
+        if (id != 14 || pitch >= 100 || pitch <= 0) return 0;
+        w[0] = 0.40f; w[1] = 0.45f; w[2] = 0.60f; w[3] = 0.75f;
+        return 1;
+    }
+    return 0;
+}
+
 /* Distant sounds (the user: far sounds were cut off or came in short bits).
  * The sound manager (code 0x25300..0x268b0) turns a thing's distance from
  * the view centre (0x4ed60, map units, Euclidean) into a volume in three
@@ -351,14 +370,15 @@ static void patch_call_jmp(uint32_t off, const uint8_t *expect, const uint8_t *p
  * Thing::Sound (vtable +0x44) LASDOWN2.WAV (sample 14) at pitch 75 and
  * volume 0x7f, the loudest, from four places, whenever your own or an
  * ally's thing crosses the shield's edge. Now SHIELD_PASS_VOL. (Every
- * laser shot, EF_LASER in 0x73bf0, plays the same sample.) (The
- * bounce off a shield, 0x27442, plays LASHIELD.WAV and stays as it was.) */
-static const uint32_t shield_pass_push[] = {0x275af, 0x27643, 0x276bb, 0x27852};   /* push $0x7f */
+ * laser shot, EF_LASER in 0x73bf0, plays the same sample.) The bounce off
+ * a shield (an enemy's thing, BounceThingOffShield 0x271e0) plays
+ * LASHIELD.WAV at 0x27442, also at 0x7f: the same volume now. */
+static const uint32_t shield_pass_push[] = {0x275af, 0x27643, 0x276bb, 0x27852, 0x27442};   /* push $0x7f */
 #define SHIELD_PASS_VOL 0x40
 
 static void distant_sound_install(void)
 {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         static const uint8_t px[] = {0x6a, 0x7f}, pp[] = {0x6a, SHIELD_PASS_VOL};
         patch(shield_pass_push[i], px, pp, 2);
     }
@@ -404,6 +424,7 @@ void sound_hooks_install(void)
     AILSDL_trace = tr ? atoi(tr) : 0;
     const char *pv = getenv("GWPORT_SFX_PITCH");
     if (!(pv && pv[0] == '0')) AILSDL_pitch_for = pitch_for;
+    AILSDL_window_for = window_for;
     for (unsigned i = 0; i < sizeof ail_hooks / sizeof ail_hooks[0]; i++)
         hook_jump(ail_hooks[i].off, ail_hooks[i].target, ail_hooks[i].expect, 4);
     /* Smacker's MSS sound clock (via pointer 0xc82c): ms from AIL timer ticks

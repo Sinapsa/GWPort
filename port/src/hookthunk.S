@@ -452,6 +452,22 @@ _gf_ownrow_thunk:
         jmp     *_gf_ownrow_back
 1:      jmp     *_gf_ownrow_skip
 
+/* gamefix.c: 0x276ec in the shield's scan (jumped to), esi = an effect
+ * crossing the shield's edge: a dragged plant (+0x45 EF_DRAGWOODDISK 0x24,
+ * EF_DRAGTREE 0x43) is let alone (on to 0x27514, the next thing); the rest
+ * runs the 8 bytes replaced and goes on at 0x276f4. */
+        .globl  _gf_shield_drag_thunk
+_gf_shield_drag_thunk:
+        cmpb    $0x24, 0x45(%esi)
+        je      1f
+        cmpb    $0x43, 0x45(%esi)
+        je      1f
+        mov     0x23(%esi), %edx
+        mov     %esi, %eax
+        mov     %esi, -0x18(%ebp)
+        jmp     *_gf_shield_drag_back
+1:      jmp     *_gf_shield_drag_skip
+
 /* gamefix.c: the level byte (player +0x6e7, eax = the player's offset from
  * the first player, or the player) stays in the campaign's 0..24: the
  * cheat's S on the mission screen (0x7a74 incb, 0x7a5f decb, both on to

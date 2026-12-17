@@ -53,6 +53,11 @@ float (*AILSDL_pitch_for)(HSAMPLE S);
 static float pitch[MAX_SAMPLES];
 static uint8_t reverse[MAX_SAMPLES];
 static uint8_t pitch_pending[MAX_SAMPLES];
+/* the part of a one-shot to play (AILSDL_window_for), in frames: start,
+ * fade-in end, fade-out start, end */
+int (*AILSDL_window_for)(HSAMPLE S, float w[4]);
+static uint32_t win[MAX_SAMPLES][4];
+static uint8_t win_on[MAX_SAMPLES];
 /* a low-pass (one pole) per sample, for distant sounds: lp_want is the
  * coefficient asked for (1 = off), lp_a the one in use, gliding to it over
  * each mixed block; lp_y the filter's state */
@@ -152,6 +157,21 @@ static void mix_sample(int n, float *out, int frames)
         reverse[n] = pitch[n] < 0 && !S->system_data[0];
         if (pitch[n] < 0) pitch[n] = -pitch[n];
         if (!(pitch[n] > 0.5f && pitch[n] < 2.0f)) pitch[n] = 1.0f;
+        win_on[n] = 0;
+        float w[4];
+        if (AILSDL_window_for && !S->system_data[0] && !reverse[n] && S->loop_count == 1
+            && AILSDL_window_for(S, w)) {
+            int wb = S->current_buffer, wbpf = bytes_per_frame(S->format);
+            uint32_t nfr = S->len[wb] / wbpf;
+            for (int k = 0; k < 4; k++) {
+                float f = w[k] < 0 ? 0 : w[k] > 1 ? 1 : w[k];
+                win[n][k] = (uint32_t)(f * nfr);
+            }
+            if (win[n][3] > win[n][0]) {
+                win_on[n] = 1;
+                if (S->pos[wb] / wbpf < win[n][0]) S->pos[wb] = win[n][0] * wbpf;
+            }
+        }
     }
     double step = (double)S->playback_rate / MIX_RATE * (pitch[n] > 0 ? pitch[n] : 1.0f);
     if (step <= 0) step = 1;
@@ -185,7 +205,20 @@ static void mix_sample(int n, float *out, int frames)
             else { l1 = l0; r1 = r0; }
         }
         float f = (float)frac, g = 1.0f;
-        if (ramp_in[n] < RAMP) g = (float)ramp_in[n]++ / RAMP;
+        if (win_on[n]) {
+            const uint32_t *w = win[n];
+            if (idx >= w[3]) {
+                S->pos[b] = S->len[b];
+                S->status = SMP_DONE;
+                eos_pending[n] = 1;
+                break;
+            }
+            double x = idx + frac;
+            if (idx < w[1] && w[1] > w[0]) g *= (float)((x - w[0]) / (w[1] - w[0]));
+            if (idx >= w[2] && w[3] > w[2]) g *= (float)((w[3] - x) / (w[3] - w[2]));
+            if (g < 0) g = 0;
+        }
+        if (ramp_in[n] < RAMP) g *= (float)ramp_in[n]++ / RAMP;
         if (fade_end) {
             double left = ((double)(nfr - idx) - frac) / step;
             if (left < RAMP) g *= (float)(left > 0 ? left / RAMP : 0);

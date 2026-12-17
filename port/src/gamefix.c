@@ -28,6 +28,16 @@
  * a plain ground click still moves him as before, and a click on his own
  * (flashing) plant still does nothing.
  *
+ * A plant dragged through a shield bounces. The shield's scan (0x27480,
+ * ShieldScan) looks at every thing crossing a shield's edge: your own or
+ * an ally's creatures and specialists pass (LASDOWN2.WAV), an enemy's are
+ * pushed back (0x271e0, LASHIELD.WAV) and damaged. Effects have no owner
+ * test: a laser or a meteor is destroyed, and a dragged plant
+ * (EF_DRAGWOODDISK, EF_DRAGTREE) or a movable effect is pushed back, from
+ * any shield. A mule dragging a plant into its own base passed, the plant
+ * bounced, the drag pulled it in again: a zap again and again. Now the
+ * shields leave dragged plants alone (the user: "make ignore the plants").
+ *
  * GWPORT_NO_FIX=1 leaves all fixes out. */
 #include <stdint.h>
 #include <stdio.h>
@@ -133,6 +143,7 @@ uint32_t gamefix_list_busy(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
  * open on a busy botanist, a click on his own (flashing) plant does
  * nothing, as when the list was locked (leaves by 0x10204). */
 uint32_t gf_ownrow_back, gf_ownrow_skip;
+uint32_t gf_shield_drag_back, gf_shield_drag_skip;   /* hookthunk.S */
 uint32_t gf_level_byte, gf_level_back, gf_techup_back;   /* hookthunk.S level thunks */
 
 /* an `incb/decb disp32(%eax)` (fe 80 / fe 88) at code offset off */
@@ -402,6 +413,13 @@ void gamefix_install(void)
     hook_jump(0x7a74, gf_levup_thunk, NULL, 0);
     hook_jump(0x7a5f, gf_levdown_thunk, NULL, 0);
     hook_jump(0x66c2c, gf_techup_thunk, NULL, 0);
+
+    /* a dragged plant and the shields: see the header */
+    static const uint8_t sd[] = {0x8b, 0x56, 0x23, 0x89, 0xf0, 0x89, 0x75, 0xe8};   /* mov 0x23(esi), edx; mov esi, eax; mov esi, -0x18(ebp) */
+    extern char gf_shield_drag_thunk[];
+    gf_shield_drag_back = g_code_base + 0x276f4;
+    gf_shield_drag_skip = g_code_base + 0x27514;
+    hook_jump(0x276ec, gf_shield_drag_thunk, sd, sizeof sd);
 
     techlevel_install();
 }
