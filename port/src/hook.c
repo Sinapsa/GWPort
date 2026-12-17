@@ -72,4 +72,5 @@ void hooks_install(void)
     gamefix_install();
     { void balance_install(void); balance_install(); }
     { void buildkeys_install(void); buildkeys_install(); }
+    { void modern_install(void); modern_install(); }
 }

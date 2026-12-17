@@ -14,6 +14,7 @@
 
 #include "er.h"
 #include "game.h"
+#include "hook.h"
 #include "trap.h"
 
 /* mouse library state (smouse.cpp, GW.EXE v1.1) */
@@ -444,9 +445,14 @@ static void mouse_button_raw(int button, unsigned char pressed)
  *                           player's (attack), or the pointer showing an
  *                           order for them (0x17450, e.g. a crab helping an
  *                           upgrade on your own building); else right
- *   left on a thing that is such a creature order -> right, then left: v1.1's
- *                           right on it deselects them, the left then selects
- *                           the thing instead of giving the order
+ *   right on a thing with a box group -> each member's own order there, as
+ *                           if it were selected alone (group_orders; v1.1's
+ *                           group order is one order for all, its specialists
+ *                           only walk); nobody has one: as above
+ *   left on a thing where v1.1's left is an order (a creature's order, the
+ *                           specialist's map action, anything for a box
+ *                           group) -> right, then left: v1.1's right on it
+ *                           deselects them, the left then selects the thing
  *   a row armed in the specialist's panel list (a building, a plant zone,
  *   a ranger order; buildkeys.c) or a building being placed (MapDisplay
  *   flags bit 0x40): left places it as in v1.1; right unpicks the row only
@@ -516,13 +522,219 @@ static int modern_order(uint32_t hover)
     return h[24] != me && (h[6] == 1 || h[6] == 3 || h[6] == 4);
 }
 
-/* modern_order for selected creatures only (a specialist's left click on a
- * thing still gives his map action, as before) */
-static int modern_creature_order(uint32_t hover)
+/* A box group's right click on a thing (modern): every member gets the
+ * order it would get there if it were selected alone (v1.1 gives a group
+ * one order, the one its first creature has, and the specialists only walk
+ * there: crabs and an engineer on your own building did nothing). Asked
+ * with the game's own functions: Creature 0x44dd0 (thing, target, ctrl, 0;
+ * the creature pad 0x5e5ae) and the specialist's map action 0x2d470 (spec,
+ * target, list armed 0, ctrl, stack 0; the map action pad 0x5d490). The
+ * orders are the packets those pads write (0x5e67f, 0x5d51a..0x5dae4), one
+ * a turn: modern_turn puts the next one in our turn record when the turn
+ * has none of its own, so network games get them too. */
+#define GROUP_SELECT   0x85bb6   /* +4 s16 x 300 creature indices, +0x264 count */
+#define GROUP_SPECS    0x85e1c   /* u8: specialists in the group (+0x266) */
+#define GROUP_SPEC_BITS 0x85e23  /* u8: bit i = PlSpec player +4 + i (+0x26d) */
+#define CRE_TABLE      0x52f86
+#define CRE_SIZE       124
+#define SPEC_TABLE     0x622d6
+#define SPEC_SIZE      200
+#define PLAYERS        0x17a3c
+#define PLAYER_SIZE    0x70d
+#define TURN_RECORDS   0x179c0   /* 13 bytes a player; +0x0a action, 0 = none */
+#define F_CRE_ACTION   0x44dd0
+#define F_SPEC_ACTION  0x2d470
+#define F_TURN_PACKETS 0x83010   /* the turn's exchange and process_packets */
+#define TURN_CALL      0x8289b
+
+uint32_t wc_call5(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s1);
+
+static uint8_t order_q[64][11];
+static int oq_head, oq_tail;
+
+static int in_group(void)
+{
+    return !D32(SELECTED_THING) && (D16(GROUP_COUNT) || D8(GROUP_SPECS));
+}
+
+static void order_put(uint8_t type, int16_t w0, int16_t w1, int16_t w2, int16_t w3)
+{
+    if ((oq_tail + 1) % 64 == oq_head) return;
+    uint8_t *p = order_q[oq_tail];
+    memset(p, 0, 11);
+    memcpy(p, &w0, 2); memcpy(p + 2, &w1, 2); memcpy(p + 4, &w2, 2); memcpy(p + 6, &w3, 2);
+    p[10] = type;
+    oq_tail = (oq_tail + 1) % 64;
+}
+
+/* the packet a lone specialist's click sends for map action act on target
+ * h, or 0 when it is not an order on a thing (zones and lists stay with the
+ * panel) */
+static int spec_order(const uint8_t *s, const uint8_t *h, int act)
+{
+    int16_t me = *(const int16_t *)(s + 0xf), ti = *(const int16_t *)(h + 0xf), kind = (int8_t)h[6];
+    int cls = ((const uint8_t *)(uintptr_t)*(const uint32_t *)(s + 0xc0))[0x16];
+    if (act == 0xe) { order_put(5, me, 0xe00, (int16_t)((ti << 8) | (kind & 0xff)), 0); return 1; }
+    switch (cls) {
+    case 0:   /* engineer: 1 repair, 4 upgrade */
+        if (act == 1) { order_put(5, me, 0x10b, (int16_t)(ti << 8), 0); return 1; }
+        if (act == 4) { order_put(5, me, 0x40a, (int16_t)(ti << 8), 0); return 1; }
+        return 0;
+    case 2:   /* geneticist: 8 on a creature, 9 on a creature or a specialist */
+        if (act == 8 && kind == 1) { order_put(5, me, 3, ti, kind); return 1; }
+        if (act == 9 && (kind == 1 || kind == 3)) { order_put(5, me, 0x103, ti, kind); return 1; }
+        return 0;
+    case 3:   /* ranger: on a creature or a specialist (10 is the zone list) */
+        if (act != 10 && (kind == 1 || kind == 3)) {
+            order_put(5, me, (int16_t)(((act - 10) << 8) | 3), ti, kind);
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* creatures of the group with no order on the target yet: a creature's
+ * order can depend on a specialist's (crabs help an upgrade only once the
+ * engineer is upgrading), so they are asked again every turn until
+ * WAIT_MS has passed or the next click on the map */
+#define WAIT_MS 15000
+static struct { int16_t cre; uint32_t target; } waiting[300];
+static int n_waiting;
+static Uint64 waiting_until;
+static uint32_t waiting_ctrl;
+
+static void modern_forget_waiting(void) { n_waiting = 0; }
+
+/* the creature's order on target now (0 = none) */
+static int cre_action(uint8_t *c, uint32_t target, uint32_t ctrl)
+{
+    if (c[6] != 1 || c[24] != D8(LOCAL_PLAYER)) return 0;
+    return (int8_t)wc_call(CODE(F_CRE_ACTION), (uint32_t)(uintptr_t)c, target, ctrl, 0);
+}
+
+static void cre_order(uint8_t *c, uint32_t target, int act)
+{
+    const uint8_t *h = (const uint8_t *)(uintptr_t)target;
+    order_put(0x17, *(int16_t *)(c + 0xf), (int8_t)h[6], *(const int16_t *)(h + 0xf), (int16_t)act);
+}
+
+/* queue every member's own order on h (the specialists' first); returns
+ * how many, 0 = none now (then nobody waits either) */
+static int group_orders(uint32_t hover)
+{
+    const uint8_t *h = (const uint8_t *)(uintptr_t)hover;
+    uint8_t me = D8(LOCAL_PLAYER);
+    uint32_t ctrl = D8(0x9cb0d) || D8(0x9cb8d);   /* lbKeyOn: either Ctrl */
+    int n = 0, nc = D16(GROUP_COUNT), wait = 0;
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)me * PLAYER_SIZE);
+    uint8_t bits = D8(GROUP_SPEC_BITS);
+    oq_head = oq_tail;
+    n_waiting = 0;
+    for (int i = 0; i < 5; i++) {
+        if (!(bits & (1 << i))) continue;
+        int si = (int8_t)pl[4 + i];
+        if (si < 0 || si >= 20) continue;
+        uint8_t *s = (uint8_t *)DPTR(SPEC_TABLE + (uint32_t)si * SPEC_SIZE);
+        if (s[6] != 3 || s[24] != me || s == h || (s[0x71] & 0x10) || !(s[0x70] & 1)) continue;
+        int act = (int8_t)wc_call5(CODE(F_SPEC_ACTION), (uint32_t)(uintptr_t)s, hover, 0, ctrl, 0);
+        if (act >= 0) n += spec_order(s, h, act);
+    }
+    const int16_t *list = (const int16_t *)DPTR(GROUP_SELECT + 4);
+    for (int i = 0; i < nc && i < 300; i++) {
+        if (list[i] < 0 || list[i] >= 300) continue;
+        uint8_t *c = (uint8_t *)DPTR(CRE_TABLE + (uint32_t)list[i] * CRE_SIZE);
+        if (c == h || c[6] != 1 || c[24] != me) continue;
+        int act = cre_action(c, hover, ctrl);
+        if (act > 0) { cre_order(c, hover, act); n++; }
+        else { waiting[wait].cre = list[i]; waiting[wait].target = hover; wait++; }
+    }
+    if (n) {
+        n_waiting = wait;
+        waiting_until = SDL_GetTicks() + WAIT_MS;
+        waiting_ctrl = ctrl;
+        gw_log("modern: group order on a thing (kind %d): %d member orders, %d waiting", h[6], n, wait);
+    }
+    return n;
+}
+
+/* the call of the turn's exchange (0x8289b): our next queued order goes in
+ * our turn record when the turn has none; then a waiting creature that has
+ * an order now */
+uint32_t modern_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t modern_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) { oq_head = oq_tail; n_waiting = 0; }
+    if (n_waiting && SDL_GetTicks() > waiting_until) n_waiting = 0;
+    if (oq_head == oq_tail && n_waiting) {
+        for (int i = 0; i < n_waiting; i++) {
+            uint8_t *cr = (uint8_t *)DPTR(CRE_TABLE + (uint32_t)waiting[i].cre * CRE_SIZE);
+            int act = cre_action(cr, waiting[i].target, waiting_ctrl);
+            if (act <= 0) continue;
+            cre_order(cr, waiting[i].target, act);
+            waiting[i] = waiting[--n_waiting];
+            gw_log("modern: waiting creature %d has order %d now", (int)((cr - (uint8_t *)DPTR(CRE_TABLE)) / CRE_SIZE), act);
+            break;
+        }
+    }
+    if (oq_head != oq_tail) {
+        uint8_t *rec = (uint8_t *)DPTR(TURN_RECORDS + (uint32_t)D8(LOCAL_PLAYER) * 13);
+        if (!rec[10]) {
+            memcpy(rec, order_q[oq_head], 11);
+            oq_head = (oq_head + 1) % 64;
+        }
+    }
+    return GAME_CALL(F_TURN_PACKETS, a, d, b, c);
+}
+
+/* debug `groupact`: each member's order on the thing under the pointer, as
+ * group_orders would ask it, without sending anything */
+void modern_group_actions(void (*out)(const char *fmt, ...));
+void modern_group_actions(void (*out)(const char *fmt, ...))
+{
+    uint32_t hover = D32(MD_HOVER);
+    if (!hover) { out("groupact: no thing under the pointer"); return; }
+    if (!in_group()) { out("groupact: no box group"); return; }
+    uint8_t me = D8(LOCAL_PLAYER);
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)me * PLAYER_SIZE);
+    uint8_t bits = D8(GROUP_SPEC_BITS);
+    for (int i = 0; i < 5; i++) {
+        if (!(bits & (1 << i))) continue;
+        int si = (int8_t)pl[4 + i];
+        if (si < 0 || si >= 20) continue;
+        uint8_t *s = (uint8_t *)DPTR(SPEC_TABLE + (uint32_t)si * SPEC_SIZE);
+        if (s[6] != 3) continue;
+        int act = (int8_t)wc_call5(CODE(F_SPEC_ACTION), (uint32_t)(uintptr_t)s, hover, 0, 0, 0);
+        int cls = ((const uint8_t *)(uintptr_t)*(const uint32_t *)(s + 0xc0))[0x16];
+        out("groupact: spec %d (class %d): map action %d", si, cls, act);
+    }
+    const int16_t *list = (const int16_t *)DPTR(GROUP_SELECT + 4);
+    for (int i = 0; i < D16(GROUP_COUNT) && i < 300; i++) {
+        if (list[i] < 0 || list[i] >= 300) continue;
+        uint8_t *c = (uint8_t *)DPTR(CRE_TABLE + (uint32_t)list[i] * CRE_SIZE);
+        out("groupact: creature %d: order %d", list[i], cre_action(c, hover, 0));
+    }
+    out("groupact: %d creatures waiting for an order", n_waiting);
+}
+
+void modern_install(void);
+void modern_install(void)
+{
+    extern char wct_modern_turn[];
+    hook_call(TURN_CALL, wct_modern_turn, F_TURN_PACKETS);
+}
+
+/* a left click on h selects it (v1.1's right first, which deselects) where
+ * v1.1's left would give an order: a creature's order, a specialist's map
+ * action, any thing for a box group */
+static int modern_left_selects(uint32_t hover)
 {
     const uint8_t *sel = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
-    if (sel ? sel[6] != 1 : !D16(GROUP_COUNT)) return 0;
-    return modern_order(hover);
+    if (!sel) return in_group();
+    if (sel[24] != D8(LOCAL_PLAYER)) return 0;
+    if (sel[6] == 1) return modern_order(hover);
+    if (sel[6] == 3) return (int8_t)D8(MAP_ACTION) > 0;
+    return 0;
 }
 
 static void modern_move(void)
@@ -583,6 +795,7 @@ void LbInputMouseButton(int button, unsigned char pressed)
     }
     int repeat = cancelled_at && SDL_GetTicks() - cancelled_at < REPEAT_MS;
     if (pressed) cancelled_at = 0;
+    if (button < 2 && modern_on_map()) modern_forget_waiting();
     if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40) && !buildkeys_armed()) {
         uint32_t hover = D32(MD_HOVER);
         if (button == 0 && !hover) {
@@ -591,10 +804,14 @@ void LbInputMouseButton(int button, unsigned char pressed)
             wait_y = ptr_y;
             return;
         }
-        if (button == 0 && hover && !sel_stage && modern_creature_order(hover)) {
+        if (button == 0 && hover && !sel_stage && modern_left_selects(hover)) {
             sel_stage = 1;
             sent_as[0] = 0;
             mouse_button_raw(1, 1);
+            return;
+        }
+        if (button == 1 && hover && in_group() && group_orders(hover)) {
+            sent_as[1] = -2;   /* the orders go out with the next turns */
             return;
         }
         if (button == 1)   /* repeat: v1.1's deselect */

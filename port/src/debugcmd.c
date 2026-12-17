@@ -698,6 +698,7 @@ static void help(void)
     out("start N (a new game at level N, from the main menu) | team [nolaunch] (first of each class, the red button)");
     out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
+    out("groupact (each box group member's own order on the thing under the pointer; modern right click)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
 }
@@ -764,6 +765,9 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "groupact")) {
+        void modern_group_actions(void (*)(const char *, ...));
+        modern_group_actions(out);
     } else if (!_stricmp(a[0], "mapact")) {
         /* what a click on the map would do now: the map action (0x85aa4),
          * the thing under the pointer (MapDisplay +0x18), MapDisplay flags
