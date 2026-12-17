@@ -276,19 +276,6 @@ uint32_t snd_vol(uint32_t d, uint32_t base)
     return v < 1 ? 1 : v;   /* still in range: quiet, never stopped */
 }
 
-/* samples that always play through a low-pass (Hz), whatever the distance:
- * 14 LASDOWN2.WAV, the shield's pass-through sound (see SHIELD_PASS_VOL) */
-#define SHIELD_PASS_SAMPLE 14
-#define SHIELD_PASS_LP     1800.0f
-
-/* the distance low-pass hz (0 = none) for the request's sample */
-static float sample_lowpass(uint32_t req, float hz)
-{
-    if (req && *(uint8_t *)(uintptr_t)(req + 0x10) == SHIELD_PASS_SAMPLE)
-        return hz > 0 && hz < SHIELD_PASS_LP ? hz : SHIELD_PASS_LP;
-    return hz;
-}
-
 static void set_lowpass(uint32_t entry, float hz)
 {
     if (entry) AILSDL_set_sample_lowpass((HSAMPLE)(uintptr_t)*(uint32_t *)(uintptr_t)entry, hz);
@@ -299,7 +286,7 @@ static void set_lowpass(uint32_t entry, float hz)
 uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req);
 uint32_t snd_vol_update(uint32_t d, uint32_t base, uint32_t req)
 {
-    set_lowpass(*(uint32_t *)(uintptr_t)req, sample_lowpass(req, dist_lowpass(d)));
+    set_lowpass(*(uint32_t *)(uintptr_t)req, dist_lowpass(d));
     if (AILSDL_trace >= 2) gw_log("snd: update at distance %u: volume %u -> %u", d, base & 0xff, snd_vol(d, base));
     return snd_vol(d, base);
 }
@@ -330,8 +317,7 @@ uint32_t snd_start_vol(uint32_t vol, uint32_t req, uint32_t mgr)
 void snd_started(uint32_t req, uint32_t entry);
 void snd_started(uint32_t req, uint32_t entry)
 {
-    float hz = sample_lowpass(req, start_lp);
-    if (hz > 0) set_lowpass(entry, hz);
+    if (start_lp > 0) set_lowpass(entry, start_lp);
 }
 
 /* overwrite `n` bytes of code at `off`, which must hold `expect` */
@@ -363,7 +349,9 @@ static void patch_call_jmp(uint32_t off, const uint8_t *expect, const uint8_t *p
  * the shield's scan of the things in its range (0x27480; ShieldScan, ER
  * scanadv.hpp) lets an allowed thing through with effect 0x41 and
  * Thing::Sound (vtable +0x44) LASDOWN2.WAV (sample 14) at pitch 75 and
- * volume 0x7f, the loudest, from four places. Now SHIELD_PASS_VOL. (The
+ * volume 0x7f, the loudest, from four places, whenever your own or an
+ * ally's thing crosses the shield's edge. Now SHIELD_PASS_VOL. (Every
+ * laser shot, EF_LASER in 0x73bf0, plays the same sample.) (The
  * bounce off a shield, 0x27442, plays LASHIELD.WAV and stays as it was.) */
 static const uint32_t shield_pass_push[] = {0x275af, 0x27643, 0x276bb, 0x27852};   /* push $0x7f */
 #define SHIELD_PASS_VOL 0x40
