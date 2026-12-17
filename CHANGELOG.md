@@ -2,7 +2,9 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.38, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.39, 2026-12-17)
+- Shift + click queues a specialist's orders: moves, buildings to place, plant zones and actions on things wait their turn and go out one by one as he finishes the last (a click without Shift gives a new order at once and drops the queue).
+- Gene buildings queue up to 5 creatures: Shift + Space or Shift + click on the make button adds one, Space or a click takes one off (with none queued: v1.1's make / cancel). The next one starts when the building is free and the GOOP is there; the count shows in yellow in the creature window's corner.
 - A\* pathfinding: creatures and specialists of every player plan a route around water, walls and buildings instead of feeling their way round them, so they no longer get stuck behind a lake or in a bay. Options > Gameplay > Pathfinding switches back to the original; in a network game the host's setting counts.
 - The plant help (help mode, a click on a plant) shows how it spreads: how often it seeds, how far, its lifespan.
 - Launcher: Play from level starts a new game at any of the 25 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.

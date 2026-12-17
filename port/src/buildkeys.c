@@ -159,10 +159,20 @@ static uint32_t lab_press(uint32_t pad, int id, uint32_t b, uint32_t c)
 uint32_t buildkeys_labupd(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t buildkeys_labupd(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
+    int queue_lab_press(uint32_t pad);   /* queue.c: 1 = the press is the queue's */
     if (lab_pending && a == g_data_base + LABPAD) {
         int id = lab_pending;
         lab_pending = 0;
+        if (id == LAB_MAKE && queue_lab_press(a)) return wc_call(orig_labupd, a, d, b, c);
         return lab_press(a, id, b, c);
+    }
+    uint16_t ms = D16(MOUSE_STATE);
+    if (a == g_data_base + LABPAD && (int16_t)d == LAB_MAKE && (ms & 8) && !(ms & 0x8001)
+        && queue_lab_press(a)) {
+        D16(MOUSE_STATE) = 0;   /* the release does nothing more: a hover */
+        uint32_t r = wc_call(orig_labupd, a, d, b, c);
+        D16(MOUSE_STATE) = ms;
+        return r;
     }
     return wc_call(orig_labupd, a, d, b, c);
 }
@@ -271,12 +281,16 @@ int buildkeys_lab(int id)
     return 1;
 }
 
-/* `panel click N`: the game's click on row N of the open list (as a click
- * on it: picks it, or unpicks the picked row); 0 = no list open */
+/* `panel click N`: the game's click on row N of the selected specialist's
+ * open list, any mode (buildings, plants, ranger orders; as a click on it:
+ * picks it, or unpicks the picked row); 0 = no list open */
 int buildkeys_row(int row);
 int buildkeys_row(int row)
 {
-    uint8_t *l = open_list();
+    uint8_t *l = (uint8_t *)DPTR(ORDER_LIST);
+    uint32_t pls = *(uint32_t *)l;
+    if (D32(CURRENT_IFC) != g_data_base + IFC_LEVEL || D32(PENDING_IFC)) return 0;
+    if (!pls || pls != D32(SELECTED) || l[4] > 2 || (int8_t)l[0x4e] != 10 || D8(LIST_GADGET_F) & 1) return 0;
     if (!l || row < 0 || row >= l[0x4c]) return 0;
     click_row(l, row);
     return 1;

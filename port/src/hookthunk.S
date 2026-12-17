@@ -514,6 +514,7 @@ _gf_win_thunk:
         pop     %ecx
         jmp     *_tech_win_back
         WC_THUNK buildkeys_labupd, 4
+        WC_THUNK queue_lab_draw, 4
 
 /* balance.c: Plant::Update's seeding test at 0x47312 (test %edx,%edx; jne
  * 0x475a0; edx = age % seedTime, edi = the plant, ebp = its species):

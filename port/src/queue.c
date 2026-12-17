@@ -1,0 +1,358 @@
+/* Order queues (GOALS "Shift+click order queue").
+ *
+ * Specialists: an order given with Shift held (a move, an action on a
+ * thing, a building or a plant zone to place) waits in that specialist's
+ * own queue while he is busy, and goes out as his next order once he has
+ * been idle for a few turns. An order without Shift empties his queue first
+ * (it goes out at once, as always). The orders are the game's own packets,
+ * caught in our turn record before the turn sends them (input.c
+ * modern_turn), so network games get them as any other order:
+ *   0x03 MOVE_TO       w0 x, w1 y (map units), w2 the specialist
+ *   0x05 IFC_GO        w0 the specialist, w1 the action, w2 the target
+ *   0x10 IFC_MOVE_GO   w0 the specialist, w1 low byte 0x0a build / 0x07
+ *                      plant zone, w2 high byte the building family, w3 x,
+ *                      +8 y
+ *   0x15 IFC_ABORT_SPECIAL w0 the specialist
+ * A specialist is idle in mode 1 (PlSpec +0x55; 8 = walking to an order).
+ *
+ * Gene buildings: the make button / Space with Shift held while the
+ * building makes a creature adds one more of the creature shown to the
+ * building's queue (5 at most, the one being made included); without Shift
+ * it takes the last one off the queue, and only with an empty queue does it
+ * what v1.1 does (start a creature, or cancel the one being made). A queued
+ * creature starts as the game's own packet 0x0c (pPA_CREATE_A_CREATURE
+ * 0x66a50: w0 species, w1 the building's index, w2 1 = start) once the
+ * building is free and the player has its GOOP: the GOOP is taken when it
+ * starts, as for a creature made by hand. The building's count (the one
+ * being made and the queued ones, from 1) shows in yellow (the palette's
+ * nearest at each pixel's brightness), in the font of the creature's "80%",
+ * in the bottom right corner of the panel's creature window, drawn after
+ * LabPad::Draw (0x59c10, through the thunk 0x59cf0 in the pad's vtable
+ * 0x11dc4 slot 2). The messages' own colour (control code 1 0xe4, as their
+ * text at data 0x5228 starts) is a base for the font's shades, so with this
+ * font it came out purple. */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "er.h"
+#include "game.h"
+#include "trap.h"
+
+#define LOCAL_PLAYER  0x17431
+#define SPEC_TABLE    0x622d6
+#define SPEC_SIZE     200
+#define NSPECS        20
+#define BLD_TABLE     0x63276
+#define BLD_SIZE      67
+#define NBLDS         256
+#define PLAYERS       0x17a3c
+#define PLAYER_SIZE   0x70d
+#define GAME_TURN     0x17472
+#define KEY_LSHIFT    0x9cb1a   /* lbKeyOn */
+#define KEY_RSHIFT    0x9cb26
+#define LABPAD        0x859d6
+#define SPECIES_COST  0x42e4    /* 45 bytes a species: +0 the GOOP a creature costs */
+#define LAB_SPECIES   0x6ae     /* Player +: the species list the gene pad shows */
+
+#define SQ_MAX     16
+#define IDLE_TURNS 3
+#define LAB_MAX    5            /* creatures a building: the one made + 4 */
+
+static struct {
+    uint8_t pk[SQ_MAX][11];
+    int n, idle;
+    uint32_t sent;
+} sq[NSPECS];
+
+static struct {
+    int16_t bld;                /* building index, -1 = free slot */
+    int8_t species[LAB_MAX];
+    int n;
+    uint32_t sent;
+} lq[16];
+
+static int shift_held(void) { return D8(KEY_LSHIFT) || D8(KEY_RSHIFT); }
+
+static uint8_t *spec_at(int i) { return (uint8_t *)DPTR(SPEC_TABLE + (uint32_t)i * SPEC_SIZE); }
+static uint8_t *bld_at(int i) { return (uint8_t *)DPTR(BLD_TABLE + (uint32_t)i * BLD_SIZE); }
+
+static int my_spec(int i)
+{
+    if (i < 0 || i >= NSPECS) return 0;
+    const uint8_t *s = spec_at(i);
+    return s[6] == 3 && s[24] == D8(LOCAL_PLAYER);
+}
+
+/* the specialist a packet is for, -1 = not a specialist's order */
+static int packet_spec(const uint8_t *p)
+{
+    const int16_t *w = (const int16_t *)p;
+    switch (p[10]) {
+    case 0x03: return w[2];
+    case 0x05: case 0x10: case 0x15: return w[0];
+    }
+    return -1;
+}
+
+static int16_t pw(const uint8_t *p, int i) { int16_t v; memcpy(&v, p + 2 * i, 2); return v; }
+
+/* an order of ours before it is sent (the turn record or input.c's queue):
+ * 1 = taken into a specialist's queue (not to be sent now) */
+int queue_take(const uint8_t *p);
+int queue_take(const uint8_t *p)
+{
+    int i = packet_spec(p);
+    if (!my_spec(i)) return 0;
+    uint32_t turn = D32(GAME_TURN);
+    if (!shift_held()) {
+        if (sq[i].n) gw_log("queue: spec %d: order 0x%02x without Shift, %d queued dropped", i, p[10], sq[i].n);
+        sq[i].n = 0;
+        sq[i].sent = turn;
+        return 0;
+    }
+    int busy = sq[i].n || spec_at(i)[0x55] != 1 || turn - sq[i].sent < IDLE_TURNS;
+    if (!busy) { sq[i].sent = turn; sq[i].idle = 0; return 0; }
+    if (sq[i].n >= SQ_MAX) return 1;
+    memcpy(sq[i].pk[sq[i].n++], p, 11);
+    gw_log("queue: spec %d: order 0x%02x (%d %d %d %d) queued, %d waiting", i, p[10],
+           pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), sq[i].n);
+    return 1;
+}
+
+/* --- gene buildings --- */
+
+static int lab_slot(int bld, int make)
+{
+    for (int i = 0; i < 16; i++) if (lq[i].n && lq[i].bld == bld) return i;
+    if (!make) return -1;
+    for (int i = 0; i < 16; i++) if (!lq[i].n) { lq[i].bld = (int16_t)bld; lq[i].sent = 0; return i; }
+    return -1;
+}
+
+static int bld_busy(const uint8_t *b)
+{
+    int32_t gene;
+    memcpy(&gene, b + 0x36, 4);
+    return b[0x1b] || gene > 0;
+}
+
+/* the building can make a creature: built, not being upgraded (the make
+ * button's own test of Building +0x31) */
+static int bld_ready(const uint8_t *b)
+{
+    uint16_t f;
+    memcpy(&f, b + 0x31, 2);
+    return (f & 1) && !(f & 0x40) && !(f & 0x100);
+}
+
+/* buildkeys.c: the make button's acting release, or Space, on the shown
+ * gene building; 1 = taken here (the game's press does not run) */
+int queue_lab_press(uint32_t pad);
+int queue_lab_press(uint32_t pad)
+{
+    const uint8_t *lp = (const uint8_t *)(uintptr_t)pad;
+    uint32_t bp;
+    memcpy(&bp, lp + 4, 4);
+    if (!bp) return 0;
+    const uint8_t *b = (const uint8_t *)(uintptr_t)bp;
+    int bld = (int)((bp - (g_data_base + BLD_TABLE)) / BLD_SIZE);
+    if (bld < 0 || bld >= NBLDS || b[24] != D8(LOCAL_PLAYER)) return 0;
+    int s = lab_slot(bld, 0);
+    int queued = s >= 0 ? lq[s].n : 0;
+    if (!shift_held()) {
+        if (!queued) return 0;   /* v1.1: start one, or cancel the one made */
+        lq[s].n--;
+        gw_log("queue: building %d: one queued creature off, %d queued", bld, lq[s].n);
+        return 1;
+    }
+    if (!queued && !bld_busy(b)) return 0;   /* nothing made yet: start it now */
+    if (queued + 1 >= LAB_MAX) return 1;
+    s = lab_slot(bld, 1);
+    if (s < 0) return 1;
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)D8(LOCAL_PLAYER) * PLAYER_SIZE);
+    int8_t sp = (int8_t)pl[LAB_SPECIES + (int8_t)lp[0x7d]];
+    lq[s].species[lq[s].n++] = sp;
+    gw_log("queue: building %d: species %d queued, %d queued", bld, sp, lq[s].n);
+    return 1;
+}
+
+/* the gene building's queued creatures (the panel's stats line) */
+int queue_lab_count(uint32_t bp);
+int queue_lab_count(uint32_t bp)
+{
+    int bld = (int)((bp - (g_data_base + BLD_TABLE)) / BLD_SIZE);
+    int s = lab_slot(bld, 0);
+    return s >= 0 ? lq[s].n : 0;
+}
+
+/* --- the count in the gene pad --- */
+
+#define LBD_GWIDTH   0x9ca78   /* lbDisplay.GraphicsScreenWidth, Height */
+#define LBD_GHEIGHT  0x9ca7c
+#define LAB_DRAW     0x59cf0   /* the vtable's thunk to LabPad::Draw */
+#define COUNT_RIGHT  98        /* GUI: left of the window's right arrow */
+#define COUNT_TOP    316       /* the row of the "80%" */
+
+#define FONT_PCT     0x86bbc   /* the font state the creature's "80%" is drawn with */
+#define FONT_DRAW    0x5f120   /* eax = font state, edx = x, ebx = y, ecx = text */
+#define FONT_WIDTH   0x5ef70   /* eax = font state, edx = text: its width */
+#define GWIN_SET     0x5ee60   /* graphics window: eax x, edx y, ebx w, ecx h */
+#define LBD_GWIN     0x9ca80   /* lbDisplay.GraphicsWindowX, Y, Width, Height */
+
+/* the palette colour nearest yellow at the brightness of colour c */
+static uint8_t yellow_of(const unsigned char *pal, uint8_t c)
+{
+    int r = pal[3 * c], g = pal[3 * c + 1], b = pal[3 * c + 2];
+    int l = r > g ? r : g;
+    if (b > l) l = b;
+    int want_r = l, want_g = l * 7 / 8;
+    long best = -1;
+    uint8_t bi = c;
+    for (int i = 0; i < 256; i++) {
+        int dr = pal[3 * i] - want_r, dg = pal[3 * i + 1] - want_g, db = pal[3 * i + 2];
+        long d = (long)dr * dr + (long)dg * dg + 2L * db * db;
+        if (best < 0 || d < best) { best = d; bi = (uint8_t)i; }
+    }
+    return bi;
+}
+
+/* n in the game's font of the "80%", right edge at x, in yellow: drawn,
+ * then each pixel it changed turned to the yellow of its brightness */
+static void put_count(int n, int right, int top)
+{
+    uint8_t *ws = (uint8_t *)(uintptr_t)D32(0x9ca5c);   /* lbDisplay.WScreen */
+    int pitch = (int)D32(LBD_GWIDTH), h = (int)D32(LBD_GHEIGHT);
+    if (!ws || pitch <= 0 || top + 16 > h || !D32(FONT_PCT)) return;
+    static char t[8];
+    snprintf(t, sizeof t, "%d", n);
+    int w = (int)GAME_CALL(FONT_WIDTH, g_data_base + FONT_PCT, (uint32_t)(uintptr_t)t, 0, 0);
+    int x0 = right - w;
+    enum { BW = 44, BH = 16 };
+    if (w <= 0 || w > 40 || x0 < 0 || x0 + BW > pitch) return;
+    static uint8_t before[BH][BW];
+    for (int y = 0; y < BH; y++) memcpy(before[y], ws + (top + y) * pitch + x0, BW);
+    int32_t win[4];
+    memcpy(win, DPTR(LBD_GWIN), sizeof win);
+    GAME_CALL(GWIN_SET, 0, 0, (uint32_t)pitch, (uint32_t)h);
+    GAME_CALL(FONT_DRAW, g_data_base + FONT_PCT, (uint32_t)x0, (uint32_t)top, (uint32_t)(uintptr_t)t);
+    GAME_CALL(GWIN_SET, (uint32_t)win[0], (uint32_t)win[1], (uint32_t)win[2], (uint32_t)win[3]);
+    unsigned char pal[768];
+    LbPaletteGet(pal);
+    uint8_t map[256], done[256];
+    memset(done, 0, sizeof done);
+    for (int y = 0; y < BH; y++) {
+        uint8_t *row = ws + (top + y) * pitch + x0;
+        for (int x = 0; x < BW; x++) {
+            if (row[x] == before[y][x]) continue;
+            uint8_t c = row[x];
+            if (!done[c]) { map[c] = yellow_of(pal, c); done[c] = 1; }
+            row[x] = map[c];
+        }
+    }
+}
+
+/* LabPad's draw (the vtable thunk, eax = the pad's base part): the game's,
+ * then the count of the shown building */
+uint32_t queue_lab_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t queue_lab_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint32_t r = wc_call(CODE(LAB_DRAW), a, d, b, c);
+    uint32_t bp = D32(LABPAD + 4);
+    if (!bp) return r;
+    int bld = (int)((bp - (g_data_base + BLD_TABLE)) / BLD_SIZE);
+    if (bld < 0 || bld >= NBLDS) return r;
+    const uint8_t *bb = bld_at(bld);
+    if (bb[24] != D8(LOCAL_PLAYER)) return r;
+    int s = lab_slot(bld, 0);
+    int count = (s >= 0 ? lq[s].n : 0) + bld_busy(bb);
+    if (count) put_count(count, COUNT_RIGHT, COUNT_TOP);   /* being made + queued */
+    return r;
+}
+
+/* hook.c: LabPad's draw slot */
+void queue_install(void);
+void queue_install(void)
+{
+    extern char wct_queue_lab_draw[];
+    uint32_t *slot = (uint32_t *)DPTR(0x11dc4 + 8);
+    if (*slot != (uint32_t)(uintptr_t)CODE(LAB_DRAW))
+        gw_fatal("queue: LabPad vtable slot 2 is 0x%x, not 0x59cf0", *slot);
+    *slot = (uint32_t)(uintptr_t)wct_queue_lab_draw;
+}
+
+/* each turn, our turn record empty: the next queued order whose unit is
+ * free goes in it (one a turn); 1 = one went */
+int queue_release(uint8_t *rec);
+int queue_release(uint8_t *rec)
+{
+    uint32_t turn = D32(GAME_TURN);
+    uint8_t me = D8(LOCAL_PLAYER);
+    int done = 0;
+    for (int i = 0; i < NSPECS; i++) {
+        if (!sq[i].n) continue;
+        const uint8_t *s = spec_at(i);
+        if (!my_spec(i) || s[0x55] == 4 || s[0x55] == 3) { sq[i].n = 0; continue; }
+        sq[i].idle = s[0x55] == 1 ? sq[i].idle + 1 : 0;
+        if (done || sq[i].idle < IDLE_TURNS || turn - sq[i].sent < IDLE_TURNS) continue;
+        memcpy(rec, sq[i].pk[0], 11);
+        memmove(sq[i].pk[0], sq[i].pk[1], (size_t)(sq[i].n - 1) * 11);
+        sq[i].n--;
+        sq[i].sent = turn;
+        sq[i].idle = 0;
+        done = 1;
+        gw_log("queue: spec %d: next order 0x%02x sent, %d waiting", i, rec[10], sq[i].n);
+    }
+    for (int i = 0; i < 16; i++) {
+        if (!lq[i].n) continue;
+        const uint8_t *b = bld_at(lq[i].bld);
+        if (b[6] != 4 || b[24] != me) { lq[i].n = 0; continue; }
+        if (done || bld_busy(b) || !bld_ready(b) || turn - lq[i].sent < IDLE_TURNS) continue;
+        int sp = lq[i].species[0];
+        const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)me * PLAYER_SIZE);
+        int32_t have = (int32_t)(*(const uint32_t *)(pl + 0x4a3) + *(const uint32_t *)(pl + 0x4a7));
+        if (have < (int32_t)D32(SPECIES_COST + (uint32_t)sp * 45)) continue;   /* wait for the GOOP */
+        int16_t w[3] = {(int16_t)sp, lq[i].bld, 1};
+        memset(rec, 0, 11);
+        memcpy(rec, w, 6);
+        rec[10] = 0x0c;
+        memmove(lq[i].species, lq[i].species + 1, LAB_MAX - 1);
+        lq[i].n--;
+        lq[i].sent = turn;
+        done = 1;
+        gw_log("queue: building %d: next creature (species %d) started, %d queued", lq[i].bld, sp, lq[i].n);
+    }
+    return done;
+}
+
+/* a level left or loaded: nothing waits */
+void queue_reset(void);
+void queue_reset(void)
+{
+    for (int i = 0; i < NSPECS; i++) sq[i].n = 0;
+    for (int i = 0; i < 16; i++) lq[i].n = 0;
+}
+
+/* debug `queue` */
+void queue_show(void (*out)(const char *fmt, ...));
+void queue_show(void (*out)(const char *fmt, ...))
+{
+    int any = 0;
+    for (int i = 0; i < NSPECS; i++) {
+        if (!sq[i].n) continue;
+        any = 1;
+        out("queue: spec %d (mode %d): %d orders", i, spec_at(i)[0x55], sq[i].n);
+        for (int k = 0; k < sq[i].n; k++) {
+            const uint8_t *p = sq[i].pk[k];
+            out("queue:   0x%02x  %d %d %d %d  +8 %02x %02x", p[10], pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), p[8], p[9]);
+        }
+    }
+    for (int i = 0; i < 16; i++) {
+        if (!lq[i].n) continue;
+        any = 1;
+        char sp[40] = "";
+        for (int k = 0; k < lq[i].n; k++) snprintf(sp + strlen(sp), sizeof sp - strlen(sp), " %d", lq[i].species[k]);
+        out("queue: building %d (%s): species%s", lq[i].bld, bld_busy(bld_at(lq[i].bld)) ? "making" : "free", sp);
+    }
+    if (!any) out("queue: empty");
+}

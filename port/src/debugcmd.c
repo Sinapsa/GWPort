@@ -327,6 +327,8 @@ static void start_begin(int level, int brief);
 static DWORD press_at;
 static DWORD rel_hotkey_at;
 static DWORD rel_at;
+static int hold_key = -1;   /* `hold`: a key down while the script goes on */
+static DWORD hold_at;
 
 static int screen_of(double x, double y, long *cx, long *cy)
 {
@@ -697,6 +699,9 @@ static void help(void)
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
     out("start N (a new game at level N, from the main menu) | team [nolaunch] (first of each class, the red button)");
     out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
+    out("packets on|off (log every order we send: type and words)");
+    out("hold HEX MS (a set-1 key down MS ms while the next commands run: hold 2a 5000 = Shift)");
+    out("queue (the Shift+click order queues: each specialist's and gene building's)");
     out("goop [P] [N] (a player's GOOP: read, or set to N)");
     out("path [on|off] (A* routes: mode, counters) | mover spec|creature I (movement state, route) | goto spec|creature I X Y | passmap spec|creature I [R]");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
@@ -796,6 +801,14 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+    } else if (!_stricmp(a[0], "queue")) {
+        void queue_show(void (*out)(const char *fmt, ...));
+        queue_show(out);
+    } else if (!_stricmp(a[0], "packets")) {
+        /* log the order in our turn record each turn (input.c modern_turn) */
+        extern int packet_log;
+        packet_log = n < 2 || !_stricmp(a[1], "on");
+        out("packets: logging %s", packet_log ? "on" : "off");
     } else if (!_stricmp(a[0], "goop")) {
         /* a player's GOOP (Player +0x4a7, u32; the cheat overlay's G0 / G1
          * pair, 0x73690), at most the stores' room (+0x5e6, vats raise it); +0x4a3
@@ -1051,6 +1064,13 @@ static void run(char *line)
         LbInputKey(sc, 1, 0);
         rel_key = (int)sc;
         rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "hold") && n >= 3) {
+        /* a set-1 key held MS ms while the next commands run (key waits) */
+        if (hold_key >= 0) LbInputKey((unsigned)hold_key, 0, 0);
+        hold_key = (int)strtoul(a[1], NULL, 16);
+        hold_at = GetTickCount() + (DWORD)atoi(a[2]);
+        LbInputKey((unsigned)hold_key, 1, 0);
+        out("hold: key %02x down for %s ms", hold_key, a[2]);
     } else if (!_stricmp(a[0], "hotkey") && n >= 2) {   /* a port hotkey (hotkeys.c) by its SDL scancode */
         static const struct { const char *name; int sc; } hk[] = {
             {"kp/", 84}, {"kp*", 85}, {"kp-", 86}, {"kp+", 87}, {"kp1", 89}, {"kp2", 90}, {"kp3", 91}, {"kp4", 92},
@@ -1083,7 +1103,7 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "panel") && n >= 3 && !_stricmp(a[1], "click")) {
         int buildkeys_row(int row);
         int r = atoi(a[2]);
-        out(buildkeys_row(r) ? "panel: row %d clicked" : "panel: no open building list or no row %d (own engineer selected, list open)", r);
+        out(buildkeys_row(r) ? "panel: row %d clicked" : "panel: no open list or no row %d (own specialist selected, list open)", r);
     } else if (!_stricmp(a[0], "shot")) {   /* shot [NAME]: the output as shown -> NAME.bmp */
         snprintf(lbScreenShotName, sizeof lbScreenShotName, "%s.bmp", n >= 2 ? a[1] : "shot");
         out("shot: %s at the next picture", lbScreenShotName);
@@ -1497,6 +1517,11 @@ void debugcmd_poll(void)
         if (rel_key >= 0) out("key %02x released", rel_key);
         rel_button = rel_key = -1;
         rel_at = 0;
+    }
+    if (hold_key >= 0 && (int32_t)(now - hold_at) >= 0) {
+        LbInputKey((unsigned)hold_key, 0, 0);
+        out("hold: key %02x released", hold_key);
+        hold_key = -1;
     }
     if (rel_hotkey >= 0 && (int32_t)(now - rel_hotkey_at) >= 0) {
         lbKeyHook(rel_hotkey, 0, 0);

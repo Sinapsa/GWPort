@@ -552,6 +552,10 @@ uint32_t wc_call5(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t e
 static uint8_t order_q[64][11];
 static int oq_head, oq_tail;
 
+int queue_take(const uint8_t *p);       /* queue.c: Shift+click order queues */
+int queue_release(uint8_t *rec);
+void queue_reset(void);
+
 static int in_group(void)
 {
     return !D32(SELECTED_THING) && (D16(GROUP_COUNT) || D8(GROUP_SPECS));
@@ -564,6 +568,7 @@ static void order_put(uint8_t type, int16_t w0, int16_t w1, int16_t w2, int16_t 
     memset(p, 0, 11);
     memcpy(p, &w0, 2); memcpy(p + 2, &w1, 2); memcpy(p + 4, &w2, 2); memcpy(p + 6, &w3, 2);
     p[10] = type;
+    if (queue_take(p)) return;   /* Shift: the unit's own queue */
     oq_tail = (oq_tail + 1) % 64;
 }
 
@@ -661,10 +666,16 @@ static int group_orders(uint32_t hover)
 /* the call of the turn's exchange (0x8289b): our next queued order goes in
  * our turn record when the turn has none; then a waiting creature that has
  * an order now */
+/* debug `packets on`: log our turn record's order each turn it has one */
+int packet_log;
 uint32_t modern_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t modern_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
-    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) { oq_head = oq_tail; n_waiting = 0; }
+    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) { oq_head = oq_tail; n_waiting = 0; queue_reset(); }
+    {   /* the game's own order this turn, given with Shift: into the unit's queue */
+        uint8_t *rec = (uint8_t *)DPTR(TURN_RECORDS + (uint32_t)D8(LOCAL_PLAYER) * 13);
+        if (rec[10] && queue_take(rec)) rec[10] = 0;
+    }
     if (n_waiting && SDL_GetTicks() > waiting_until) n_waiting = 0;
     if (oq_head == oq_tail && n_waiting) {
         for (int i = 0; i < n_waiting; i++) {
@@ -682,6 +693,19 @@ uint32_t modern_turn(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         if (!rec[10]) {
             memcpy(rec, order_q[oq_head], 11);
             oq_head = (oq_head + 1) % 64;
+        }
+    }
+    if (oq_head == oq_tail) {   /* a queued order whose unit is free now */
+        uint8_t *rec = (uint8_t *)DPTR(TURN_RECORDS + (uint32_t)D8(LOCAL_PLAYER) * 13);
+        if (!rec[10]) queue_release(rec);
+    }
+    if (packet_log) {
+        const uint8_t *rec = (const uint8_t *)DPTR(TURN_RECORDS + (uint32_t)D8(LOCAL_PLAYER) * 13);
+        if (rec[10]) {
+            const int16_t *w = (const int16_t *)rec;
+            gw_log("packet: turn %lu type 0x%02x  %d %d %d %d (0x%04x 0x%04x 0x%04x 0x%04x) +8 %02x %02x +11 %02x %02x",
+                (unsigned long)D32(0x17472), rec[10], w[0], w[1], w[2], w[3], (uint16_t)w[0], (uint16_t)w[1], (uint16_t)w[2],
+                (uint16_t)w[3], rec[8], rec[9], rec[11], rec[12]);
         }
     }
     return GAME_CALL(F_TURN_PACKETS, a, d, b, c);
