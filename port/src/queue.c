@@ -64,6 +64,8 @@ static struct {
     uint8_t pk[SQ_MAX][11];
     int n, idle;
     uint32_t sent;
+    uint8_t cur[11];            /* the build released last: its ghost stays */
+    int cur_on;                 /* until he starts it or gets another order */
 } sq[NSPECS];
 
 static struct {
@@ -106,6 +108,8 @@ static int16_t pw(const uint8_t *p, int i) { int16_t v; memcpy(&v, p + 2 * i, 2)
  *   the order list's lock (data 0x69f0 bit 0, the building list only; the
  *   plant list is never locked, gamefix.c), cleared while Shift is held;
  *   0x5d32e, the building's footprint under the pointer (busy: none);
+ *   0x5c4d2, the specialist pad's draw (0x5c490): the building's ghost at
+ *   the pointer (0x5caa0; busy: none, and no pointer either);
  *   0x5d474, the map action's "row picked and not busy" (gamefix.c);
  *   0x2d65d, the engineer's build action (none with a job in submode 0);
  *   0x2d8c9, the botanist's zone during planting (gamefix.c);
@@ -143,9 +147,23 @@ void queue_poll(void)
         unlocked = 0;
         if (buildings && D8(SPEC_BUSY)) D8(LIST_LOCK) |= 1;
     }
+    /* a building or plant zone placed with Shift held stays armed (the
+     * list's +0x50 bit 0, cleared by the placement), so the next click
+     * places another */
+    static int armed;
+    uint8_t *lw = (uint8_t *)DPTR(ORDER_LIST);
+    int placing = *(const uint32_t *)l && *(const uint32_t *)l == D32(SELECTED_THING)
+                  && l[4] <= 1 && (int8_t)l[9 + l[4]] >= 0;
+    if (queue_shift_override() && placing) {
+        if (armed && !(lw[0x50] & 1)) lw[0x50] |= 1;
+        armed = lw[0x50] & 1;
+    } else armed = 0;
 }
 
 uint32_t qj_hover_a, qj_hover_b, qj_footprint_a, qj_footprint_b, qj_engineer_a, qj_engineer_b;
+uint32_t qj_ghost_a, qj_ghost_b;
+int qj_ghost_c(uint32_t eax);
+int qj_ghost_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
 int qj_hover_c(uint32_t eax);
 int qj_hover_c(uint32_t eax) { (void)eax; return shift_held() && !own_spec_selected(); }
 int qj_footprint_c(uint32_t eax);
@@ -164,6 +182,7 @@ int queue_take(const uint8_t *p)
 {
     int i = packet_spec(p);
     if (!my_spec(i)) return 0;
+    sq[i].cur_on = 0;
     uint32_t turn = D32(GAME_TURN);
     if (!shift_held()) {
         if (sq[i].n) gw_log("queue: spec %d: order 0x%02x without Shift, %d queued dropped", i, p[10], sq[i].n);
@@ -340,6 +359,47 @@ static void check_cmpb(uint32_t off, uint32_t data)
         gw_fatal("queue: code at 0x%x differs - wrong GW.EXE version?", (unsigned)off);
 }
 
+/* --- the ghosts of queued buildings ---
+ * The specialist pad's draw (0x5c490, called through the thunk 0x3860 in
+ * the base part's vtable 0x11bc0 slot 2 at 0x11bc8; 0x11be0 is not used)
+ * draws the building under the pointer with 0x5c780 (edx = the snapped map
+ * position, x | y << 16; bl = the family's size, 0x4aa8; cl = the colour).
+ * After it, each queued build of yours (packet 0x10, w1 0x0a, w2 the family
+ * << 8, w3 x, +8 y: already snapped, 0x5d5fa) gets the same footprint, until
+ * he starts building it (mode 9) or the queue is dropped (an order without
+ * Shift); the one released last keeps it while he walks there. Drawn while
+ * one of your specialists is selected (the pad is drawn only then). */
+#define SPEC_PAD_SLOT  0x11bc8   /* the base part's vtable, slot 2 */
+#define SPEC_PAD_DRAW  0x3860    /* its thunk to the draw: eax -= [eax - 4], 0x5c490 */
+#define FOOTPRINT_DRAW 0x5c780
+#define FAMILY_SIZE    0x4aa8
+#define GHOST_COLOUR   0x86a4d   /* the footprint's colour where it can go */
+
+uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    uint32_t r = wc_call(CODE(SPEC_PAD_DRAW), a, d, b, c);
+    uint32_t turn = D32(GAME_TURN);
+    for (int i = 0; i < NSPECS; i++) {
+        if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
+        if (sq[i].cur_on) {
+            int mode = spec_at(i)[0x55];
+            if (mode == 9 || mode == 3 || mode == 4 || (mode == 1 && turn - sq[i].sent > 30))
+                sq[i].cur_on = 0;
+        }
+        for (int j = -1; j < sq[i].n; j++) {
+            if (j < 0 && !sq[i].cur_on) continue;
+            const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
+            if (p[10] != 0x10 || p[2] != 0x0a) continue;
+            uint8_t fam = p[5];
+            if (fam > 13) continue;                 /* 0x0e: on a thing */
+            uint32_t pos = (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
+            GAME_CALL(FOOTPRINT_DRAW, 0, pos, D8(FAMILY_SIZE + fam), D8(GHOST_COLOUR));
+        }
+    }
+    return r;
+}
+
 /* hook.c: LabPad's draw slot, the Shift tests */
 void queue_install(void);
 void queue_install(void)
@@ -353,6 +413,16 @@ void queue_install(void)
     qj_footprint_a = g_code_base + 0x5d337;
     qj_footprint_b = g_code_base + 0x5d369;
     hook_jump(0x5d32e, qj_footprint, NULL, 0);
+    extern char qj_ghost[];
+    check_cmpb(0x5c4d2, SPEC_BUSY);
+    qj_ghost_a = g_code_base + 0x5c4df;
+    qj_ghost_b = g_code_base + 0x5c76b;
+    hook_jump(0x5c4d2, qj_ghost, NULL, 0);
+    extern char wct_queue_spec_draw[];
+    uint32_t *pslot = (uint32_t *)DPTR(SPEC_PAD_SLOT);
+    if (*pslot != (uint32_t)(uintptr_t)CODE(SPEC_PAD_DRAW))
+        gw_fatal("queue: the specialist pad's draw slot is 0x%x, not 0x3860", *pslot);
+    *pslot = (uint32_t)(uintptr_t)wct_queue_spec_draw;
     static const uint8_t eng[] = {0x80, 0xb8, 0x82, 0x00, 0x00, 0x00, 0x00, 0x74, 0x0c};   /* cmpb $0, 0x82(%eax); je */
     qj_engineer_a = g_code_base + 0x2d672;
     qj_engineer_b = g_code_base + 0x2db45;
@@ -383,6 +453,8 @@ int queue_release(uint8_t *rec)
         sq[i].n--;
         sq[i].sent = turn;
         sq[i].idle = 0;
+        memcpy(sq[i].cur, rec, 11);
+        sq[i].cur_on = 1;
         done = 1;
         gw_log("queue: spec %d: next order 0x%02x sent, %d waiting", i, rec[10], sq[i].n);
     }
@@ -412,7 +484,7 @@ int queue_release(uint8_t *rec)
 void queue_reset(void);
 void queue_reset(void)
 {
-    for (int i = 0; i < NSPECS; i++) sq[i].n = 0;
+    for (int i = 0; i < NSPECS; i++) sq[i].n = sq[i].cur_on = 0;
     for (int i = 0; i < 16; i++) lq[i].n = 0;
 }
 

@@ -522,6 +522,7 @@ _gf_win_thunk:
         jmp     *_tech_win_back
         WC_THUNK buildkeys_labupd, 4
         WC_THUNK queue_lab_draw, 4
+        WC_THUNK queue_spec_draw, 4
         WC_THUNK zoom_pause_clock, 4
 
 /* balance.c: Plant::Update's seeding test at 0x47312 (test %edx,%edx; jne
@@ -571,3 +572,4 @@ _\name:
         QUEUE_JUMP qj_hover        /* 0x68ef4: 0 pick the thing (0x690b8), else v1.1's Shift test (0x68f0a) */
         QUEUE_JUMP qj_footprint    /* 0x5d32e: 0 show the footprint (0x5d337), else not (0x5d369) */
         QUEUE_JUMP qj_engineer     /* 0x2d65d: 0 build action (0x2d672), else none (0x2db45) */
+        QUEUE_JUMP qj_ghost        /* 0x5c4d2: 0 draw the ghost at the pointer (0x5c4df), else not (0x5c76b) */

@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.41, 2026-12-17)
+## v0.9 - Release (v0.9.0 - v0.9.42, 2026-12-17)
+- Shift + click building placement stays on, so each click places one more; a busy engineer shows the building's ghost again, and queued buildings keep their ghost on the ground until he starts them (another order without Shift clears them).
 - The pause clock stands in the middle of the map and keeps its size when the map is zoomed (Modern wide).
 - Numpad / turns the cheat mode off for good: the next key (Ctrl, ...) no longer turns it back on.
 - Shift + click queue: an engineer at work takes more buildings (pick one in his list and place it), a botanist at work takes seed gathering on a plant; the picked row stays picked with Shift for one more of the same.
