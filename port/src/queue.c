@@ -374,12 +374,65 @@ static void check_cmpb(uint32_t off, uint32_t data)
 #define FOOTPRINT_DRAW 0x5c780
 #define FAMILY_SIZE    0x4aa8
 #define GHOST_COLOUR   0x86a4d   /* the footprint's colour where it can go */
+#define BOLT_LINE      0x6bd80   /* eax MapDisplay, edx from, ebx to, ecx step; stack sprite, state (0) */
+#define BOLT_SPRITE    0x1568c   /* sprite table: + 0x14a the power bolt */
+#define MAP_DISPLAY    0x6cd70
+#define POINTER_MAP    0x6cd7c   /* the pointer's map position (x, y s16) */
+
+#define SETUP_VECS     0xd8963   /* setup_vecs(screen, map, screen width, window width; stack height) */
+#define MAP_LEFT       0x6cd8d   /* MapDisplay +0x1d: the map's left edge (u16) */
+uint32_t wc_call5(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s1);
+uint32_t wc_call6(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx, uint32_t s1, uint32_t s2);
+
+/* where an order sends him (x | y << 16), 0 = not a place (an action on a
+ * thing) */
+static uint32_t order_place(const uint8_t *p)
+{
+    switch (p[10]) {
+    case 0x03: return (uint16_t)pw(p, 0) | (uint32_t)(uint16_t)pw(p, 1) << 16;
+    case 0x10: return (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
+    }
+    return 0;
+}
+
+static void bolt_line(uint32_t from, uint32_t to)
+{
+    if (!from || !to || from == to) return;
+    /* 0x6bd80 stops once the sign of either distance (from - to) changes:
+     * a 0 on one axis (one tile row or column) drew nothing, so one unit
+     * (1/256 tile) off */
+    if ((from & 0xffff) == (to & 0xffff)) from += 1;
+    if ((from >> 16) == (to >> 16)) from += 1u << 16;
+    wc_call6(CODE(BOLT_LINE), g_data_base + MAP_DISPLAY, from, to, 0x80, D32(BOLT_SPRITE) + 0x14a, 0);
+}
+
+/* the selected specialist's queue as the game's power-bolt line: from him
+ * through each place in order, and with Shift held on to the pointer */
+static void queue_lines(int i)
+{
+    const uint8_t *s = spec_at(i);
+    uint32_t at;
+    memcpy(&at, s + 7, 4);                  /* Thing +7 x, +9 y; bit 15 a flag */
+    at &= 0x7fff7fff;
+    if (sq[i].cur_on) { uint32_t t = order_place(sq[i].cur); bolt_line(at, t); if (t) at = t; }
+    for (int j = 0; j < sq[i].n; j++) {
+        uint32_t t = order_place(sq[i].pk[j]);
+        bolt_line(at, t);
+        if (t) at = t;
+    }
+    if (queue_shift_override() && (sq[i].n || sq[i].cur_on)) bolt_line(at, D32(POINTER_MAP));
+}
 
 uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
     uint32_t r = wc_call(CODE(SPEC_PAD_DRAW), a, d, b, c);
     uint32_t turn = D32(GAME_TURN);
+    /* the footprint's triangles draw through the polygon vectors; the ghost
+     * at the pointer sets them up (0x5cbce), so without it (no building
+     * armed) they had another origin: the same setup first */
+    uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT);
+    wc_call5(CODE(SETUP_VECS), D32(0x9ca5c) + left, 0, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
     for (int i = 0; i < NSPECS; i++) {
         if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
         if (sq[i].cur_on) {
@@ -387,6 +440,7 @@ uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
             if (mode == 9 || mode == 3 || mode == 4 || (mode == 1 && turn - sq[i].sent > 30))
                 sq[i].cur_on = 0;
         }
+        if ((uint32_t)(uintptr_t)spec_at(i) == D32(SELECTED_THING)) queue_lines(i);
         for (int j = -1; j < sq[i].n; j++) {
             if (j < 0 && !sq[i].cur_on) continue;
             const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
