@@ -661,8 +661,9 @@ static void draw_backdrop(void)
 }
 
 /* the animated stars (Options > Launcher): the backdrop's 260 stars in three
- * depths drifting slowly left at their own speed, the far ones slowest, each
- * twinkling; now and then a shooting star. Kept right of the sidebar. */
+ * depths drifting slowly down-left (20 degrees) at their own speed, the far
+ * ones slowest, each twinkling; the brightest are Hubble stars with four
+ * diffraction spikes; now and then a shooting star. Kept right of the sidebar. */
 #define STAR_X0 240.0f
 #define STAR_W  720.0f
 static void draw_stars(float t)
@@ -682,15 +683,32 @@ static void draw_stars(float t)
         }
         made = 1;
     }
+    /* the drift: 20 degrees below the horizontal, to the left */
+    const float dx = -0.9397f, dy = 0.3420f;
     for (int i = 0; i < 260; i++) {
-        float x = fmodf(st[i].x - t * st[i].sp, STAR_W);
+        float x = fmodf(st[i].x + dx * t * st[i].sp, STAR_W);
         if (x < 0) x += STAR_W;
         x += STAR_X0;
+        float y = fmodf(st[i].y + dy * t * st[i].sp, (float)UH);
+        if (y < 0) y += UH;
         float tw = 0.65f + 0.35f * sinf(t * (1.3f + (i % 7) * 0.3f) + st[i].ph);
         float edge = (x - STAR_X0) / 24.0f;   /* fade in at the sidebar's edge */
         if (edge < 1) tw *= edge;
-        if (st[i].k == 0) disc(x, st[i].y, 2.2f, st[i].c, 0.25f * tw);
-        disc(x, st[i].y, st[i].k < 3 ? 0.9f : 0.6f, st[i].c, (st[i].k < 3 ? 1 : 0.7f) * tw);
+        if (st[i].k == 0) {   /* the brightest: a Hubble star, a glow and four diffraction spikes */
+            disc(x, y, 2.6f, st[i].c, 0.22f * tw);
+            float len = 7 + (i % 5) * 1.5f;
+            for (int d = 1; d <= (int)(len * 2); d++) {
+                float o = d * 0.5f, a = (1 - o / len);
+                a = a * a * 0.85f * tw;
+                disc(x + o, y, 0.45f, st[i].c, a);
+                disc(x - o, y, 0.45f, st[i].c, a);
+                disc(x, y + o, 0.45f, st[i].c, a);
+                disc(x, y - o, 0.45f, st[i].c, a);
+            }
+            disc(x, y, 1.2f, st[i].c, tw);
+            continue;
+        }
+        disc(x, y, st[i].k < 3 ? 0.9f : 0.6f, st[i].c, (st[i].k < 3 ? 1 : 0.7f) * tw);
     }
     /* a shooting star every 9 s, 0.8 s long */
     float cyc = fmodf(t, 9.0f);
