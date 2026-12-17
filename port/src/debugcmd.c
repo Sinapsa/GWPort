@@ -685,7 +685,7 @@ static void help(void)
     out("kill spec|creature|plant|building I | kill KIND all [OWNER] | clear [OWNER]");
     out("list (everything on the map, names, number keys) | select spec I | peek ADDR [N] | poke ADDR B.. | strs ADDR N");
     out("help | settings | save N [name] | load N | level N | dump spec|creature|plant [all]");
-    out("set KIND I FIELD V | fill spec|creature I | spawn plant|creature SPECIES X Y [OWNER]");
+    out("set KIND I FIELD V | fill spec|creature I | spawn plant|creature SPECIES|r X Y [OWNER] [N] [R] (r: random species; N: a group, one a tile, within R tiles)");
     out("centre X Y | centre KIND I | scroll DX DY | scroll left|right|up|down [N]");
     out("pclick X Y [r] (panel / menus, 640x480 GUI coordinates)");
     out("click X Y [r] | click KIND I [r] | zoom N (wheel; -5 = 0.5x) | key HEX [ms] | cheat on|off");
@@ -742,8 +742,37 @@ static void run(char *line)
     else if (!_stricmp(a[0], "fill") && k >= 0 && n >= 3) cmd_fill(k, atoi(a[2]));
     else if (!_stricmp(a[0], "spawn") && (k == T_PLANT || k == T_CRE) && n >= 5) {
         if (!in_level()) { out("spawn: not in a level"); return; }
-        int sp = atoi(a[2]), owner = n > 5 ? atoi(a[5]) : D8(CUR_PLAYER);
+        /* SPECIES r / random: a random one for each (12 plants, 25 creatures with the
+         * hybrids; the port's random numbers, not the game's: not for network games) */
+        int rnd = !_stricmp(a[2], "r") || !_stricmp(a[2], "random"), kinds_n = k == T_PLANT ? 12 : 25;
+        static int seeded;
+        if (rnd && !seeded++) srand((unsigned)GetTickCount());
+#define SPAWN_SP() (rnd ? rand() % kinds_n : atoi(a[2]))
+        int sp = SPAWN_SP(), owner = n > 5 ? atoi(a[5]) : D8(CUR_PLAYER);
         uint32_t xy = xy_pack(atof(a[3]), atof(a[4])), r;
+        int count = n > 6 ? atoi(a[6]) : 1;
+        if (count > 1) {
+            /* a group: one a tile, from the centre tile outwards (rings of
+             * growing distance), within R tiles (default: enough room for N) */
+            int rad = n > 7 ? atoi(a[7]) : 1;
+            if (n <= 7) while ((2 * rad + 1) * (2 * rad + 1) < 3 * count / 2) rad++;
+            if (rad > 40) rad = 40;
+            int cx = (int)atof(a[3]), cy = (int)atof(a[4]), made = 0, refused = 0;
+            for (int d = 0; d <= rad && made < count; d++)
+                for (int dy = -d; dy <= d && made < count; dy++)
+                    for (int dx = -d; dx <= d && made < count; dx++) {
+                        if ((abs(dx) != d && abs(dy) != d) || dx * dx + dy * dy > rad * rad + rad) continue;
+                        uint32_t t = xy_pack(((cx + dx) & 127) + 0.5, ((cy + dy) & 127) + 0.5);
+                        sp = SPAWN_SP();
+                        uint32_t got = k == T_PLANT ? GAME_CALL(F_PLANT_NEW, (uint32_t)owner, (uint32_t)sp, t, 0)
+                                                    : wc_call5(CODE(F_CRE_NEW), (uint32_t)owner, (uint32_t)sp, t, 0, 0);
+                        if (got) made++; else refused++;
+                    }
+            out("spawn: %d of %d %s (species %s, owner %d) within %d tiles of %d,%d; %d tiles refused%s", made, count,
+                kinds[k].name, rnd ? "random" : a[2], owner, rad, cx, cy, refused,
+                k == T_PLANT && (int16_t)D16(PLANT_NUM) >= 512 ? " (the game's 512 plants reached)" : "");
+            return;
+        }
         if (k == T_PLANT) r = GAME_CALL(F_PLANT_NEW, (uint32_t)owner, (uint32_t)sp, xy, 0);
         else r = wc_call5(CODE(F_CRE_NEW), (uint32_t)owner, (uint32_t)sp, xy, 0, 0);
         if (!r && k == T_PLANT) out("spawn: refused (plant count %d, the game's limit is 512; or the ground)", (int16_t)D16(PLANT_NUM));
