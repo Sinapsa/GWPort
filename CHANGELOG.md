@@ -2,8 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.43, 2026-12-17)
-- The selected specialist's queued orders show as a sparkling line from him through each place in turn (with Shift held, on to the pointer); queued buildings' footprints no longer move when Shift is let go.
+## v0.9 - Release (v0.9.0 - v0.9.44, 2026-12-17)
+- The selected specialist's orders show as a sparkling line while Shift is held: from him to the place he is going, through each queued place in turn, on to the pointer. The building he walks to keeps its footprint; queued buildings' footprints no longer move when Shift is let go.
 - Shift + click building placement stays on, so each click places one more; a busy engineer shows the building's ghost again, and queued buildings keep their ghost on the ground until he starts them (another order without Shift clears them).
 - The pause clock stands in the middle of the map and keeps its size when the map is zoomed (Modern wide).
 - Numpad / turns the cheat mode off for good: the next key (Ctrl, ...) no longer turns it back on.

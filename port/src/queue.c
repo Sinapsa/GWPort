@@ -177,21 +177,31 @@ int qj_engineer_c(uint32_t pls)
 
 /* an order of ours before it is sent (the turn record or input.c's queue):
  * 1 = taken into a specialist's queue (not to be sent now) */
+static uint32_t order_place(const uint8_t *p);
+
+/* an order going out now: his new current one (its place keeps the ghost
+ * and starts the queue line) */
+static void set_current(int i, const uint8_t *p)
+{
+    memcpy(sq[i].cur, p, 11);
+    sq[i].cur_on = order_place(p) != 0;
+}
+
 int queue_take(const uint8_t *p);
 int queue_take(const uint8_t *p)
 {
     int i = packet_spec(p);
     if (!my_spec(i)) return 0;
-    sq[i].cur_on = 0;
     uint32_t turn = D32(GAME_TURN);
     if (!shift_held()) {
         if (sq[i].n) gw_log("queue: spec %d: order 0x%02x without Shift, %d queued dropped", i, p[10], sq[i].n);
         sq[i].n = 0;
         sq[i].sent = turn;
+        set_current(i, p);
         return 0;
     }
     int busy = sq[i].n || spec_at(i)[0x55] != 1 || turn - sq[i].sent < IDLE_TURNS;
-    if (!busy) { sq[i].sent = turn; sq[i].idle = 0; return 0; }
+    if (!busy) { sq[i].sent = turn; sq[i].idle = 0; set_current(i, p); return 0; }
     if (sq[i].n >= SQ_MAX) return 1;
     memcpy(sq[i].pk[sq[i].n++], p, 11);
     gw_log("queue: spec %d: order 0x%02x (%d %d %d %d) queued, %d waiting", i, p[10],
@@ -388,6 +398,7 @@ uint32_t wc_call6(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t e
  * thing) */
 static uint32_t order_place(const uint8_t *p)
 {
+    if (!p) return 0;
     switch (p[10]) {
     case 0x03: return (uint16_t)pw(p, 0) | (uint32_t)(uint16_t)pw(p, 1) << 16;
     case 0x10: return (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
@@ -406,8 +417,10 @@ static void bolt_line(uint32_t from, uint32_t to)
     wc_call6(CODE(BOLT_LINE), g_data_base + MAP_DISPLAY, from, to, 0x80, D32(BOLT_SPRITE) + 0x14a, 0);
 }
 
-/* the selected specialist's queue as the game's power-bolt line: from him
- * through each place in order, and with Shift held on to the pointer */
+/* with Shift held, the selected specialist's queue as the game's power-link
+ * line: from him to his current place (the order he was given last, until
+ * he starts building there or stands idle), through each queued place in
+ * order, on to the pointer */
 static void queue_lines(int i)
 {
     const uint8_t *s = spec_at(i);
@@ -420,7 +433,7 @@ static void queue_lines(int i)
         bolt_line(at, t);
         if (t) at = t;
     }
-    if (queue_shift_override() && (sq[i].n || sq[i].cur_on)) bolt_line(at, D32(POINTER_MAP));
+    if (sq[i].n || sq[i].cur_on) bolt_line(at, D32(POINTER_MAP));
 }
 
 uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
@@ -440,7 +453,7 @@ uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
             if (mode == 9 || mode == 3 || mode == 4 || (mode == 1 && turn - sq[i].sent > 30))
                 sq[i].cur_on = 0;
         }
-        if ((uint32_t)(uintptr_t)spec_at(i) == D32(SELECTED_THING)) queue_lines(i);
+        if (queue_shift_override() && (uint32_t)(uintptr_t)spec_at(i) == D32(SELECTED_THING)) queue_lines(i);
         for (int j = -1; j < sq[i].n; j++) {
             if (j < 0 && !sq[i].cur_on) continue;
             const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
@@ -507,8 +520,7 @@ int queue_release(uint8_t *rec)
         sq[i].n--;
         sq[i].sent = turn;
         sq[i].idle = 0;
-        memcpy(sq[i].cur, rec, 11);
-        sq[i].cur_on = 1;
+        set_current(i, rec);
         done = 1;
         gw_log("queue: spec %d: next order 0x%02x sent, %d waiting", i, rec[10], sq[i].n);
     }
