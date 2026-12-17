@@ -99,6 +99,7 @@ void launcher_load(GwSettings *s)
     s->net_internet = 0;   /* user: LOCAL by default */
     s->start_level = 1;
     s->start_brief = 1;   /* user: the briefing shows */
+    s->stars = 1;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -147,6 +148,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "net_play")) s->net_internet = _stricmp(v, "local") != 0;
         else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 25) s->start_level = l; }
         else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
+        else if (!_stricmp(k, "launcher_stars")) s->stars = atoi(v) != 0;
     }
     fclose(f);
 }
@@ -200,11 +202,13 @@ static int save_settings(const GwSettings *s)
                "net_play = %s\n"
                "; the launcher's Play from level: the level (1..25), 1 = stop on its briefing screen\n"
                "start_level = %d\n"
-               "start_briefing = %d\n",
+               "start_briefing = %d\n"
+               "; 1 = the launcher's stars drift and twinkle\n"
+               "launcher_stars = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants, s->net_address, s->net_port, s->net_internet ? "internet" : "local",
-            s->start_level, s->start_brief);
+            s->start_level, s->start_brief, s->stars);
     fclose(f);
     return 1;
 }
@@ -559,6 +563,10 @@ static struct {
     wchar_t toast[160];
     Uint64 toast_until;
     int result;         /* 0 running, 1 start, -1 quit, 2 browse */
+    int lv_edit;        /* the level box takes typing */
+    int lv_fresh;       /* the first digit replaces the shown level */
+    char lv_buf[4];
+    int rebuild_bg;     /* the backdrop changes (stars on / off) */
 } ui;
 
 static int over(float x, float y, float w, float h)
@@ -630,7 +638,7 @@ static void draw_backdrop(void)
             cv.px[y * cv.w + x] = mix(c, 0x000051, g2 > 0 ? g2 * 0.5f : 0);
         }
     uint32_t r = 0x9E3779B9u;
-    for (int i = 0; i < 260; i++) {   /* stars: mostly faint, a few bright with a halo */
+    for (int i = 0; i < (ui.s && ui.s->stars ? 0 : 260); i++) {   /* stars: mostly faint, a few bright with a halo (drawn each frame when animated) */
         r = r * 1664525u + 1013904223u; float x = 236 + (r >> 8) % 724;
         r = r * 1664525u + 1013904223u; float y = (r >> 8) % UH;
         r = r * 1664525u + 1013904223u; int k = (r >> 8) % 16;
@@ -650,6 +658,53 @@ static void draw_backdrop(void)
     rr_fill(228, 0, 1, UH, 0, C_LINE, C_LINE, 1);
     draw_logo(18, 24, 196);
     memcpy(cv.bg, cv.px, (size_t)cv.w * cv.h * 4);
+}
+
+/* the animated stars (Options > Launcher): the backdrop's 260 stars in three
+ * depths drifting slowly left at their own speed, the far ones slowest, each
+ * twinkling; now and then a shooting star. Kept right of the sidebar. */
+#define STAR_X0 240.0f
+#define STAR_W  720.0f
+static void draw_stars(float t)
+{
+    static struct { float x, y, sp, ph; uint32_t c; int k; } st[260];
+    static int made;
+    if (!made) {
+        uint32_t r = 0x9E3779B9u;
+        for (int i = 0; i < 260; i++) {
+            r = r * 1664525u + 1013904223u; st[i].x = (float)((r >> 8) % 720);
+            r = r * 1664525u + 1013904223u; st[i].y = (float)((r >> 8) % UH);
+            r = r * 1664525u + 1013904223u; int k = (r >> 8) % 16;
+            st[i].k = k;
+            st[i].c = k < 3 ? 0xFFFFFF : k < 8 ? 0xA2C3DF : 0x6965A2;
+            st[i].sp = k < 3 ? 9.0f : k < 8 ? 5.0f : 2.5f;   /* layout units a second */
+            r = r * 1664525u + 1013904223u; st[i].ph = (float)((r >> 8) % 628) / 100.0f;
+        }
+        made = 1;
+    }
+    for (int i = 0; i < 260; i++) {
+        float x = fmodf(st[i].x - t * st[i].sp, STAR_W);
+        if (x < 0) x += STAR_W;
+        x += STAR_X0;
+        float tw = 0.65f + 0.35f * sinf(t * (1.3f + (i % 7) * 0.3f) + st[i].ph);
+        float edge = (x - STAR_X0) / 24.0f;   /* fade in at the sidebar's edge */
+        if (edge < 1) tw *= edge;
+        if (st[i].k == 0) disc(x, st[i].y, 2.2f, st[i].c, 0.25f * tw);
+        disc(x, st[i].y, st[i].k < 3 ? 0.9f : 0.6f, st[i].c, (st[i].k < 3 ? 1 : 0.7f) * tw);
+    }
+    /* a shooting star every 9 s, 0.8 s long */
+    float cyc = fmodf(t, 9.0f);
+    if (cyc < 0.8f) {
+        int n = (int)(t / 9.0f);
+        uint32_t r = 2654435761u * (uint32_t)(n + 1);
+        float sx = 420 + (float)((r >> 8) % 460), sy = 30 + (float)((r >> 16) % 200);
+        float p = cyc / 0.8f;
+        for (int j = 0; j < 14; j++) {
+            float q = p - j * 0.02f;
+            if (q < 0) break;
+            disc(sx - q * 180, sy + q * 70, 1.1f - j * 0.06f, 0xFFFFFF, (1 - p) * (1 - j / 14.0f));
+        }
+    }
 }
 
 /* a turning double helix down the sidebar */
@@ -699,15 +754,6 @@ static void draw_sidebar(void)
 static const wchar_t *const view_names[3] = {L"Classic", L"Classic wide", L"Modern wide"};
 static const wchar_t *const speed_names[3] = {L"Slow", L"Normal", L"Fast"};
 
-static void chip(float *x, float y, const wchar_t *s)
-{
-    float w = extent(cv.f_small, s).cx / cv.s + 20;
-    rr_fill(*x, y, w, 22, 11, C_SCREEN, C_SCREEN, 1);
-    rr_line(*x, y, w, 22, 11, 1, C_SCREEN2, 1);
-    text_in(cv.f_small, *x, y, w, 22, C_TEAL, s);
-    *x += w + 8;
-}
-
 /* a big button in the START style: a pill h tall (a circle when w == h), the
  * label in the start font and an optional small line under it; greyed out
  * and inert when !on */
@@ -729,6 +775,18 @@ static int big_button(float x, float y, float w, float h, const wchar_t *label, 
     text(cv.f_start, x + w / 2, ly, on ? C_BTNTXT : C_DIM, label, 1);
     if (sub) text(cv.f_small, x + w / 2, ly + lh + 2, on ? C_BTNTXT : C_DIM, sub, 1);
     return hot && ui.click;
+}
+
+/* the level box's typing: keep (1, clamped to 1..25) or drop (0) */
+static void lv_commit(int keep)
+{
+    if (keep && ui.lv_buf[0]) {
+        int v = atoi(ui.lv_buf);
+        if (v < 1) v = 1;
+        if (v > 25) v = 25;
+        if (v != ui.s->start_level) { ui.s->start_level = v; changed(); }
+    }
+    ui.lv_edit = 0;
 }
 
 static void draw_play(void)
@@ -753,39 +811,45 @@ static void draw_play(void)
     }
     if (!ui.st.ready) text(cv.f_body, 266, 168, C_WARN, L"Choose your Gene Wars folder below.", 0);
 
-    if (ui.st.ready) {   /* else the folder warning is there */
-        float cx = 268;
-        chip(&cx, 176, view_names[s->view]);
-        chip(&cx, 176, speed_names[s->speed]);
-        chip(&cx, 176, s->fullscreen ? L"Fullscreen" : L"Window");
-    }
-
-    /* Play from level: a new game at level N, its briefing shown or skipped */
-    text(cv.f_label, 266, 214, C_AMBER, L"PLAY FROM LEVEL", 0);
-    if (button(266, 236, 32, 28, L"\u2212", s->start_level > 1 ? B_GHOST : B_DISABLED, cv.f_button)) {
+    /* Play from level: a new game at level N, its briefing shown or skipped.
+     * The level box takes typing after a click (Enter or a click elsewhere
+     * keeps it, Esc drops it) */
+    text(cv.f_label, 266, 196, C_AMBER, L"PLAY FROM LEVEL", 0);
+    const float ry = 218;
+    if (ui.lv_edit && ui.click && !over(302, ry, 44, 28)) lv_commit(1);
+    if (button(266, ry, 32, 28, L"\u2212", s->start_level > 1 ? B_GHOST : B_DISABLED, cv.f_button)) {
         s->start_level--; changed();
     }
+    int hot = over(302, ry, 44, 28);
+    if (hot && ui.click && !ui.lv_edit) {
+        ui.lv_edit = 1;
+        ui.lv_fresh = 1;
+        snprintf(ui.lv_buf, sizeof ui.lv_buf, "%d", s->start_level);
+    }
     wchar_t lv[8];
-    swprintf(lv, 8, L"%d", s->start_level);
-    rr_fill(302, 236, 44, 28, 8, C_SCREEN, C_SCREEN, 1);
-    rr_line(302, 236, 44, 28, 8, 1, C_SCREEN2, 1);
-    text_in(cv.f_button, 302, 236, 44, 28, C_TEAL, lv);
-    if (button(350, 236, 32, 28, L"+", s->start_level < 25 ? B_GHOST : B_DISABLED, cv.f_button)) {
+    if (ui.lv_edit) {
+        int caret = (SDL_GetTicks() / 500) % 2;
+        swprintf(lv, 8, L"%hs%ls", ui.lv_buf, caret ? L"|" : L" ");
+    } else
+        swprintf(lv, 8, L"%d", s->start_level);
+    rr_fill(302, ry, 44, 28, 8, C_SCREEN, C_SCREEN, 1);
+    rr_line(302, ry, 44, 28, 8, ui.lv_edit ? 1.6f : 1, ui.lv_edit ? C_TEAL : hot ? C_BTNHI0 : C_SCREEN2, 1);
+    text_in(cv.f_button, 302, ry, 44, 28, C_TEAL, lv);
+    if (button(350, ry, 32, 28, L"+", s->start_level < 25 ? B_GHOST : B_DISABLED, cv.f_button)) {
         s->start_level++; changed();
     }
     static const wchar_t *const brief[2] = {L"Briefing", L"Skip briefing"};
-    int c = segments(394, 236, 220, 28, brief, 2, s->start_brief ? 0 : 1, 0);
+    int c = segments(394, ry, 220, 28, brief, 2, s->start_brief ? 0 : 1, 0);
     if (c >= 0) { s->start_brief = c == 0; changed(); }
-    if (button(626, 236, 92, 28, L"PLAY", ui.st.ready ? B_PRIMARY : B_DISABLED, cv.f_button)) {
+    if (button(626, ry, 92, 28, L"PLAY", ui.st.ready ? B_PRIMARY : B_DISABLED, cv.f_button)) {
         s->play_level = 1;
         ui.result = 1;
     }
 
-    text(cv.f_label, 266, 290, C_AMBER, L"LAUNCHER", 0);
+    text(cv.f_label, 266, 272, C_AMBER, L"LAUNCHER", 0);
     static const wchar_t *const show[2] = {L"Show at start", L"Skip"};
-    c = segments(266, 312, 452, 28, show, 2, s->show ? 0 : 1, 0);
+    c = segments(266, 294, 452, 28, show, 2, s->show ? 0 : 1, 0);
     if (c >= 0) { s->show = c == 0; changed(); }
-    text(cv.f_small, 268, 346, C_DIM, L"Hold Shift while starting gwport.exe to see it again.", 0);
 }
 
 /* ---- options: a scrolling list; an option's explanation is a tooltip on its name */
@@ -964,6 +1028,11 @@ static void draw_options(void)
                 L"Numpad 0 turns all three effects on and off.", onoff, 2, s->goop, 0);
     if (c >= 0) { s->goop = c; changed(); }
 
+    opt_header(L"LAUNCHER");
+    c = opt_row(L"Animated stars", L"The stars behind this window drift slowly and twinkle, like the space of the "
+                L"briefing screen, with now and then a shooting star. Off: still stars.", onoff, 2, s->stars, 0);
+    if (c >= 0) { s->stars = c; ui.rebuild_bg = 1; changed(); }
+
     SelectClipRgn(cv.dc, NULL);
     if (keep) {   /* restore everything outside the list rectangle */
         int x0 = U(OPT_X), y0 = U(OPT_Y), x1 = U(OPT_X + OPT_W), y1 = U(OPT_Y + OPT_H);
@@ -1128,7 +1197,9 @@ static void draw_toast(void)
 
 static void draw(void)
 {
+    if (ui.rebuild_bg) { ui.rebuild_bg = 0; draw_backdrop(); }
     memcpy(cv.px, cv.bg, (size_t)cv.w * cv.h * 4);
+    if (ui.s->stars) draw_stars(SDL_GetTicks() / 1000.0f);
     draw_helix(SDL_GetTicks() / 1000.0f);
     draw_sidebar();
     ui.tip = NULL;
@@ -1207,6 +1278,7 @@ int launcher_run(GwSettings *s)
 {
     memset(&ui, 0, sizeof ui);
     ui.s = s;
+    ui.rebuild_bg = 1;   /* the stars as set */
     scan_folder(s->game_dir, &ui.st);
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 1;   /* no window: start with the saved settings */
 
@@ -1297,6 +1369,22 @@ int launcher_run(GwSettings *s)
                 ui.mx = ui.my = -1;
                 break;
             case SDL_EVENT_KEY_DOWN:
+                if (ui.lv_edit) {   /* the level box */
+                    SDL_Keycode k = ev.key.key;
+                    int d = k >= SDLK_0 && k <= SDLK_9 ? (int)(k - SDLK_0)
+                          : k >= SDLK_KP_1 && k <= SDLK_KP_9 ? (int)(k - SDLK_KP_1) + 1
+                          : k == SDLK_KP_0 ? 0 : -1;
+                    size_t l = strlen(ui.lv_buf);
+                    if (d >= 0) {
+                        if (ui.lv_fresh) { l = 0; ui.lv_fresh = 0; }
+                        if (l < 2) { ui.lv_buf[l] = (char)('0' + d); ui.lv_buf[l + 1] = 0; }
+                    } else if (k == SDLK_BACKSPACE) {
+                        ui.lv_fresh = 0;
+                        if (l) ui.lv_buf[l - 1] = 0;
+                    } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_TAB) lv_commit(1);
+                    else if (k == SDLK_ESCAPE) lv_commit(0);
+                    break;
+                }
                 if (ev.key.key == SDLK_ESCAPE) ui.result = -1;
                 else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && ui.st.ready) ui.result = 1;
                 else if (ev.key.key == SDLK_TAB) ui.page = (ui.page + 1) % 4;

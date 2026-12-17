@@ -35,6 +35,7 @@ typedef struct {
     int load_slot;    /* 1..8: load this save slot at start (Continue); not in gwport.ini */
     int start_level;  /* Play from level: 1..25 */
     int start_brief;  /* Play from level: 1 = stop on the level's briefing screen, 0 = straight into the level */
+    int stars;        /* the launcher's stars drift and twinkle (launcher_stars) */
     int play_level;   /* the PLAY button: start a new game at start_level (GWPORT_START); not in gwport.ini */
 } GwSettings;
 
