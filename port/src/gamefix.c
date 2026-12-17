@@ -86,8 +86,10 @@ static int plant_busy(uint32_t act)
     return list[0xc + row] == pls[0x83];   /* his own plant: as before */
 }
 int gamefix_plant_busy(uint32_t act);
+int queue_shift_override(void);   /* queue.c: Shift + click on your specialist */
 int gamefix_plant_busy(uint32_t act)
 {
+    if (queue_shift_override()) { rezone = 0; return 0; }   /* the order is queued */
     int r = plant_busy(act);
     rezone = !r && D8(BUSY_FLAG);
     return r;
@@ -106,6 +108,7 @@ int gamefix_rezone(uint32_t pls)
     uint8_t *p = (uint8_t *)(uintptr_t)pls;
     int ok = rezone;
     rezone = 0;
+    if (queue_shift_override()) return 0;   /* a zone to queue */
     if (!p[0x82] || ok) return 0;
     return (int8_t)p[0x7e] == 1;
 }
@@ -158,6 +161,7 @@ int gamefix_own_row(uint32_t list)
 {
     uint8_t *l = (uint8_t *)(uintptr_t)list;
     uint8_t *pls = (uint8_t *)(uintptr_t)*(uint32_t *)l;
+    if (queue_shift_override()) return 2;   /* Shift: picked again, to place one more */
     if (l[4] != 1 || !D8(BUSY_FLAG) || !pls || pls[6] != 3 || !pls[0x82]) return 0;
     uint8_t *spec = (uint8_t *)(uintptr_t)*(uint32_t *)(pls + 0xc0);
     return spec && spec[0x16] == 1;

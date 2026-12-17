@@ -300,7 +300,9 @@ int buildkeys_row(int row)
 void buildkeys_poll(void);
 void buildkeys_poll(void)
 {
+    void queue_poll(void);   /* queue.c: the building list unlocked while Shift is held */
     help_keys();
+    queue_poll();
     if (lab_pending && !lab_shown()) lab_pending = 0;
     if (pending_cancel) {
         pending_cancel = 0;

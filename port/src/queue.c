@@ -37,6 +37,7 @@
 
 #include "er.h"
 #include "game.h"
+#include "hook.h"
 #include "trap.h"
 
 #define LOCAL_PLAYER  0x17431
@@ -96,6 +97,65 @@ static int packet_spec(const uint8_t *p)
 }
 
 static int16_t pw(const uint8_t *p, int i) { int16_t v; memcpy(&v, p + 2 * i, 2); return v; }
+
+/* --- Shift + click on a busy specialist ---
+ * v1.1 lets a busy specialist take no new order from the panel or the map,
+ * so with Shift held (and one of your specialists selected) these tests see
+ * him as idle; the order he then gets is held back above (he is not in mode
+ * 1):
+ *   the order list's lock (data 0x69f0 bit 0, the building list only; the
+ *   plant list is never locked, gamefix.c), cleared while Shift is held;
+ *   0x5d32e, the building's footprint under the pointer (busy: none);
+ *   0x5d474, the map action's "row picked and not busy" (gamefix.c);
+ *   0x2d65d, the engineer's build action (none with a job in submode 0);
+ *   0x2d8c9, the botanist's zone during planting (gamefix.c);
+ *   0xffd8, a click on the picked row: picked again instead of unpicked;
+ *   0x68ef4, the pointer's thing: with Shift v1.1 takes only things of
+ *   players you are not allied with (to pick one for the alliance key), so
+ *   Shift + click on a plant (player 4) or your own thing was a move. */
+#define SELECTED_THING 0x17434
+#define SPEC_BUSY      0x1743c   /* the selected specialist has a job */
+#define ORDER_LIST     0x8595f   /* +0 PlSpec, +4 mode (0 buildings) */
+#define LIST_LOCK      0x69f0    /* bit 0: the list takes no clicks */
+
+static int own_spec_selected(void)
+{
+    const uint8_t *t = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
+    return t && t[6] == 3 && t[24] == D8(LOCAL_PLAYER);
+}
+
+int queue_shift_override(void);
+int queue_shift_override(void)
+{
+    return shift_held() && own_spec_selected();
+}
+
+/* every input poll (buildkeys_poll) */
+void queue_poll(void);
+void queue_poll(void)
+{
+    static int unlocked;
+    const uint8_t *l = (const uint8_t *)DPTR(ORDER_LIST);
+    int buildings = *(const uint32_t *)l && *(const uint32_t *)l == D32(SELECTED_THING) && l[4] == 0;
+    if (queue_shift_override() && buildings) {
+        if (D8(LIST_LOCK) & 1) { D8(LIST_LOCK) &= (uint8_t)~1; unlocked = 1; }
+    } else if (unlocked) {
+        unlocked = 0;
+        if (buildings && D8(SPEC_BUSY)) D8(LIST_LOCK) |= 1;
+    }
+}
+
+uint32_t qj_hover_a, qj_hover_b, qj_footprint_a, qj_footprint_b, qj_engineer_a, qj_engineer_b;
+int qj_hover_c(uint32_t eax);
+int qj_hover_c(uint32_t eax) { (void)eax; return shift_held() && !own_spec_selected(); }
+int qj_footprint_c(uint32_t eax);
+int qj_footprint_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
+int qj_engineer_c(uint32_t pls);
+int qj_engineer_c(uint32_t pls)
+{
+    const uint8_t *p = (const uint8_t *)(uintptr_t)pls;
+    return p[0x82] && p[0x7e] == 0 && !queue_shift_override();
+}
 
 /* an order of ours before it is sent (the turn record or input.c's queue):
  * 1 = taken into a specialist's queue (not to be sent now) */
@@ -270,10 +330,33 @@ uint32_t queue_lab_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
     return r;
 }
 
-/* hook.c: LabPad's draw slot */
+/* `cmpb $0, disp32` (80 3d) of the data byte at code offset off */
+static void check_cmpb(uint32_t off, uint32_t data)
+{
+    const uint8_t *c = (const uint8_t *)(uintptr_t)(g_code_base + off);
+    uint32_t d;
+    memcpy(&d, c + 2, 4);
+    if (c[0] != 0x80 || c[1] != 0x3d || d != g_data_base + data || c[6] != 0)
+        gw_fatal("queue: code at 0x%x differs - wrong GW.EXE version?", (unsigned)off);
+}
+
+/* hook.c: LabPad's draw slot, the Shift tests */
 void queue_install(void);
 void queue_install(void)
 {
+    extern char qj_hover[], qj_footprint[], qj_engineer[];
+    check_cmpb(0x68ef4, 0x9cb1a);
+    qj_hover_a = g_code_base + 0x690b8;
+    qj_hover_b = g_code_base + 0x68f0a;
+    hook_jump(0x68ef4, qj_hover, NULL, 0);
+    check_cmpb(0x5d32e, SPEC_BUSY);
+    qj_footprint_a = g_code_base + 0x5d337;
+    qj_footprint_b = g_code_base + 0x5d369;
+    hook_jump(0x5d32e, qj_footprint, NULL, 0);
+    static const uint8_t eng[] = {0x80, 0xb8, 0x82, 0x00, 0x00, 0x00, 0x00, 0x74, 0x0c};   /* cmpb $0, 0x82(%eax); je */
+    qj_engineer_a = g_code_base + 0x2d672;
+    qj_engineer_b = g_code_base + 0x2db45;
+    hook_jump(0x2d65d, qj_engineer, eng, sizeof eng);
     extern char wct_queue_lab_draw[];
     uint32_t *slot = (uint32_t *)DPTR(0x11dc4 + 8);
     if (*slot != (uint32_t)(uintptr_t)CODE(LAB_DRAW))

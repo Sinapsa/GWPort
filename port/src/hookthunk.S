@@ -434,7 +434,8 @@ _gf_rezone_thunk:
 1:      jmp     *_gf_rezone_no_ret
 
 /* gamefix.c: 0xffd8 in the list click handler (jumped to), esi = the
- * list: eax = -1 and on to 0xffdd (unpick the row), or out by 0x10204. */
+ * list: eax = -1 and on to 0xffdd (unpick the row), or out by 0x10204;
+ * 2 = on to 0xffdd with eax kept (Shift: the row picked again). */
         .globl  _gf_ownrow_thunk
 _gf_ownrow_thunk:
         push    %eax
@@ -444,6 +445,8 @@ _gf_ownrow_thunk:
         cld
         call    _gamefix_own_row
         add     $4, %esp
+        cmp     $2, %eax
+        je      2f
         test    %eax, %eax
         pop     %edx
         pop     %ecx
@@ -452,6 +455,10 @@ _gf_ownrow_thunk:
         mov     $0xffffffff, %eax
         jmp     *_gf_ownrow_back
 1:      jmp     *_gf_ownrow_skip
+2:      pop     %edx            /* 2: the row stays picked (eax = it): armed again */
+        pop     %ecx
+        pop     %eax
+        jmp     *_gf_ownrow_back
 
 /* gamefix.c: 0x276ec in the shield's scan (jumped to), esi = an effect
  * crossing the shield's edge: a dragged plant (+0x45 EF_DRAGWOODDISK 0x24,
@@ -538,3 +545,28 @@ _gf_plant_seed_thunk:
         jz      2f
         jmp     *_bal_seed_go
 2:      jmp     *_bal_seed_skip
+
+/* queue.c: Shift + click on a busy specialist. Each thunk is jumped to,
+ * calls its C test with eax and goes on to <name>_a (0) or <name>_b (else);
+ * registers kept. */
+        .macro QUEUE_JUMP name
+        .globl  _\name
+_\name:
+        push    %eax
+        push    %ecx
+        push    %edx
+        push    %eax
+        cld
+        call    _\name\()_c
+        add     $4, %esp
+        test    %eax, %eax
+        pop     %edx
+        pop     %ecx
+        pop     %eax
+        jnz     1f
+        jmp     *_\name\()_a
+1:      jmp     *_\name\()_b
+        .endm
+        QUEUE_JUMP qj_hover        /* 0x68ef4: 0 pick the thing (0x690b8), else v1.1's Shift test (0x68f0a) */
+        QUEUE_JUMP qj_footprint    /* 0x5d32e: 0 show the footprint (0x5d337), else not (0x5d369) */
+        QUEUE_JUMP qj_engineer     /* 0x2d65d: 0 build action (0x2d672), else none (0x2db45) */
