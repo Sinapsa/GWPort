@@ -71,15 +71,20 @@ int specinfo_tip(char *buf, const char *fmt, const uint8_t *spec, int ability, c
  * newline, else 12 (`mov $0x18, eax` at 0x51917): two lines at most. For
  * the crew tooltips the immediate is 12 per line during the call. */
 #define TIP_HEIGHT_IMM 0x51918
+/* Padding (user: 3 px on every side, inside the 1 px border): the text at
+ * box + 4 (was x + 2, y + 1), the width text + 8 (was + 5), the height
+ * 10 px a line (the 9 px font's pitch; capitals 7 px) + 5 (was 12 / 24). */
+#define TIP_PAD 3
+#define TIP_H(n) (10u * (uint32_t)(n) + 2u * TIP_PAD - 1u)
 uint32_t specinfo_tip_show(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
 uint32_t specinfo_tip_show(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
 {
     int lines = 1;
     for (const char *p = (const char *)(uintptr_t)b; p && *p; p++) lines += *p == '\n';
     uint32_t *imm = (uint32_t *)CODE(TIP_HEIGHT_IMM);
-    if (lines > 2) *imm = 12u * (uint32_t)lines;
+    if (lines > 2) *imm = TIP_H(lines);
     uint32_t r = GAME_CALL(0x518b0, a, d, b, c);
-    *imm = 0x18;
+    *imm = TIP_H(2);
     return r;
 }
 
@@ -113,7 +118,22 @@ void specinfo_install(void)
     extern char wcs_specinfo_tip[];
     hook_call(0x577d9, wcs_specinfo_tip, 0x86b23);
     hook_call(0x578cf, wcs_specinfo_tip, 0x86b23);
-    if (*(uint32_t *)CODE(TIP_HEIGHT_IMM) != 0x18) gw_fatal("specinfo: tooltip height at %06x differs", TIP_HEIGHT_IMM);
+    /* the tooltip's padding (see TIP_PAD) */
+    static const struct { uint32_t off; uint8_t old[3], new_[3]; int n; } pad[] = {
+        {0x51966, {0x05, 0x05, 0x00}, {0x05, 2 + 2 * TIP_PAD, 0x00}, 3},   /* add $5, eax (imm32): the width */
+        {0x51a87, {0x83, 0xc2, 0x02}, {0x83, 0xc2, 1 + TIP_PAD}, 3},      /* add $2, edx: text x */
+        {0x51a81, {0x31, 0xc0, 0x43}, {0x83, 0xc3, 1 + TIP_PAD}, 3},      /* xor eax,eax; inc ebx -> add $4, ebx: text y
+                                                                              (eax's upper bytes are 0 already, 0x51a70) */
+    };
+    for (unsigned i = 0; i < sizeof pad / sizeof pad[0]; i++) {
+        uint8_t *q = (uint8_t *)CODE(pad[i].off);
+        if (memcmp(q, pad[i].old, (size_t)pad[i].n)) gw_fatal("specinfo: tooltip code at %06x differs", pad[i].off);
+        memcpy(q, pad[i].new_, (size_t)pad[i].n);
+    }
+    if (*(uint32_t *)CODE(TIP_HEIGHT_IMM) != 0x18 || *(uint32_t *)CODE(0x5191f) != 0xc)
+        gw_fatal("specinfo: tooltip height at %06x differs", TIP_HEIGHT_IMM);
+    *(uint32_t *)CODE(TIP_HEIGHT_IMM) = TIP_H(2);
+    *(uint32_t *)CODE(0x5191f) = TIP_H(1);
     extern char wct_specinfo_tip_show[];
     hook_call(0x577ec, wct_specinfo_tip_show, 0x518b0);
     hook_call(0x578e2, wct_specinfo_tip_show, 0x518b0);
