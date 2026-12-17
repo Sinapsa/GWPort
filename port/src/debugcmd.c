@@ -693,6 +693,7 @@ static void help(void)
     out("net lag MS | net loss PCT | net hang MS | net cut MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
+    out("helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
@@ -876,6 +877,36 @@ static void run(char *line)
             }
         if (!done && n >= 3) cmd_scroll(atoi(a[1]), atoi(a[2]));
         else if (!done) out("scroll DX DY | scroll left|right|up|down [N]");
+    } else if (!_stricmp(a[0], "memdiff")) {
+        /* memdiff start: snapshot the data object; memdiff: log the bytes
+         * changed since (up to 300; finding a flag an action sets) */
+        static uint8_t *snap;
+        if (n >= 2 && !_stricmp(a[1], "start")) {
+            free(snap);
+            snap = malloc(g_data_size);
+            if (snap) memcpy(snap, DPTR(0), g_data_size);
+            out("memdiff: snapshot of %lu bytes", (unsigned long)g_data_size);
+        } else if (!snap) out("memdiff: no snapshot (memdiff start)");
+        else {
+            const uint8_t *m = (const uint8_t *)DPTR(0);
+            int shown = 0, total = 0;
+            for (uint32_t i = 0; i < g_data_size; i++)
+                if (m[i] != snap[i]) {
+                    total++;
+                    if (shown < 300) { out("memdiff: %06lx %02x -> %02x", (unsigned long)i, snap[i], m[i]); shown++; }
+                }
+            out("memdiff: %d bytes changed", total);
+        }
+    } else if (!_stricmp(a[0], "helpmode")) {
+        /* helpmode on|off: help mode without the "?" button (interface 0x858f4
+         * +0xc7 bit 2, toggled at 0x1162f). "on" also marks the HELP MODE
+         * topic (61, seen flag 0x1aee2+0x3d) as seen, so the intro box the
+         * button shows the first time doesn't take the next click. "off"
+         * closes an open help bubble too (0x80bfc +0x48). */
+        int on = n < 2 || _stricmp(a[1], "off");
+        if (on) { D8(0x1af1f) = 1; D8(0x859bb) |= 0x04; }
+        else { D8(0x859bb) &= (uint8_t)~0x04; D8(0x80bfc + 0x48) = 0; }
+        out("helpmode: %s", on ? "on" : "off");
     } else if (!_stricmp(a[0], "peek") && n >= 2) {
         cmd_peek((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 64);
     } else if (!_stricmp(a[0], "poke") && n >= 3) {

@@ -4,7 +4,7 @@
 #include <string.h>
 
 uint16_t g_flat_ds;
-uint32_t g_code_base, g_code_size, g_data_base;   /* GW.EXE object 1, for readable crash reports */
+uint32_t g_code_base, g_code_size, g_data_base, g_data_size;   /* GW.EXE object 1, for readable crash reports */
 
 void gw_backtrace(CONTEXT *c);
 

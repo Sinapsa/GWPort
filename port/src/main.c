@@ -215,9 +215,10 @@ int main(int argc, char **argv)
         gw_log("  object %d: %p size %06x", i + 1, img.obj[i].mem, img.obj[i].vsize);
 
     {
-        extern uint32_t g_code_base, g_code_size, g_data_base;
+        extern uint32_t g_code_base, g_code_size, g_data_base, g_data_size;
         g_code_base = (uint32_t)(uintptr_t)img.obj[0].mem;
         g_data_base = (uint32_t)(uintptr_t)img.obj[2].mem;
+        g_data_size = img.obj[2].vsize;
         g_code_size = img.obj[0].vsize;
     }
     trap_install();

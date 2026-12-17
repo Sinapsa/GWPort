@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-extern uint32_t g_code_base, g_code_size, g_data_base;
+extern uint32_t g_code_base, g_code_size, g_data_base, g_data_size;
 
 /* data object, by offset */
 #define D8(off)  (*(uint8_t *)(uintptr_t)(g_data_base + (off)))

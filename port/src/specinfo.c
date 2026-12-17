@@ -14,9 +14,17 @@
  * 0x577d9 / 0x578cf, then 0x518b0) get his race, the race's trait from the
  * manual and its Monolith limits (max ability and strength, the same table):
  * "Bohemian: creatures leave them be, heal faster\nMax ability 75%,
- * strength 65%". */
+ * strength 65%".
+ *
+ * The plants' help texts (help mode, a click on a plant; topics 44..55, the
+ * title / text pointer pairs at data 0x15148 + 8 (topic - 1), filled when
+ * the texts load) get their spread from the species table (PSpecies, data
+ * 0x4848, 32 bytes: name[16], terrain[8], +0x18 seedTime, +0x19 range,
+ * +0x1a maxNeighbours, +0x1b lifeSpan): a plant seeds when its age is a
+ * multiple of seedTime, `range` random steps away (Plant::Update 0x47301). */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "game.h"
@@ -108,6 +116,30 @@ uint32_t specinfo_tip_width(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         if (*t) t++;
     }
     return best;
+}
+
+#define HELP_TEXTS     0x15148
+#define PLANT_TOPIC0   44          /* Terrinium Bulb; the 12 species in order */
+#define PSPECIES       0x4848
+#define PSPECIES_SIZE  32
+
+void specinfo_poll(void);
+void specinfo_poll(void)
+{
+    static char *mine[12];
+    for (int i = 0; i < 12; i++) {
+        uint32_t *tp = (uint32_t *)DPTR(HELP_TEXTS + 8 * (uint32_t)(PLANT_TOPIC0 - 1 + i) + 4);
+        const char *t = (const char *)(uintptr_t)*tp;
+        if (!t || t == mine[i]) continue;   /* not loaded yet, or done */
+        const uint8_t *ps = DPTR(PSPECIES + PSPECIES_SIZE * (uint32_t)i);
+        size_t n = strlen(t) + 120;
+        char *c = realloc(mine[i], n);
+        if (!c) continue;
+        snprintf(c, n, "%s\nSPREAD: SEEDS EVERY %d GROWTH STAGES, UP TO %d %s AWAY. LIFESPAN %d STAGES.",
+                 t, ps[0x18], ps[0x19], ps[0x19] == 1 ? "TILE" : "TILES", ps[0x1b]);
+        mine[i] = c;
+        *tp = (uint32_t)(uintptr_t)c;
+    }
 }
 
 void specinfo_install(void);
