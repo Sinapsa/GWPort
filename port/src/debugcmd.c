@@ -693,7 +693,7 @@ static void help(void)
     out("net lag MS | net loss PCT | net hang MS | net cut MS | net drop (network faults)");
     out("net [log on|off] (network play: connection, driver calls, the game's players)");
     out("net auto host [N] | join | off (start / join a network game without clicks; GWPORT_NETAUTO)");
-    out("helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
+    out("helpbox N | helpbox list (open any help topic's bubble) | helpmode on|off (help mode without the ? button) | memdiff start | memdiff (data bytes changed since)");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
@@ -907,6 +907,25 @@ static void run(char *line)
         if (on) { D8(0x1af1f) = 1; D8(0x859bb) |= 0x04; }
         else { D8(0x859bb) &= (uint8_t)~0x04; D8(0x80bfc + 0x48) = 0; }
         out("helpmode: %s", on ? "on" : "off");
+    } else if (!_stricmp(a[0], "helpbox") && n >= 2) {
+        /* helpbox N: open help topic N's bubble (0x51af0 with force: shown
+         * even if seen before; the topics are title / text pointer pairs
+         * at 0x15148 + 8 * (N - 1)). helpbox list: the topics' titles. */
+        enum { HELP_TOPICS = 83 };   /* 84.. are the mission briefings */
+        if (!_stricmp(a[1], "list")) {
+            for (uint32_t t = 1; t <= HELP_TOPICS; t++) {
+                uint32_t tp = D32(0x15148 + 8 * (t - 1));
+                if (!tp) break;   /* the texts are loaded from text.dat, off the data object */
+                out("helpbox %lu: %s", (unsigned long)t, (const char *)(uintptr_t)tp);
+            }
+        } else {
+            int t = atoi(a[1]);
+            if (t < 1 || t > HELP_TOPICS || !D32(0x15148 + 8 * (uint32_t)(t - 1))) out("helpbox: no topic %d", t);
+            else {
+                GAME_CALL(0x51af0, g_data_base + 0x1aee2, (uint32_t)t, 1, 0);
+                out("helpbox: topic %d", t);
+            }
+        }
     } else if (!_stricmp(a[0], "peek") && n >= 2) {
         cmd_peek((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 64);
     } else if (!_stricmp(a[0], "poke") && n >= 3) {
