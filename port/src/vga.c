@@ -510,6 +510,8 @@ uint32_t vid_interface_switch(void)
             void map_sprites_resize(int width, int height);
             map_sprites_resize(lw, lh);
             zoom_level_set(1, lw, lh);
+            void map_start_recentre(void);
+            map_start_recentre();
         } else {
             set_screen_size(640, 480);
             zoom_level_set(0, 640, 480);

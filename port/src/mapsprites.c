@@ -308,6 +308,36 @@ static int sized_w, sized_h;
  * whole-tile steps that come nearest to the canvas middle. */
 static uint8_t centre_a = 12, centre_b = 2;
 
+/* The level's start view: the level setup centres the view on the player's
+ * start (CentreOn at turn 0) before the level interface is plugged in, so
+ * with the canvas the previous level (or the install, the largest canvas)
+ * left. vga.c then sets the level's 1x canvas and the start was far off the
+ * middle (bottom right). The turn-0 target is kept and centred on again once
+ * the level canvas is set (map_start_recentre). */
+static void *orig_centre;
+static uint32_t start_pos;
+static int start_pending;
+uint32_t map_centre_on(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
+uint32_t map_centre_on(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+{
+    if (a == g_data_base + MAP_DISPLAY && D32(0x17472) == 0) {   /* the turn */
+        start_pos = d;
+        start_pending = 1;
+    }
+    return wc_call(orig_centre, a, d, b, c);
+}
+
+/* vga.c, the level interface plugged in with its canvas set */
+void map_start_recentre(void);
+void map_start_recentre(void)
+{
+    if (start_pending && orig_centre) {
+        wc_call(orig_centre, g_data_base + MAP_DISPLAY, start_pos, 0, 0);
+        gw_log("level start: view centred again for the %dx%d canvas", map_os_w, map_os_h);
+    }
+    start_pending = 0;
+}
+
 static void centre_patch(int width, int height)
 {
     double dx = width / 2.0 - 320, dy = height / 2.0 - 240;
@@ -455,6 +485,9 @@ void map_sprites_install(int width, int height)
     map_pool_install();
     project_install();
     centre_patch(width, height);
+    extern char wct_map_centre_on[];
+    static const uint8_t centre_pro[] = {0x53, 0x51, 0x56, 0x83, 0xec, 0x18};
+    orig_centre = hook_wrap(0x68810, wct_map_centre_on, sizeof centre_pro, centre_pro, sizeof centre_pro);
 
     /* md-relative displacements of buckets[]: PutThingInBucket (5),
      * StaticSetZones and DrawMapSprites (start of their walk) */
