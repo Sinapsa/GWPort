@@ -316,9 +316,9 @@ int lbScreenEpx;
 /* The screen filters 2 and 3 (CRT, CRT Pro) and NTSC Simple are pixel shaders
  * (the .hlsl files in shaders/, compiled to DXIL by tools/build_shaders.py) run by SDL's
  * GPU renderer on Direct3D 12: the finished picture (game, GUI layer,
- * messages) is drawn into fx_tex, the output's size, and that to the
- * output through the shader; the cursor and the debug text come after,
- * unfiltered. Without the GPU renderer (GWPORT_GPU=0, or no Direct3D 12)
+ * messages, and since v0.9.58 the cursor) is drawn into fx_tex, the
+ * output's size, and that to the output through the shader; the debug text
+ * comes after, unfiltered. Without the GPU renderer (GWPORT_GPU=0, or no Direct3D 12)
  * they are not offered (LbScreenShaders) and show as Sharp. */
 #include "shaders/crt.frag.dxil.h"
 #include "shaders/crtpro.frag.dxil.h"
@@ -814,6 +814,45 @@ void LbScreenPresentTween(const unsigned char *src)
     physical_buffer = keep;
 }
 
+/* the cursor layer, at the pointer in the window. `area` is the picture's
+ * place in the current target, `full` its place in the output (they differ
+ * when the picture is made at the game's size for the filters) */
+static void draw_cursor(const TbScreenView *v, const SDL_FRect &area, const SDL_FRect &full, float out_k)
+{
+    void *pixels;
+    int pitch;
+    if (v->cursor && v->cursor_w > 0 && v->cursor_h > 0 && SDL_GetMouseFocus() == lbSdlWindow) {
+        int cw = v->cursor_w, ch = v->cursor_h;
+        if (!cursor_tex || cursor_tex_w != cw || cursor_tex_h != ch) {
+            if (cursor_tex) SDL_DestroyTexture(cursor_tex);
+            cursor_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, cw, ch);
+            cursor_tex_w = cw;
+            cursor_tex_h = ch;
+        }
+        if (cursor_tex && SDL_LockTexture(cursor_tex, NULL, &pixels, &pitch)) {
+            for (int y = 0; y < ch; y++) {
+                uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
+                const unsigned char *src = v->cursor + y * cw;
+                for (int x = 0; x < cw; x++)
+                    dst[x] = src[x] == 0xfe ? 0 : (lbSdlPalette32[src[x]] | 0xff000000u);
+            }
+            SDL_UnlockTexture(cursor_tex);
+            float mx, my, px, py;
+            SDL_GetMouseState(&mx, &my);
+            SDL_RenderCoordinatesFromWindow(lbSdlRenderer, mx, my, &px, &py);
+            px *= out_k;
+            py *= out_k;
+            px = area.x + (px - full.x) * area.w / full.w;
+            py = area.y + (py - full.y) * area.h / full.h;
+            float cs = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f) * (v->cursor_scale > 0 ? v->cursor_scale : 1.0f);
+            SDL_FRect src_r = { 0, 0, (float)cw, (float)ch };
+            SDL_FRect dst_r = { SDL_roundf(px + v->cursor_off_x * cs), SDL_roundf(py + v->cursor_off_y * cs),
+                                SDL_roundf(cw * cs), SDL_roundf(ch * cs) };
+            draw_sharp(2, cursor_tex, &src_r, &dst_r, true);
+        }
+    }
+}
+
 static void LbScreenPresent1(void);
 void LbScreenPresent(void)
 {
@@ -1022,7 +1061,11 @@ static void LbScreenPresent1(void)
             draw_sharp(3, msg_tex, &src_r, &dst_r, true);
         }
     }
-    /* the screen filter over the picture, before the cursor */
+    /* the pointer goes through the filter with the picture (user: it was
+     * not filtered under CRT Pro and NTSC; v0.9.58) */
+    if (lowres || out_fx)
+        draw_cursor(v, area, area_full, out_k);
+    /* the screen filter over the picture */
     if (lowres) {
         area = area_full;
         SDL_Texture *src = orig_tex;
@@ -1063,35 +1106,8 @@ static void LbScreenPresent1(void)
         SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
         apply_fx(filt - 2, fx_tex, &area, (float)ow, (float)oh, lines);
     }
-    /* the cursor layer, at the pointer in the window */
-    if (v->cursor && v->cursor_w > 0 && v->cursor_h > 0 && SDL_GetMouseFocus() == lbSdlWindow) {
-        int cw = v->cursor_w, ch = v->cursor_h;
-        if (!cursor_tex || cursor_tex_w != cw || cursor_tex_h != ch) {
-            if (cursor_tex) SDL_DestroyTexture(cursor_tex);
-            cursor_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, cw, ch);
-            cursor_tex_w = cw;
-            cursor_tex_h = ch;
-        }
-        if (cursor_tex && SDL_LockTexture(cursor_tex, NULL, &pixels, &pitch)) {
-            for (int y = 0; y < ch; y++) {
-                uint32_t *dst = (uint32_t *)((uint8_t *)pixels + y * pitch);
-                const unsigned char *src = v->cursor + y * cw;
-                for (int x = 0; x < cw; x++)
-                    dst[x] = src[x] == 0xfe ? 0 : (lbSdlPalette32[src[x]] | 0xff000000u);
-            }
-            SDL_UnlockTexture(cursor_tex);
-            float mx, my, px, py;
-            SDL_GetMouseState(&mx, &my);
-            SDL_RenderCoordinatesFromWindow(lbSdlRenderer, mx, my, &px, &py);
-            px *= out_k;
-            py *= out_k;
-            float cs = area.h / (v->gui_rows > 0 ? v->gui_rows : 540.0f) * (v->cursor_scale > 0 ? v->cursor_scale : 1.0f);
-            SDL_FRect src_r = { 0, 0, (float)cw, (float)ch };
-            SDL_FRect dst_r = { SDL_roundf(px + v->cursor_off_x * cs), SDL_roundf(py + v->cursor_off_y * cs),
-                                SDL_roundf(cw * cs), SDL_roundf(ch * cs) };
-            draw_sharp(2, cursor_tex, &src_r, &dst_r, true);
-        }
-    }
+    if (!(lowres || out_fx))   /* else drawn before the filter, so it is filtered too */
+        draw_cursor(v, area, area, out_k);
     /* debug text: top right of the output at a fixed size (the 8x8 debug font x2) */
     if (v->overlay && v->overlay[0]) {
         const float k = 2.0f;
