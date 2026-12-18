@@ -64,6 +64,7 @@
  */
 #include <stdarg.h>
 #include <stdint.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -344,6 +345,7 @@ static int screen_of(double x, double y, long *cx, long *cy)
     return 1;
 }
 
+static double last_centre_x = 64, last_centre_y = 64;   /* the last `centre`: click ~DX ~DY */
 static void cmd_click(double x, double y, int right)
 {
     long cx, cy;
@@ -789,20 +791,28 @@ static void run(char *line)
             int i = (int)((r - g_data_base - kinds[k].table) / kinds[k].size);
             dump_one(k, i, (uint8_t *)(uintptr_t)r);
         }
-    } else if (!_stricmp(a[0], "centre") || !_stricmp(a[0], "center")) {
+    } else if (!_stricmp(a[0], "centre") || !_stricmp(a[0], "center")) {   /* sets last_centre_x/y for click ~DX ~DY */
         double x, y;
         if (k >= 0 && n >= 3) { if (!thing_xy(k, atoi(a[2]), &x, &y)) return; }
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); }
         else { out("centre X Y | centre KIND I"); return; }
         if (!in_level()) { out("centre: not in a level"); return; }
         GAME_CALL(F_CENTRE, g_data_base + MAP_DISPLAY, xy_pack(x, y), 0, 0);
+        last_centre_x = x;
+        last_centre_y = y;
         out("centre: %.2f,%.2f", x, y);
     } else if (!_stricmp(a[0], "click")) {
         double x, y;
         int r;
         if (k >= 0 && n >= 3) { if (!thing_xy(k, atoi(a[2]), &x, &y)) return; r = n > 3 && a[3][0] == 'r'; }
-        else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
-        else { out("click X Y [r] | click KIND I [r]"); return; }
+        else if (n >= 3) {
+            /* ~DX ~DY: from the last `centre` (a spot found at run time, e.g. a
+             * network game's landing), wrapped onto the 128-tile map */
+            x = a[1][0] == '~' ? fmod(last_centre_x + atof(a[1] + 1) + 128.0, 128.0) : atof(a[1]);
+            y = a[2][0] == '~' ? fmod(last_centre_y + atof(a[2] + 1) + 128.0, 128.0) : atof(a[2]);
+            r = n > 3 && a[3][0] == 'r';
+        }
+        else { out("click X Y [r] | click ~DX ~DY [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
         if (k >= 0 && n >= 3) { press_kind = k; press_idx = atoi(a[2]); }
     } else if (!_stricmp(a[0], "queue")) {

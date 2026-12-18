@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.62, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.63, 2026-12-18)
 - Fixed: order lines near the map's edge (where it wraps round) broke into stray pieces; they now go the short way round.
 - Queued buildings show as blueprints: the building itself in see-through blue on its footprint, until the engineer starts it.
 - Launcher Options > Debug console: a console window with the game's log as it plays, errors in red; the logs of the last 5 starts are kept in a logs folder next to gwport.exe (the newest as it is, the older ones zipped).
