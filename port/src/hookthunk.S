@@ -522,7 +522,6 @@ _gf_win_thunk:
         jmp     *_tech_win_back
         WC_THUNK buildkeys_labupd, 4
         WC_THUNK queue_lab_draw, 4
-        WC_THUNK queue_spec_draw, 4
         WC_THUNK zoom_pause_clock, 4
 
 /* balance.c: Plant::Update's seeding test at 0x47312 (test %edx,%edx; jne

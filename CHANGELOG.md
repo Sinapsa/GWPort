@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.52, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.53, 2026-12-18)
+- The ghosts of a specialist's queued buildings also show when the pointer is on him (or he is in the selected group), and stay under the side panel.
 - Holding Shift no longer stops the pointer from picking your own things, with or without a selection: the unit under it shows its order line, and Shift + click on a thing queues an order on it.
 - With Shift held, the order lines show for every selected unit, creatures and box groups too, and for the unit under the pointer; they stay under the side panel.
 - Launcher Options > Group queue: Group wait (a group's queued steps leave together) or Stagger (each member goes on as soon as it is free).

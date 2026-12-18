@@ -540,8 +540,6 @@ static void check_cmpb(uint32_t off, uint32_t data)
  * he starts building it (mode 9) or the queue is dropped (an order without
  * Shift); the one released last keeps it while he walks there. Drawn while
  * one of your specialists is selected (the pad is drawn only then). */
-#define SPEC_PAD_SLOT  0x11bc8   /* the base part's vtable, slot 2 */
-#define SPEC_PAD_DRAW  0x3860    /* its thunk to the draw: eax -= [eax - 4], 0x5c490 */
 #define FOOTPRINT_DRAW 0x5c780
 #define FAMILY_SIZE    0x4aa8
 #define GHOST_COLOUR   0x86a4d   /* the footprint's colour where it can go */
@@ -616,31 +614,29 @@ static void queue_lines(int i)
     if (armed && (sq[i].n || sq[i].cur_on)) bolt_line(at, D32(POINTER_MAP));
 }
 
-uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);
-uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
+/* the footprint's triangles draw through the polygon vectors; the ghost
+ * at the pointer sets them up (0x5cbce), so without it (no building armed)
+ * they had another origin: the same setup first */
+static void footprint_setup(void)
 {
-    uint32_t r = wc_call(CODE(SPEC_PAD_DRAW), a, d, b, c);
-    uint32_t turn = D32(GAME_TURN);
-    /* the footprint's triangles draw through the polygon vectors; the ghost
-     * at the pointer sets them up (0x5cbce), so without it (no building
-     * armed) they had another origin: the same setup first */
     uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT);
     wc_call5(CODE(SETUP_VECS), D32(0x9ca5c) + left, 0, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
-    (void)turn;
-    for (int i = 0; i < NSPECS; i++) {
-        if (!my_spec(i)) continue;
-        for (int j = -1; j < sq[i].n; j++) {
-            if (j < 0 && !sq[i].cur_on) continue;
-            const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
-            if (p[10] != 0x10 || p[2] != 0x0a) continue;
-            uint8_t fam = p[5];
-            if (fam > 13) continue;                 /* 0x0e: on a thing */
-            uint32_t pos = (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
-            GAME_CALL(FOOTPRINT_DRAW, 0, pos, D8(FAMILY_SIZE + fam), D8(GHOST_COLOUR));
-        }
-    }
-    return r;
 }
+
+/* specialist i's queued builds (and the current one) as footprints */
+static void footprints(int i)
+{
+    for (int j = -1; j < sq[i].n; j++) {
+        if (j < 0 && !sq[i].cur_on) continue;
+        const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
+        if (p[10] != 0x10 || p[2] != 0x0a) continue;
+        uint8_t fam = p[5];
+        if (fam > 13) continue;                 /* 0x0e: on a thing */
+        uint32_t pos = (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
+        GAME_CALL(FOOTPRINT_DRAW, 0, pos, D8(FAMILY_SIZE + fam), D8(GHOST_COLOUR));
+    }
+}
+
 
 /* er_hooks.c er_MapDraw, after the map: with Shift held, the path of each
  * selected unit of yours (the selected specialist or creature, or the box
@@ -677,13 +673,39 @@ void queue_map_lines(void)
         if (!cre_cur[c]) continue;
         if (!my_cre(c) || (!cre_busy(c) && turn - cre_sent[c] > 30)) cre_cur[c] = 0;
     }
+    /* the queued buildings' ghosts: every specialist's while one of yours
+     * is selected, else the one under the pointer's and the box group's;
+     * the side panel (x < leftEdge, y < 480) is kept as it was */
+    int all = own_spec_selected(), set = 0;
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)D8(LOCAL_PLAYER) * PLAYER_SIZE);
+    static uint8_t *panel;
+    static uint32_t panel_size;
+    uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT), pitch = D32(LBD_GWIDTH), rows = D32(LBD_GHEIGHT);
+    uint8_t *ws = (uint8_t *)(uintptr_t)D32(0x9ca5c);
+    if (rows > 480) rows = 480;
+    for (int i = 0; i < NSPECS; i++) {
+        if (!my_spec(i) || (!sq[i].n && !sq[i].cur_on)) continue;
+        int on = all || (uint32_t)(uintptr_t)spec_at(i) == hover;
+        for (int b = 0; b < 5 && !sel && !on; b++)
+            on = (D8(GROUP_SPEC_BITS) & (1 << b)) && (int8_t)pl[4 + b] == i;
+        if (!on) continue;
+        if (!set++) {
+            footprint_setup();
+            if (ws && left && left < pitch) {
+                if (panel_size < left * rows) { free(panel); panel = malloc(left * rows); panel_size = panel ? left * rows : 0; }
+                for (uint32_t y = 0; panel && y < rows; y++) memcpy(panel + y * left, ws + y * pitch, left);
+            }
+        }
+        footprints(i);
+    }
+    if (set && ws && panel && left && left < pitch && panel_size >= left * rows)
+        for (uint32_t y = 0; y < rows; y++) memcpy(ws + y * pitch, panel + y * left, left);
     if (!shift_held()) return;
     /* the map view's graphics window, as the game's own overlays (walk
      * flag, ghost) have: the side panel is not drawn over, and
      * mapsprites.c draws the part in the strip under it */
     uint32_t win[4];
     memcpy(win, DPTR(LBD_GWIN), sizeof win);
-    uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT);
     GAME_CALL(SET_GWIN, left, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
     map_lines(sel, hover);
     GAME_CALL(SET_GWIN, win[0], win[1], win[2], win[3]);
@@ -733,11 +755,6 @@ void queue_install(void)
     qj_ghost_a = g_code_base + 0x5c4df;
     qj_ghost_b = g_code_base + 0x5c76b;
     hook_jump(0x5c4d2, qj_ghost, NULL, 0);
-    extern char wct_queue_spec_draw[];
-    uint32_t *pslot = (uint32_t *)DPTR(SPEC_PAD_SLOT);
-    if (*pslot != (uint32_t)(uintptr_t)CODE(SPEC_PAD_DRAW))
-        gw_fatal("queue: the specialist pad's draw slot is 0x%x, not 0x3860", *pslot);
-    *pslot = (uint32_t)(uintptr_t)wct_queue_spec_draw;
     static const uint8_t eng[] = {0x80, 0xb8, 0x82, 0x00, 0x00, 0x00, 0x00, 0x74, 0x0c};   /* cmpb $0, 0x82(%eax); je */
     qj_engineer_a = g_code_base + 0x2d672;
     qj_engineer_b = g_code_base + 0x2db45;
