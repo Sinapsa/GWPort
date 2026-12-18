@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.47, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.48, 2026-12-18)
+- A group's queued orders wait for the group: each next order goes out to all members together once they have arrived (up to 2 seconds for the last ones; stragglers follow on their own).
 - Queued orders follow on faster: a unit gets its next order one turn after it finishes (was three).
 - Shift + click queues orders for creatures and box groups too: a lone creature's moves and orders, and a group's (specialists, creatures or both), each member going on to its next order as it finishes its own.
 - Shift + right click on the map cancels the building or plant zone being placed (both control schemes; the specialist stays selected); the order line runs on to the pointer only while one is being placed.
