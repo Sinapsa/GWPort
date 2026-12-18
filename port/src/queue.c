@@ -725,6 +725,98 @@ static void footprint_setup(void)
     wc_call5(CODE(SETUP_VECS), D32(0x9ca5c) + left, 0, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
 }
 
+/* --- blueprints (v0.9.61; user: a queued building as the building itself,
+ * blue, like a blueprint still to be built) ---
+ * A building draws with StaticThing::Draw (0x5ed40, vtable slot 9): its
+ * family's anim table (data 0x156d0[family], set by slot 24 0x29d20),
+ * anim +0x19 (a finished building: stage + 1, so 1 for the first stage;
+ * 0x2c7b3), frame +0x1b; 10 bytes an anim (+0 the frames), 14 bytes a
+ * frame. Building::Draw (0x289e0, slot 6) then calls 0x819c0(eax x, edx y
+ * view-relative in the graphics window, ebx the frame, cl the owner's
+ * colour base 0xc0 + owner * 16) with draw flags 0x9cab8 = 0. Here: the
+ * frame is saved, each queued building drawn that way, every pixel it
+ * changed goes into the lines layer as the blue of its brightness (every
+ * other pixel, so the ground shows through), and the frame is put back. */
+#define BLD_ANIMS    0x156d0   /* building family -> its anim table */
+#define SPRITE_DRAW  0x819c0
+#define GWIN_SPRITE  0x86338   /* graphics window: eax x, edx y, ebx w, ecx h */
+#define DRAW_FLAGS   0x9cab8   /* u16 */
+#define DRAW_OWNER   0x1741c   /* the owner of the thing being drawn (DrawMapSprites) */
+#define BP_MAX       64
+static uint32_t bp_pos[BP_MAX];
+static uint8_t bp_fam[BP_MAX];
+static int bp_n;
+
+/* the palette colour nearest a blueprint blue at the brightness of c */
+static uint8_t blue_of(const unsigned char *pal, uint8_t c)
+{
+    int r = pal[3 * c], g = pal[3 * c + 1], b = pal[3 * c + 2];
+    int l = (r * 3 + g * 6 + b) / 10 + 8;
+    if (l > 63) l = 63;
+    int want_r = l * 3 / 10, want_g = l * 6 / 10, want_b = l;
+    long best = -1;
+    uint8_t bi = c;
+    for (int i = 1; i < 256; i++) {
+        int dr = pal[3 * i] - want_r, dg = pal[3 * i + 1] - want_g, db = pal[3 * i + 2] - want_b;
+        long d = 2L * dr * dr + (long)dg * dg + 3L * db * db;
+        if (best < 0 || d < best) { best = d; bi = (uint8_t)i; }
+    }
+    return bi;
+}
+
+static void blueprints(void)
+{
+    uint8_t *ws = (uint8_t *)(uintptr_t)D32(0x9ca5c);
+    int pitch = (int)D32(LBD_GWIDTH), h = (int)D32(LBD_GHEIGHT);
+    int left = *(const uint16_t *)DPTR(MAP_LEFT);
+    if (!bp_n || !ws || !lines_buf || pitch != lines_w || h != lines_h || left >= pitch) { bp_n = 0; return; }
+    static uint8_t *before;
+    static size_t before_n;
+    size_t n = (size_t)pitch * h;
+    if (before_n < n) { free(before); before = malloc(n); before_n = before ? n : 0; }
+    if (!before) { bp_n = 0; return; }
+    memcpy(before, ws, n);
+    int32_t win[4];
+    memcpy(win, DPTR(LBD_GWIN), sizeof win);
+    uint16_t flags = *(uint16_t *)DPTR(DRAW_FLAGS);
+    uint8_t owner = D8(DRAW_OWNER);
+    GAME_CALL(GWIN_SPRITE, (uint32_t)left, 0, (uint32_t)(pitch - left), (uint32_t)h);
+    *(uint16_t *)DPTR(DRAW_FLAGS) = 0;
+    D8(DRAW_OWNER) = D8(LOCAL_PLAYER);
+    uint32_t remap = PLAYER_RAMP + (D8(LOCAL_PLAYER) & 3) * 16u;
+    for (int k = 0; k < bp_n; k++) {
+        uint32_t tbl = D32(BLD_ANIMS + bp_fam[k] * 4u);
+        if (!tbl) continue;
+        uint32_t frames = *(const uint32_t *)(uintptr_t)(tbl + 10);   /* anim 1: the first stage, built */
+        if (!frames) continue;
+        int32_t sx = 0, sy = 0;
+        GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, bp_pos[k] & 0xffff, bp_pos[k] >> 16);
+        if (sx < -400 || sx > pitch + 400 || sy < -400 || sy > h + 400) continue;
+        GAME_CALL(SPRITE_DRAW, (uint32_t)sx, (uint32_t)sy, frames, remap);
+    }
+    *(uint16_t *)DPTR(DRAW_FLAGS) = flags;
+    D8(DRAW_OWNER) = owner;
+    GAME_CALL(GWIN_SPRITE, (uint32_t)win[0], (uint32_t)win[1], (uint32_t)win[2], (uint32_t)win[3]);
+    unsigned char pal[768];
+    LbPaletteGet(pal);
+    static uint8_t map[256], done[256];
+    memset(done, 0, sizeof done);
+    for (int y = 0; y < h; y++) {
+        const uint8_t *a = before + (size_t)y * pitch;
+        const uint8_t *b = ws + (size_t)y * pitch;
+        uint8_t *l = lines_buf + (size_t)y * pitch;
+        for (int x = (y < 480 ? left : 0); x < pitch; x++) {
+            if (a[x] == b[x] || ((x + y) & 1)) continue;
+            uint8_t c = b[x];
+            if (!done[c]) { map[c] = blue_of(pal, c); done[c] = 1; }
+            l[x] = map[c];
+            lines_used = 1;
+        }
+    }
+    memcpy(ws, before, n);
+    bp_n = 0;
+}
+
 /* specialist i's queued builds (and the current one) as footprints */
 static void footprints(int i)
 {
@@ -736,6 +828,7 @@ static void footprints(int i)
         if (fam > 13) continue;                 /* 0x0e: on a thing */
         uint32_t pos = (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
         GAME_CALL(FOOTPRINT_DRAW, 0, pos, D8(FAMILY_SIZE + fam), D8(GHOST_COLOUR));
+        if (bp_n < BP_MAX) { bp_pos[bp_n] = pos; bp_fam[bp_n++] = fam; }
     }
 }
 
@@ -762,6 +855,7 @@ void queue_map_lines(void);
 void queue_map_lines(void)
 {
     if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) { lines_off(); return; }
+    rope_begin();   /* the lines layer, cleared: blueprints and ropes */
     uint32_t turn = D32(GAME_TURN), sel = D32(SELECTED_THING), hover = D32(MD_HOVER);
     for (int i = 0; i < NSPECS; i++) {
         if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
@@ -800,9 +894,8 @@ void queue_map_lines(void)
     }
     if (set && ws && panel && left && left < pitch && panel_size >= left * rows)
         for (uint32_t y = 0; y < rows; y++) memcpy(ws + y * pitch, panel + y * left, left);
-    if (!shift_held()) { lines_off(); return; }
-    rope_begin();
-    map_lines(sel, hover);
+    blueprints();
+    if (shift_held()) map_lines(sel, hover);
     if (lines_used && lines_buf) {
         lbScreenView.lines = lines_buf;
         lbScreenView.lines_w = lines_w;

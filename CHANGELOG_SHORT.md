@@ -2,8 +2,8 @@
 
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
-## v0.9 - Release (v0.9.0 - v0.9.60, 2026-12-18)
-- Order queues: hold Shift and click to line up orders for specialists, creatures and groups.
+## v0.9 - Release (v0.9.0 - v0.9.61, 2026-12-18)
+- Order queues: hold Shift and click to line up orders for specialists, creatures and groups; queued buildings wait as blue blueprints.
 - Gene buildings can queue up to 5 creatures.
 - Smarter walking: units find their way around lakes, walls and buildings instead of getting stuck.
 - Network play over the internet, hosted and joined from the Multiplay screen.
