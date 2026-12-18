@@ -29,6 +29,7 @@ void IsoMapBuffer_ProjectPixelOnWScreen_hook(struct IsoMapBuffer *iso, uint32_t 
 extern int vid_map_redraw_pending;
 void vid_watch_after_map(void);
 void zoom_after_map(void);
+void queue_map_lines(void);   /* queue.c */
 
 void er_DrawSingleColumn(struct MapDisplay *md, uint32_t col, uint32_t kind)
 {
@@ -57,6 +58,7 @@ void er_MapDraw(struct MapDisplay *md)
         GAME_CALL(0x69d00, (uint32_t)(uintptr_t)md, 0, 0, 0);   /* MapDisplay::ForceRedraw */
     }
     MapDisplay_Draw_hook(md);
+    queue_map_lines();
     zoom_after_map();
     vid_watch_after_map();
 }

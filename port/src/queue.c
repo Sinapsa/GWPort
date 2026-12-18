@@ -159,6 +159,8 @@ static int cq_slot(int cre, int make)
  *   players you are not allied with (to pick one for the alliance key), so
  *   Shift + click on a plant (player 4) or your own thing was a move. */
 #define SELECTED_THING 0x17434
+#define CUR_IFC        0x157e8
+#define IFC_LEVEL      0x85e9a
 #define SPEC_BUSY      0x1743c   /* the selected specialist has a job */
 #define ORDER_LIST     0x8595f   /* +0 PlSpec, +4 mode (0 buildings) */
 #define LIST_LOCK      0x69f0    /* bit 0: the list takes no clicks */
@@ -231,6 +233,7 @@ static void set_current(int i, const uint8_t *p)
 /* a creature's order now or into its queue (Shift, and it is busy or has
  * some waiting); 1 = queued */
 static uint32_t cre_sent[NCRES];
+static uint32_t cre_cur[NCRES];   /* where its order now sends it (x | y << 16), 0 = none */
 static int cre_take(int c, const uint8_t *p, int shift)
 {
     uint32_t turn = D32(GAME_TURN);
@@ -238,9 +241,10 @@ static int cre_take(int c, const uint8_t *p, int shift)
     if (!shift) {
         if (k >= 0) { gw_log("queue: creature %d: order 0x%02x without Shift, %d queued dropped", c, p[10], cq[k].n); cq[k].n = 0; }
         cre_sent[c] = turn;
+        cre_cur[c] = order_place(p);
         return 0;
     }
-    if (k < 0 && !cre_busy(c) && turn - cre_sent[c] >= IDLE_TURNS) { cre_sent[c] = turn; return 0; }
+    if (k < 0 && !cre_busy(c) && turn - cre_sent[c] >= IDLE_TURNS) { cre_sent[c] = turn; cre_cur[c] = order_place(p); return 0; }
     if (k < 0) k = cq_slot(c, 1);
     if (k < 0 || cq[k].n >= SQ_MAX) return 1;
     if (!cq[k].n) cq[k].sent = cre_sent[c];
@@ -276,7 +280,8 @@ static int group_take(const uint8_t *p)
         if (!my_spec(si)) continue;
         if (!shift) {
             if (sq[si].n) gw_log("queue: spec %d: group order without Shift, %d queued dropped", si, sq[si].n);
-            sq[si].n = 0; sq[si].cur_on = 0; sq[si].sent = D32(GAME_TURN);
+            sq[si].n = 0; sq[si].sent = D32(GAME_TURN);
+            set_current(si, p);
         } else if (!spec_idle(si)) busy = 1;
     }
     for (int j = 0; j < cnt; j++) {
@@ -288,8 +293,9 @@ static int group_take(const uint8_t *p)
     if (!shift) return 0;
     uint32_t turn = D32(GAME_TURN);
     if (!busy) {                    /* all free: the order as it is */
-        for (int b = 0; b < 5; b++) if (p[mb] & (1 << b) && my_spec((int8_t)pl[4 + b])) sq[(int8_t)pl[4 + b]].sent = turn;
-        for (int j = 0; j < cnt; j++) if (my_cre(list[j])) cre_sent[list[j]] = turn;
+        for (int b = 0; b < 5; b++)
+            if (p[mb] & (1 << b) && my_spec((int8_t)pl[4 + b])) { sq[(int8_t)pl[4 + b]].sent = turn; set_current((int8_t)pl[4 + b], p); }
+        for (int j = 0; j < cnt; j++) if (my_cre(list[j])) { cre_sent[list[j]] = turn; cre_cur[list[j]] = order_place(p); }
         return 0;
     }
     uint8_t q[PK];
@@ -571,18 +577,30 @@ static void bolt_line(uint32_t from, uint32_t to)
  * line: from him to his current place (the order he was given last, until
  * he starts building there or stands idle), through each queued place in
  * order, on to the pointer while a building or zone is armed */
-static void queue_lines(int i)
+static uint32_t thing_pos(const uint8_t *t)
 {
-    const uint8_t *s = spec_at(i);
     uint32_t at;
-    memcpy(&at, s + 7, 4);                  /* Thing +7 x, +9 y; bit 15 a flag */
-    at &= 0x7fff7fff;
-    if (sq[i].cur_on) { uint32_t t = order_place(sq[i].cur); bolt_line(at, t); if (t) at = t; }
-    for (int j = 0; j < sq[i].n; j++) {
-        uint32_t t = order_place(sq[i].pk[j]);
+    memcpy(&at, t + 7, 4);                  /* Thing +7 x, +9 y; bit 15 a flag */
+    return at & 0x7fff7fff;
+}
+
+/* a unit's path: from it to its current place, then each queued place;
+ * returns the last place */
+static uint32_t path_lines(uint32_t at, uint32_t cur, uint8_t (*pk)[PK], int n)
+{
+    if (cur) { bolt_line(at, cur); at = cur; }
+    for (int j = 0; j < n; j++) {
+        uint32_t t = order_place(pk[j]);
         bolt_line(at, t);
         if (t) at = t;
     }
+    return at;
+}
+
+static void queue_lines(int i)
+{
+    const uint8_t *s = spec_at(i);
+    uint32_t at = path_lines(thing_pos(s), sq[i].cur_on ? order_place(sq[i].cur) : 0, sq[i].pk, sq[i].n);
     /* on to the pointer only with a building or plant zone armed (its
      * ghost there): the list is his, a row picked, +0x50 bit 0 */
     const uint8_t *l = (const uint8_t *)DPTR(ORDER_LIST);
@@ -601,14 +619,9 @@ uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
      * armed) they had another origin: the same setup first */
     uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT);
     wc_call5(CODE(SETUP_VECS), D32(0x9ca5c) + left, 0, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
+    (void)turn;
     for (int i = 0; i < NSPECS; i++) {
-        if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
-        if (sq[i].cur_on) {
-            int mode = spec_at(i)[0x55];
-            if (mode == 9 || mode == 3 || mode == 4 || (mode == 1 && turn - sq[i].sent > 30))
-                sq[i].cur_on = 0;
-        }
-        if (queue_shift_override() && (uint32_t)(uintptr_t)spec_at(i) == D32(SELECTED_THING)) queue_lines(i);
+        if (!my_spec(i)) continue;
         for (int j = -1; j < sq[i].n; j++) {
             if (j < 0 && !sq[i].cur_on) continue;
             const uint8_t *p = j < 0 ? sq[i].cur : sq[i].pk[j];
@@ -620,6 +633,83 @@ uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
         }
     }
     return r;
+}
+
+/* er_hooks.c er_MapDraw, after the map: with Shift held, the path of each
+ * selected unit of yours (the selected specialist or creature, or the box
+ * group's members) and of the one under the pointer: from it to its current place and each queued place;
+ * the selected specialist's on to the pointer while a building is armed.
+ * Also ends the current places that are done. */
+#define GROUP_SELECT    0x85bb6   /* +4 s16 x 300 creature indices */
+#define GROUP_COUNT     0x85e1a   /* u16: creatures in the box group */
+#define GROUP_SPEC_BITS 0x85e23   /* u8: bit i = Player +4 + i */
+#define MD_HOVER        0x6cd88   /* MapDisplay +0x18: the thing under the pointer */
+static int cre_index(uint32_t t)
+{
+    if (t < g_data_base + CRE_TABLE || t >= g_data_base + CRE_TABLE + NCRES * CRE_SIZE) return -1;
+    return (int)((t - (g_data_base + CRE_TABLE)) / CRE_SIZE);
+}
+static void cre_lines(int c)
+{
+    if (!my_cre(c)) return;
+    int k = cq_slot(c, 0);
+    if (k >= 0 || cre_cur[c])
+        path_lines(thing_pos(cre_at(c)), cre_cur[c], k >= 0 ? cq[k].pk : NULL, k >= 0 ? cq[k].n : 0);
+}
+#define LBD_GWIN  0x9ca80   /* lbDisplay.GraphicsWindowX, Y, Width, Height */
+#define SET_GWIN  0x86338   /* LbScreenSetGraphicsWindow(x, y, w, h) */
+static void map_lines(uint32_t sel, uint32_t hover);
+void queue_map_lines(void);
+void queue_map_lines(void)
+{
+    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) return;
+    uint32_t turn = D32(GAME_TURN), sel = D32(SELECTED_THING), hover = D32(MD_HOVER);
+    for (int i = 0; i < NSPECS; i++) {
+        if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
+        int mode = spec_at(i)[0x55];
+        if (sq[i].cur_on && (mode == 9 || mode == 3 || mode == 4 || (mode == 1 && turn - sq[i].sent > 30)))
+            sq[i].cur_on = 0;
+    }
+    for (int c = 0; c < NCRES; c++) {
+        if (!cre_cur[c]) continue;
+        if (!my_cre(c) || (!cre_busy(c) && turn - cre_sent[c] > 30)) cre_cur[c] = 0;
+    }
+    if (!shift_held()) return;
+    /* the map view's graphics window, as the game's own overlays (walk
+     * flag, ghost) have: the side panel is not drawn over, and
+     * mapsprites.c draws the part in the strip under it */
+    uint32_t win[4];
+    memcpy(win, DPTR(LBD_GWIN), sizeof win);
+    uint32_t left = *(const uint16_t *)DPTR(MAP_LEFT);
+    GAME_CALL(SET_GWIN, left, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
+    map_lines(sel, hover);
+    GAME_CALL(SET_GWIN, win[0], win[1], win[2], win[3]);
+}
+
+static void map_lines(uint32_t sel, uint32_t hover)
+{
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)D8(LOCAL_PLAYER) * PLAYER_SIZE);
+    for (int i = 0; i < NSPECS; i++) {
+        if (!my_spec(i)) continue;
+        int on = (uint32_t)(uintptr_t)spec_at(i) == sel;
+        for (int b = 0; b < 5 && !sel && !on; b++)
+            on = (D8(GROUP_SPEC_BITS) & (1 << b)) && (int8_t)pl[4 + b] == i;
+        if (on) queue_lines(i);
+        else if ((uint32_t)(uintptr_t)spec_at(i) == hover && (sq[i].n || sq[i].cur_on)) queue_lines(i);
+    }
+    int hc = cre_index(hover), hc_done = 0;
+    if (sel) {
+        int c = cre_index(sel);
+        if (c >= 0) { cre_lines(c); hc_done = c == hc; }
+    } else {
+        const int16_t *list = (const int16_t *)DPTR(GROUP_SELECT + 4);
+        for (int j = 0; j < D16(GROUP_COUNT) && j < NCRES; j++) {
+            if (list[j] < 0 || list[j] >= NCRES) continue;
+            cre_lines(list[j]);
+            if (list[j] == hc) hc_done = 1;
+        }
+    }
+    if (hc >= 0 && !hc_done) cre_lines(hc);
 }
 
 /* hook.c: LabPad's draw slot, the Shift tests */
@@ -691,6 +781,7 @@ static void spec_pop(int i, uint32_t turn)
 }
 static void cre_pop(int k, uint32_t turn)
 {
+    cre_cur[cq[k].cre] = order_place(cq[k].pk[0]);
     memmove(cq[k].pk[0], cq[k].pk[1], (size_t)(cq[k].n - 1) * PK);
     cq[k].n--;
     cq[k].sent = cre_sent[cq[k].cre] = turn;
@@ -812,6 +903,7 @@ void queue_reset(void);
 void queue_reset(void)
 {
     for (int i = 0; i < NSPECS; i++) sq[i].n = sq[i].cur_on = 0;
+    memset(cre_cur, 0, sizeof cre_cur);
     for (int i = 0; i < 16; i++) lq[i].n = 0;
     for (int k = 0; k < CQ_MAX; k++) cq[k].n = 0;
 }
