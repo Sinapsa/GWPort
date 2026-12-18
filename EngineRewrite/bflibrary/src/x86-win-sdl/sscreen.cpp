@@ -258,8 +258,8 @@ static void requested_shot(void)
  * render target, then that is fitted to the destination with linear
  * filtering, so pixel interiors stay solid and only the seams blend. Plain
  * nearest when the scale is a whole number, plain linear when shrinking. */
-static SDL_Texture *sharp_tex[6];
-static int sharp_w[6], sharp_h[6];
+static SDL_Texture *sharp_tex[7];
+static int sharp_w[7], sharp_h[7];
 
 static bool whole(float v) { float r = SDL_roundf(v); return r >= 1.0f && SDL_fabsf(v - r) < 0.001f; }
 
@@ -933,6 +933,26 @@ static void LbScreenPresent1(void)
         SDL_FRect e[4] = { { x0, y0, x1 - x0, ty }, { x0, y1 - ty, x1 - x0, ty },
                            { x0, y0, tx, y1 - y0 }, { x1 - tx, y0, tx, y1 - y0 } };
         SDL_RenderFillRects(lbSdlRenderer, e, 4);
+    }
+    /* the lines layer, through the crop like the map, under the GUI layer */
+    if (v->lines && v->lines_w == w && v->lines_h == h) {
+        static SDL_Texture *lines_tex;
+        static int lines_tex_w, lines_tex_h;
+        if (!lines_tex || lines_tex_w != w || lines_tex_h != h) {
+            if (lines_tex) SDL_DestroyTexture(lines_tex);
+            lines_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+            lines_tex_w = lines_tex ? w : 0;
+            lines_tex_h = lines_tex ? h : 0;
+        }
+        if (lines_tex && SDL_LockTexture(lines_tex, NULL, &pixels, &pitch)) {
+            for (int y = 0; y < h; y++) {
+                const unsigned char *s = v->lines + (size_t)y * w;
+                uint32_t *d = (uint32_t *)((unsigned char *)pixels + (size_t)y * pitch);
+                for (int x = 0; x < w; x++) d[x] = s[x] ? (lbSdlPalette32[s[x]] | 0xff000000u) : 0;
+            }
+            SDL_UnlockTexture(lines_tex);
+            draw_sharp(6, lines_tex, &crop, &area, true);
+        }
     }
     /* the GUI layer */
     last_gui_w = 0;

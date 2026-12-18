@@ -35,6 +35,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <windows.h>
 
 #include "er.h"
 #include "game.h"
@@ -189,6 +191,7 @@ void queue_poll(void);
 void queue_poll(void)
 {
     static int unlocked;
+    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) lbScreenView.lines = NULL;   /* the map is not drawn */
     const uint8_t *l = (const uint8_t *)DPTR(ORDER_LIST);
     int buildings = *(const uint32_t *)l && *(const uint32_t *)l == D32(SELECTED_THING) && l[4] == 0;
     if (queue_shift_override() && buildings) {
@@ -543,9 +546,9 @@ static void check_cmpb(uint32_t off, uint32_t data)
 #define FOOTPRINT_DRAW 0x5c780
 #define FAMILY_SIZE    0x4aa8
 #define GHOST_COLOUR   0x86a4d   /* the footprint's colour where it can go */
-#define BOLT_LINE      0x6bd80   /* eax MapDisplay, edx from, ebx to, ecx step; stack sprite, state (0) */
-#define BOLT_SPRITE    0x1568c   /* sprite table: + 0x14a the power bolt */
-#define MAP_DISPLAY    0x6cd70
+#define PROJECT        0x55630   /* gw_mapxy_to_screenxy(&sx, &sy, x, y): view-relative, with the ground height */
+#define PLAYER_RAMP    0xc0      /* + player * 16: the player's 16 shades, dark to light (MAIN.PAL;
+                                    the radar's creature dot is shade 7, 0x13692) */
 #define POINTER_MAP    0x6cd7c   /* the pointer's map position (x, y s16) */
 
 #define SETUP_VECS     0xd8963   /* setup_vecs(screen, map, screen width, window width; stack height) */
@@ -567,19 +570,116 @@ static uint32_t order_place(const uint8_t *p)
     return 0;
 }
 
-static void bolt_line(uint32_t from, uint32_t to)
+/* the queue line ("rope", user's pick G of previews/path_designs.png):
+ * one pixel in the player's colour (shade 5) over a shadow (shade 1), with
+ * light glints (shade 10) travelling towards the target; a small diamond
+ * at each place. Drawn straight into the frame after the map, not over the
+ * side panel (x < leftEdge, y < 480). */
+static uint8_t *rope_ws;
+static int rope_pitch, rope_h, rope_left, rope_ramp;
+static float rope_d, rope_phase;
+
+/* The rope is drawn into a layer of its own (lbScreenView.lines, the
+ * presenter puts it over the map and under the GUI layer), never into the
+ * frame: the map redraws only what changed and keeps parts of the frame,
+ * so pixels drawn there stayed behind. */
+static uint8_t *lines_buf;
+static int lines_w, lines_h, lines_used;
+
+static void rope_px(int x, int y, int shade)
 {
-    if (!from || !to || from == to) return;
-    /* 0x6bd80 stops once the sign of either distance (from - to) changes:
-     * a 0 on one axis (one tile row or column) drew nothing, so one unit
-     * (1/256 tile) off */
-    if ((from & 0xffff) == (to & 0xffff)) from += 1;
-    if ((from >> 16) == (to >> 16)) from += 1u << 16;
-    wc_call6(CODE(BOLT_LINE), g_data_base + MAP_DISPLAY, from, to, 0x80, D32(BOLT_SPRITE) + 0x14a, 0);
+    if (x < 0 || y < 0 || x >= rope_pitch || y >= rope_h || (x < rope_left && y < 480)) return;
+    rope_ws[y * rope_pitch + x] = (uint8_t)(rope_ramp + shade);
+    lines_used = 1;
 }
 
-/* with Shift held, the selected specialist's queue as the game's power-link
- * line: from him to his current place (the order he was given last, until
+/* no lines layer (out of a level, or nothing drawn) */
+static void lines_off(void)
+{
+    lbScreenView.lines = NULL;
+}
+
+static int rope_project(uint32_t xy, int *x, int *y)
+{
+    int32_t sx = 0, sy = 0;
+    GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, xy & 0xffff, (xy >> 16) & 0xffff);
+    *x = sx + rope_left;
+    *y = sy;
+    return *x > -2000 && *x < 4000 && *y > -2000 && *y < 4000;
+}
+
+static void rope_begin(void)
+{
+    rope_pitch = (int)D32(LBD_GWIDTH);
+    rope_h = (int)D32(LBD_GHEIGHT);
+    if (!lines_buf || lines_w != rope_pitch || lines_h != rope_h) {
+        free(lines_buf);
+        lines_buf = calloc((size_t)rope_pitch * rope_h, 1);
+        lines_w = lines_buf ? rope_pitch : 0;
+        lines_h = lines_buf ? rope_h : 0;
+    } else if (lines_used)
+        memset(lines_buf, 0, (size_t)lines_w * lines_h);
+    lines_used = 0;
+    rope_ws = lines_buf;
+    rope_left = *(const uint16_t *)DPTR(MAP_LEFT);
+    rope_ramp = PLAYER_RAMP + (D8(LOCAL_PLAYER) & 3) * 16;
+    rope_phase = (float)(GetTickCount() % 100000u) * 0.02f;   /* 20 pixels a second */
+}
+
+/* from one map place to another over the ground: a point every 1/8 tile
+ * projected with its height (the terrain is not flat), joined on screen */
+#define ROPE_PTS 2048
+static void rope_line(uint32_t from, uint32_t to)
+{
+    static int px[ROPE_PTS], py[ROPE_PTS];
+    if (!rope_ws || !from || !to || from == to) return;
+    int32_t ax = (int16_t)(from & 0xffff), ay = (int16_t)(from >> 16);
+    int32_t bx = (int16_t)(to & 0xffff), by = (int16_t)(to >> 16);
+    int32_t dx = bx - ax, dy = by - ay;
+    int n = (int)(sqrtf((float)dx * dx + (float)dy * dy) / 32.0f) + 1;   /* 32 = 1/8 tile */
+    if (n >= ROPE_PTS) n = ROPE_PTS - 1;
+    for (int k = 0; k <= n; k++) {
+        uint32_t xy = (uint32_t)(uint16_t)(ax + dx * k / n) | (uint32_t)(uint16_t)(ay + dy * k / n) << 16;
+        if (!rope_project(xy, &px[k], &py[k])) return;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        float d = rope_d;
+        for (int k = 0; k < n; k++) {
+            float sx = (float)(px[k + 1] - px[k]), sy = (float)(py[k + 1] - py[k]);
+            float len = sqrtf(sx * sx + sy * sy);
+            int steps = (int)(len * 2) + 1;
+            for (int m = 0; m <= steps; m++) {
+                float t = (float)m / (float)steps;
+                int x = (int)lroundf((float)px[k] + sx * t), y = (int)lroundf((float)py[k] + sy * t);
+                if (!pass) { rope_px(x, y + 1, 1); continue; }
+                float g = fmodf(d + len * t - rope_phase, 10.0f);
+                if (g < 0) g += 10.0f;
+                rope_px(x, y, g < 2.0f ? 10 : 5);
+            }
+            d += len;
+        }
+        if (pass) rope_d = d;
+    }
+}
+
+/* the diamond at a place: 11 x 5, over its shadow */
+static void rope_marker(uint32_t xy)
+{
+    int x, y;
+    if (!rope_ws || !xy || !rope_project(xy, &x, &y)) return;
+    for (int i = -5; i <= 5; i++) {
+        int h = (5 - abs(i)) / 2;
+        rope_px(x + i, y + h + 1, 1);
+    }
+    for (int i = -5; i <= 5; i++) {
+        int h = (5 - abs(i)) / 2;
+        rope_px(x + i, y - h, 10);
+        rope_px(x + i, y + h, 10);
+    }
+}
+
+/* with Shift held, the selected specialist's queue as the rope line
+ * (rope_line): from him to his current place (the order he was given last, until
  * he starts building there or stands idle), through each queued place in
  * order, on to the pointer while a building or zone is armed */
 static uint32_t thing_pos(const uint8_t *t)
@@ -593,10 +693,12 @@ static uint32_t thing_pos(const uint8_t *t)
  * returns the last place */
 static uint32_t path_lines(uint32_t at, uint32_t cur, uint8_t (*pk)[PK], int n)
 {
-    if (cur) { bolt_line(at, cur); at = cur; }
+    rope_d = 0;
+    if (cur) { rope_line(at, cur); rope_marker(cur); at = cur; }
     for (int j = 0; j < n; j++) {
         uint32_t t = order_place(pk[j]);
-        bolt_line(at, t);
+        rope_line(at, t);
+        rope_marker(t);
         if (t) at = t;
     }
     return at;
@@ -611,7 +713,7 @@ static void queue_lines(int i)
     const uint8_t *l = (const uint8_t *)DPTR(ORDER_LIST);
     int armed = *(const uint32_t *)l == (uint32_t)(uintptr_t)s && l[4] <= 1
                 && (int8_t)l[9 + l[4]] >= 0 && (l[0x50] & 1);
-    if (armed && (sq[i].n || sq[i].cur_on)) bolt_line(at, D32(POINTER_MAP));
+    if (armed && (sq[i].n || sq[i].cur_on)) rope_line(at, D32(POINTER_MAP));
 }
 
 /* the footprint's triangles draw through the polygon vectors; the ghost
@@ -655,13 +757,11 @@ static void cre_lines(int c)
     if (k >= 0 || cre_cur[c])
         path_lines(thing_pos(cre_at(c)), cre_cur[c], k >= 0 ? cq[k].pk : NULL, k >= 0 ? cq[k].n : 0);
 }
-#define LBD_GWIN  0x9ca80   /* lbDisplay.GraphicsWindowX, Y, Width, Height */
-#define SET_GWIN  0x86338   /* LbScreenSetGraphicsWindow(x, y, w, h) */
 static void map_lines(uint32_t sel, uint32_t hover);
 void queue_map_lines(void);
 void queue_map_lines(void)
 {
-    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) return;
+    if (D32(CUR_IFC) != g_data_base + IFC_LEVEL) { lines_off(); return; }
     uint32_t turn = D32(GAME_TURN), sel = D32(SELECTED_THING), hover = D32(MD_HOVER);
     for (int i = 0; i < NSPECS; i++) {
         if (!my_spec(i)) { sq[i].cur_on = 0; continue; }
@@ -700,15 +800,15 @@ void queue_map_lines(void)
     }
     if (set && ws && panel && left && left < pitch && panel_size >= left * rows)
         for (uint32_t y = 0; y < rows; y++) memcpy(ws + y * pitch, panel + y * left, left);
-    if (!shift_held()) return;
-    /* the map view's graphics window, as the game's own overlays (walk
-     * flag, ghost) have: the side panel is not drawn over, and
-     * mapsprites.c draws the part in the strip under it */
-    uint32_t win[4];
-    memcpy(win, DPTR(LBD_GWIN), sizeof win);
-    GAME_CALL(SET_GWIN, left, 0, D32(LBD_GWIDTH) - left, D32(LBD_GHEIGHT));
+    if (!shift_held()) { lines_off(); return; }
+    rope_begin();
     map_lines(sel, hover);
-    GAME_CALL(SET_GWIN, win[0], win[1], win[2], win[3]);
+    if (lines_used && lines_buf) {
+        lbScreenView.lines = lines_buf;
+        lbScreenView.lines_w = lines_w;
+        lbScreenView.lines_h = lines_h;
+    } else
+        lines_off();
 }
 
 static void map_lines(uint32_t sel, uint32_t hover)

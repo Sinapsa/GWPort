@@ -259,6 +259,11 @@ typedef struct TbScreenView {
      * the screen is larger than the view (a margin round it, for the crop to
      * move into); else the screen's own size. */
     float view_w, view_h;
+    /* Port addition: a layer over the map, under the GUI layer: lines_w x
+     * lines_h palette indices in screen (canvas) pixels, 0 = transparent,
+     * drawn through the screen's crop (the port's queue lines). NULL: none. */
+    const unsigned char *lines;
+    int lines_w, lines_h;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
