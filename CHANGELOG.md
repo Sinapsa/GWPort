@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.59, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.60, 2026-12-18)
+- Launcher Options > Debug console: a console window with the game's log as it plays, errors in red; the logs of the last 5 starts are kept in a logs folder next to gwport.exe (the newest as it is, the older ones zipped).
 - CRT Guest no longer strobes (in the menus, films, briefing and Classic views), and with CRT Guest or NTSC a zoomed-in map stays sharp: the filter works at more lines the further you zoom in.
 - The mouse pointer goes through the screen filters with the picture (CRT, CRT Pro, CRT Guest, NTSC): scanlines and colour fringes on it too.
 - CRT Pro has less contrast, close to CRT Guest's: dark parts are lighter and the brightest a little softer.

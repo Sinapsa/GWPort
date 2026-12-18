@@ -18,6 +18,22 @@ uint32_t wc_call(void *fn, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ec
 
 static FILE *logf;
 static LeImage img;
+static HANDLE con_err;   /* stderr when it is a console: errors in red */
+static WORD con_attr;
+
+/* a log line that reports a problem (shown red in the console) */
+static int is_error_line(const char *s)
+{
+    static const char *const w[] = {"error", "fail", "fatal", "cannot", "can't", "not found", "invalid", "unknown"};
+    char low[256];
+    size_t n = 0;
+    for (; s[n] && n < sizeof low - 1; n++) low[n] = (char)(s[n] >= 'A' && s[n] <= 'Z' ? s[n] + 32 : s[n]);
+    low[n] = 0;
+    if (strstr(low, "gw.err (game's own error log)") || strstr(low, "genewars error log")) return 0;
+    for (size_t i = 0; i < sizeof w / sizeof w[0]; i++)
+        if (strstr(low, w[i])) return 1;
+    return 0;
+}
 
 void gw_log(const char *fmt, ...)
 {
@@ -36,7 +52,92 @@ void gw_log(const char *fmt, ...)
         fwrite(line, 1, n, logf);
         fflush(logf);
     }
-    fwrite(line, 1, n, stderr);
+    if (con_err && is_error_line(line)) {
+        fflush(stderr);
+        SetConsoleTextAttribute(con_err, FOREGROUND_RED | FOREGROUND_INTENSITY);
+        fwrite(line, 1, n, stderr);
+        fflush(stderr);
+        SetConsoleTextAttribute(con_err, con_attr);
+    } else
+        fwrite(line, 1, n, stderr);
+}
+
+/* The debug switch (launcher Options > Debug console, GWPORT_CONSOLE=1):
+ * a console window (the release build has none) and the log in
+ * <gwport.exe's folder>\logs\gwport_YYYYMMDD_HHMMSS.log. The logs of the
+ * last 5 starts are kept: this start's as .log, the older ones zipped
+ * (tar.exe, part of Windows 10 1803 and later; a log stays as it is when
+ * that fails). Returns the log's path in `out`, or 0. */
+static int zip_one(const char *dir, const char *name)
+{
+    char cmd[3 * MAX_PATH], zip[MAX_PATH];
+    snprintf(zip, sizeof zip, "%.*s.zip", (int)(strlen(name) - 4), name);
+    snprintf(cmd, sizeof cmd, "tar.exe -a -c -f \"%s\" \"%s\"", zip, name);
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, dir, &si, &pi)) return 0;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    char full[2 * MAX_PATH];
+    if (code == 0) { snprintf(full, sizeof full, "%s\\%s", dir, name); DeleteFileA(full); }
+    return code == 0;
+}
+
+static int cmp_names(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+static int debug_log_path(char *out, size_t n)
+{
+    char dir[MAX_PATH], pat[MAX_PATH + 16];
+    DWORD len = GetModuleFileNameA(NULL, dir, sizeof dir);
+    char *sl = len ? strrchr(dir, '\\') : NULL;
+    if (!sl) return 0;
+    snprintf(sl, sizeof dir - (size_t)(sl - dir), "\\logs");
+    CreateDirectoryA(dir, NULL);
+    /* the earlier starts' logs: zipped */
+    WIN32_FIND_DATAA fd;
+    snprintf(pat, sizeof pat, "%s\\gwport_*.log", dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do zip_one(dir, fd.cFileName); while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    /* keep the 4 newest (with this one: 5); the names sort by time */
+    static char names[256][MAX_PATH];
+    int k = 0;
+    snprintf(pat, sizeof pat, "%s\\gwport_*.*", dir);
+    h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do if (k < 256) snprintf(names[k++], MAX_PATH, "%s", fd.cFileName); while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    qsort(names, (size_t)k, sizeof names[0], cmp_names);
+    for (int i = 0; i < k - 4; i++) {
+        char full[2 * MAX_PATH];
+        snprintf(full, sizeof full, "%s\\%.259s", dir, names[i]);
+        DeleteFileA(full);
+    }
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    snprintf(out, n, "%s\\gwport_%04u%02u%02u_%02u%02u%02u.log", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    return 1;
+}
+
+static char console_state[96];
+static void debug_console(void)
+{
+    if (GetConsoleWindow()) { snprintf(console_state, sizeof console_state, "the one it was started from"); return; }
+    if (!AllocConsole()) {
+        snprintf(console_state, sizeof console_state, "AllocConsole failed (error %lu)", GetLastError());
+        return;
+    }
+    freopen("CONOUT$", "w", stdout);
+    freopen("CONOUT$", "w", stderr);
+    SetConsoleTitleA("Gene Wars - debug console");
+    snprintf(console_state, sizeof console_state, "opened (window %p)", (void *)GetConsoleWindow());
 }
 
 void gw_fatal(const char *fmt, ...)
@@ -192,7 +293,24 @@ int main(int argc, char **argv)
         }
     }
     /* GWPORT_LOG: another log file name (a second instance on this PC, for network tests) */
-    logf = fopen(getenv("GWPORT_LOG") && *getenv("GWPORT_LOG") ? getenv("GWPORT_LOG") : "gwport.log", "w");
+    const char *log_name = getenv("GWPORT_LOG") && *getenv("GWPORT_LOG") ? getenv("GWPORT_LOG") : "gwport.log";
+    static char debug_log[2 * MAX_PATH];
+    const char *dc = getenv("GWPORT_CONSOLE");
+    if (dc && *dc == '1') {
+        debug_console();
+        if (debug_log_path(debug_log, sizeof debug_log)) log_name = debug_log;
+    }
+    {   /* stderr on a console: errors in red (gw_log) */
+        HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD mode;
+        CONSOLE_SCREEN_BUFFER_INFO bi;
+        if (e && e != INVALID_HANDLE_VALUE && GetConsoleMode(e, &mode) && GetConsoleScreenBufferInfo(e, &bi)) {
+            con_err = e;
+            con_attr = bi.wAttributes;
+        }
+    }
+    logf = fopen(log_name, "w");
+    if (log_name == debug_log) gw_log("debug console: %s; log %s", console_state, debug_log);
     gw_log("gwport %s", GWPORT_VERSION);
     if (GetFileAttributesA("GW.EXE") == INVALID_FILE_ATTRIBUTES)
         gw_fatal("GW.EXE not found.\n\nInstall this port into your Gene Wars folder, or start it with --game-dir <folder>.");

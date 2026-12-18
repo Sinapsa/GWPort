@@ -161,6 +161,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 25) s->start_level = l; }
         else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
         else if (!_stricmp(k, "launcher_stars")) s->stars = atoi(v) != 0;
+        else if (!_stricmp(k, "debug_console")) s->debug = atoi(v) != 0;
     }
     fclose(f);
 }
@@ -222,11 +223,13 @@ static int save_settings(const GwSettings *s)
                "start_level = %d\n"
                "start_briefing = %d\n"
                "; 1 = the launcher's stars drift and twinkle\n"
-               "launcher_stars = %d\n",
+               "launcher_stars = %d\n"
+               "; 1 = a console window with the log (errors in red), and the logs of the last 5 starts in logs\\ beside gwport.exe\n"
+               "debug_console = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], s->epx, ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants, pathfind_ini[s->pathfind], group_queue_ini[s->group_wait], s->net_address, s->net_port, s->net_internet ? "internet" : "local",
-            s->start_level, s->start_brief, s->stars);
+            s->start_level, s->start_brief, s->stars, s->debug);
     fclose(f);
     return 1;
 }
@@ -272,6 +275,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_PLANT_BALANCE", s->plants ? "" : "0");
     put_env("GWPORT_PATHFIND", pathfind_ini[s->pathfind]);
     put_env("GWPORT_GROUP_QUEUE", group_queue_ini[s->group_wait]);
+    put_env("GWPORT_CONSOLE", s->debug ? "1" : "");
     put_env("GWPORT_CONTROLS", controls_ini[s->controls]);
     put_env("GWPORT_WASD", s->wasd ? "" : "0");
     snprintf(n, sizeof n, "%d", s->scroll);
@@ -1086,6 +1090,12 @@ static void draw_options(void)
     c = opt_row(L"Animated stars", L"The stars behind this window drift slowly and twinkle, like the space of the "
                 L"briefing screen, with now and then a shooting star. Off: still stars.", onoff, 2, s->stars, 0);
     if (c >= 0) { s->stars = c; ui.rebuild_bg = 1; changed(); }
+
+    opt_header(L"DEBUG");
+    c = opt_row(L"Debug console", L"Opens a console window beside the game that shows its log as it plays, errors in "
+                L"red. The logs of the last 5 starts are kept in the logs folder next to gwport.exe: the newest as "
+                L"a .log file, the older ones zipped. For reporting a problem.", onoff, 2, s->debug, 0);
+    if (c >= 0) { s->debug = c; changed(); }
 
     SelectClipRgn(cv.dc, NULL);
     if (keep) {   /* restore everything outside the list rectangle */

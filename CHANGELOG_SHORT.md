@@ -2,12 +2,12 @@
 
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
-## v0.9 - Release (v0.9.0 - v0.9.59, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.60, 2026-12-18)
 - Order queues: hold Shift and click to line up orders for specialists, creatures and groups.
 - Gene buildings can queue up to 5 creatures.
 - Smarter walking: units find their way around lakes, walls and buildings instead of getting stuck.
 - Network play over the internet, hosted and joined from the Multiplay screen.
-- Launcher: start any level directly, and a new look.
+- Launcher: start any level directly, a new look, and a debug console that keeps the last logs for problem reports.
 - Modern controls finished, more information in the side panel and help, gentler shield sounds and many smaller fixes.
 
 ## v0.8 - The launcher (v0.8.0 - v0.8.89, 2026-12-09/10)
