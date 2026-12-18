@@ -158,8 +158,9 @@ static int cq_slot(int cre, int make)
  *   0x68ef4, the pointer's thing: with Shift v1.1 takes only things of
  *   players you are not allied with (to pick one for the alliance key), so
  *   Shift + click on a plant (player 4) or your own thing was a move;
- *   skipped while a thing of yours or a box group is selected (orders on
- *   things, the queue lines of the hovered unit). */
+ *   skipped always (orders on things, the queue line of the hovered unit,
+ *   also with nothing selected); a thing of another player is still
+ *   picked, so the alliance key's Shift + click works. */
 #define SELECTED_THING 0x17434
 #define GROUP_SELECT    0x85bb6   /* +4 s16 x 300 creature indices */
 #define GROUP_COUNT     0x85e1a   /* u16: creatures in the box group */
@@ -175,15 +176,6 @@ static int own_spec_selected(void)
 {
     const uint8_t *t = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
     return t && t[6] == 3 && t[24] == D8(LOCAL_PLAYER);
-}
-
-/* a specialist or creature of yours selected, or a box group (the game
- * makes one only of your things) */
-static int own_selection(void)
-{
-    const uint8_t *t = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
-    if (!t) return D16(GROUP_COUNT) || D8(GROUP_SPEC_BITS);
-    return (t[6] == 3 || t[6] == 1) && t[24] == D8(LOCAL_PLAYER);
 }
 
 int queue_shift_override(void);
@@ -223,7 +215,7 @@ uint32_t qj_ghost_a, qj_ghost_b;
 int qj_ghost_c(uint32_t eax);
 int qj_ghost_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
 int qj_hover_c(uint32_t eax);
-int qj_hover_c(uint32_t eax) { (void)eax; return shift_held() && !own_selection(); }
+int qj_hover_c(uint32_t eax) { (void)eax; return 0; }
 int qj_footprint_c(uint32_t eax);
 int qj_footprint_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
 int qj_engineer_c(uint32_t pls);
