@@ -489,6 +489,8 @@ static int left_wait, wait_x, wait_y;
 static int right_up_due;                 /* a synthetic right click's release, next poll */
 static int sel_stage, sel_up_early, left_up_due;   /* left on a creature order: right, then left */
 
+int queue_shift_override(void);   /* queue.c */
+
 static int modern_on_map(void)
 {
     if (modern < 0) {
@@ -812,7 +814,12 @@ void LbInputMouseButton(int button, unsigned char pressed)
         return;
     }
     int b = button;
-    if (button == 1 && modern_on_map() && buildkeys_cancel()) {
+    /* right with a building armed: unpicked (modern); classic too with
+     * Shift held (v1.1's right would deselect him) */
+    int on_modern = modern_on_map();    /* sets modern */
+    int shift_classic = !modern && queue_shift_override() && D32(CUR_IFC) == g_data_base + IFC_LEVEL
+                        && !D32(PEND_IFC) && (int16_t)D16(GADGET_HIT) == 5;
+    if (button == 1 && pressed && (on_modern || shift_classic) && buildkeys_cancel()) {
         sent_as[1] = -2;
         cancelled_at = SDL_GetTicks();
         return;

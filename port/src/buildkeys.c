@@ -75,6 +75,7 @@ static const struct { SDL_Scancode sc; uint8_t family; } keys[] = {
 
 static int pending = -1;   /* the key's index, run at the next poll */
 static int pending_cancel; /* unpick the armed building at the next poll */
+int buildkeys_unpicking;   /* gamefix.c: this row click unpicks, Shift or not */
 
 /* the engineer's building list is open and takes clicks */
 static uint8_t *open_list(void)
@@ -307,7 +308,11 @@ void buildkeys_poll(void)
     if (pending_cancel) {
         pending_cancel = 0;
         uint8_t *l = armed_list();
-        if (l) click_row(l, (int8_t)l[9 + l[4]]);
+        if (l) {
+            buildkeys_unpicking = 1;
+            click_row(l, (int8_t)l[9 + l[4]]);
+            buildkeys_unpicking = 0;
+        }
     }
     int k = pending;
     pending = -1;

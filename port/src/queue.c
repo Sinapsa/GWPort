@@ -420,7 +420,7 @@ static void bolt_line(uint32_t from, uint32_t to)
 /* with Shift held, the selected specialist's queue as the game's power-link
  * line: from him to his current place (the order he was given last, until
  * he starts building there or stands idle), through each queued place in
- * order, on to the pointer */
+ * order, on to the pointer while a building or zone is armed */
 static void queue_lines(int i)
 {
     const uint8_t *s = spec_at(i);
@@ -433,7 +433,12 @@ static void queue_lines(int i)
         bolt_line(at, t);
         if (t) at = t;
     }
-    if (sq[i].n || sq[i].cur_on) bolt_line(at, D32(POINTER_MAP));
+    /* on to the pointer only with a building or plant zone armed (its
+     * ghost there): the list is his, a row picked, +0x50 bit 0 */
+    const uint8_t *l = (const uint8_t *)DPTR(ORDER_LIST);
+    int armed = *(const uint32_t *)l == (uint32_t)(uintptr_t)s && l[4] <= 1
+                && (int8_t)l[9 + l[4]] >= 0 && (l[0x50] & 1);
+    if (armed && (sq[i].n || sq[i].cur_on)) bolt_line(at, D32(POINTER_MAP));
 }
 
 uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c);

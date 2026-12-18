@@ -161,7 +161,8 @@ int gamefix_own_row(uint32_t list)
 {
     uint8_t *l = (uint8_t *)(uintptr_t)list;
     uint8_t *pls = (uint8_t *)(uintptr_t)*(uint32_t *)l;
-    if (queue_shift_override()) return 2;   /* Shift: picked again, to place one more */
+    extern int buildkeys_unpicking;
+    if (queue_shift_override() && !buildkeys_unpicking) return 2;   /* Shift: picked again, to place one more */
     if (l[4] != 1 || !D8(BUSY_FLAG) || !pls || pls[6] != 3 || !pls[0x82]) return 0;
     uint8_t *spec = (uint8_t *)(uintptr_t)*(uint32_t *)(pls + 0xc0);
     return spec && spec[0x16] == 1;
