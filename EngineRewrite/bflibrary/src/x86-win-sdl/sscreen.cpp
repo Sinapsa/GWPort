@@ -309,6 +309,9 @@ static void draw_sharp(int slot, SDL_Texture *src, const SDL_FRect *s, const SDL
  * output is at least twice the picture. The effects run before, on the
  * 1x picture, so water and GOOP work with it. */
 int lbScreenFilter;
+/* Port addition: EPX on its own (Numpad 9), so it also runs under CRT and
+ * CRT Pro (the output-size shaders); filter 1 still means Sharp + EPX */
+int lbScreenEpx;
 
 /* The screen filters 2 and 3 (CRT, CRT Pro) and NTSC Simple are pixel shaders
  * (the .hlsl files in shaders/, compiled to DXIL by tools/build_shaders.py) run by SDL's
@@ -889,7 +892,7 @@ static void LbScreenPresent1(void)
     }
     if (!lowres && out_fx && !(ensure_target(&fx_tex, &fx_w, &fx_h, ow, oh) && SDL_SetRenderTarget(lbSdlRenderer, fx_tex)))
         out_fx = false;
-    bool epx = lbScreenFilter == 1 && !lowres && area.w >= 1.99f * crop.w && area.h >= 1.99f * crop.h;
+    bool epx = (lbScreenFilter == 1 || lbScreenEpx) && !lowres && area.w >= 1.99f * crop.w && area.h >= 1.99f * crop.h;
     uint32_t *eb = epx ? epx_buffer((size_t)w * h) : NULL;
     if (!eb) epx = false;
 
@@ -965,7 +968,7 @@ static void LbScreenPresent1(void)
             gui_tex_h = gh;
         }
         float gs = area.h / (v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows);
-        bool gepx = lbScreenFilter == 1 && gs >= 1.99f;
+        bool gepx = (lbScreenFilter == 1 || lbScreenEpx) && gs >= 1.99f;
         uint32_t *gb = gepx ? epx_buffer((size_t)gw * gh) : NULL;
         if (gb) {
             for (int y = 0; y < gh; y++) {

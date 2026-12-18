@@ -709,7 +709,7 @@ static void help(void)
     out("path [on|off] (A* routes: mode, counters) | mover spec|creature I (movement state, route) | goto spec|creature I X Y | passmap spec|creature I [R]");
     out("mapact (the pointer sprite, the map action under the pointer, the hover, the panel list's state)");
     out("groupact (each box group member's own order on the thing under the pointer; modern right click)");
-    out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | shot [NAME] (the output -> NAME.bmp)");
+    out("filter [N|sharp|epx|crt|crtpro|guest] | ntsc [N|off|simple|guest] | epx [0|1] | shot [NAME] (the output -> NAME.bmp)");
     out("X Y are map tiles (fractions allowed); KIND I as listed by dump");
 }
 
@@ -1120,6 +1120,9 @@ static void run(char *line)
             if (f >= 0 && f < LB_SCREEN_NTSC) lbScreenNtsc = f;
         }
         out("ntsc: %d %s%s", lbScreenNtsc, ntsc_name(lbScreenNtsc), lbScreenNtsc && !LbScreenShaders() ? " (no GPU: off)" : "");
+    } else if (!_stricmp(a[0], "epx")) {   /* epx [0|1]: EPX apart from the filter */
+        if (n >= 2) lbScreenEpx = atoi(a[1]) != 0;
+        out("epx: %s (filter %s)", lbScreenEpx ? "on" : "off", filter_name(lbScreenFilter));
     } else if (!_stricmp(a[0], "filter")) {   /* filter [N|name]: the screen filter */
         if (n >= 2) {
             int f = -1;
@@ -1615,6 +1618,7 @@ void debugcmd_settings(void)
         {"GWPORT_PANEL", "original panel size"},
         {"GWPORT_FULLSCREEN", "window"},
         {"GWPORT_FILTER", "sharp"},
+        {"GWPORT_EPX", "off"},
         {"GWPORT_NTSC", "off"},
         {"GWPORT_FPS_LIMIT", "game default"},
         {"GWPORT_VSYNC", "on"},
@@ -1642,8 +1646,8 @@ void debugcmd_settings(void)
     }
     extern unsigned int lbFrameRateLimit;
     extern int lbScreenFilter, lbScreenVSync;
-    gw_log("  live: turns/s %u, vsync %d, filter %s, ntsc %s, renderer %s", lbFrameRateLimit, lbScreenVSync,
-           filter_name(lbScreenFilter), ntsc_name(lbScreenNtsc), lbScreenRendererName);
+    gw_log("  live: turns/s %u, vsync %d, filter %s, epx %d, ntsc %s, renderer %s", lbFrameRateLimit, lbScreenVSync,
+           filter_name(lbScreenFilter), lbScreenEpx, ntsc_name(lbScreenNtsc), lbScreenRendererName);
     const char *c = getenv("GWPORT_CONTROLS");
     gw_log("  => %s controls", c && !_stricmp(c, "modern") ? "MODERN (map: right click moves/orders, left on ground deselects)"
                                                        : "CLASSIC v1.1 (map: left selects / moves / orders on a target, right deselects)");

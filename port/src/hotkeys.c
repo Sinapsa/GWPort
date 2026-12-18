@@ -6,9 +6,11 @@
  * and F5..F10; GOALS "Keys clear of the cheat keys"):
  * By kind, a row each (v0.9.3; GOALS "group the numpad keys by kind"):
  *   picture (top row)
- *   Numpad 7      scaling filter: Sharp / EPX / CRT / CRT Pro / CRT Guest
+ *   Numpad 7      screen filter: Sharp / CRT / CRT Pro / CRT Guest
  *                 (lbScreenFilter, ER sscreen.cpp; the last three GPU only)
  *   Numpad 8      NTSC colour: off / simple / Guest (GPU only)
+ *   Numpad 9      EPX on / off (lbScreenEpx; since v0.9.56 apart from the
+ *                 filter, so it stays on under CRT and CRT Pro)
  *   speed (middle row, and + / - beside it)
  *   Numpad 4      game speed: Slow 30 / Normal 45 / Fast 60 turns per second
  *                 (the frame cap, lbFrameRateLimit: one turn per frame)
@@ -196,8 +198,11 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         return 1;
     case SDL_SCANCODE_KP_7:   /* the scaling filter */
         if (down && !repeat) {
-            lbScreenFilter = (lbScreenFilter + 1) % (LbScreenShaders() ? LB_SCREEN_FILTERS : 2);
-            show_notice("Filter: %s", filter_name(lbScreenFilter));
+            if (lbScreenFilter == 1) { lbScreenFilter = 0; lbScreenEpx = 1; }   /* the old Sharp + EPX */
+            lbScreenFilter = LbScreenShaders() ? (lbScreenFilter + 1) % LB_SCREEN_FILTERS : 0;
+            if (lbScreenFilter == 1) lbScreenFilter = 2;   /* EPX is Numpad 9 */
+            show_notice("Filter: %s%s", filter_name(lbScreenFilter),
+                        lbScreenEpx && lbScreenFilter < 4 ? " + EPX" : "");
         }
         return 1;
     case SDL_SCANCODE_KP_8:   /* the NTSC stage: off, simple, Guest (GPU renderer only) */
@@ -207,6 +212,14 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
                 show_notice("NTSC: %s", ntsc_name(lbScreenNtsc));
             } else
                 show_notice("NTSC needs Direct3D 12");
+        }
+        return 1;
+    case SDL_SCANCODE_KP_9:   /* EPX on its own */
+        if (down && !repeat) {
+            if (lbScreenFilter == 1) { lbScreenFilter = 0; lbScreenEpx = 1; }
+            lbScreenEpx = !lbScreenEpx;
+            show_notice(lbScreenFilter == 4 && lbScreenEpx ? "EPX: on (not under CRT Guest)" : "EPX: %s",
+                        lbScreenEpx ? "on" : "off");
         }
         return 1;
     case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
@@ -324,6 +337,9 @@ void hotkeys_install(void)
     e = getenv("GWPORT_FILTER");   /* sharp | epx | crt | crtpro | ntsc */
     for (int i = 0; e && i < LB_SCREEN_FILTERS; i++)
         if (!_stricmp(e, filter_key(i))) lbScreenFilter = i;
+    if (lbScreenFilter == 1) { lbScreenFilter = 0; lbScreenEpx = 1; }   /* filter=epx: Sharp + EPX */
+    e = getenv("GWPORT_EPX");   /* 1 = EPX on */
+    if (e && *e) lbScreenEpx = *e == '1';
     e = getenv("GWPORT_NTSC");   /* off | simple | guest */
     for (int i = 0; e && i < LB_SCREEN_NTSC; i++)
         if (!_stricmp(e, ntsc_key(i))) lbScreenNtsc = i;

@@ -286,6 +286,9 @@ extern TbScreenView lbScreenView;
  * (Scale2x first, when the output is at least 2x), 2 CRT, 3 CRT Pro, 4 CRT
  * Guest (pixel shaders on the GPU renderer; without it they show as Sharp). */
 extern int lbScreenFilter;
+/** Port addition: 1 = EPX under any filter that is drawn at the output's
+ * size (Sharp, CRT, CRT Pro); Numpad 9 */
+extern int lbScreenEpx;
 /** Port addition: the NTSC stage under the filter: 0 off, 1 simple, 2 Guest
  * (the NTSC passes of crt-guest-advanced-ntsc); GPU renderer only */
 extern int lbScreenNtsc;

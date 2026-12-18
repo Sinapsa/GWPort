@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.55, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.56, 2026-12-18)
+- EPX is its own switch (Numpad 9, launcher Options > EPX) instead of a filter, so it stays on under the CRT and CRT Pro filters. Numpad 7 goes Sharp, CRT, CRT Pro, CRT Guest; a saved EPX filter comes back as Sharp with EPX on.
 - The launcher's Changes page shows a short summary of each version, its changes grouped and in plain words; this full list stays in CHANGELOG.txt.
 - New order lines: a thin line in your player's colour that follows the ground, with light glints running towards the target and a small diamond at each waypoint (was the power-link sparkle).
 - The ghosts of a specialist's queued buildings also show when the pointer is on him (or he is in the selected group), and stay under the side panel.

@@ -96,7 +96,8 @@ void launcher_load(GwSettings *s)
     s->vsync = 1;
     s->scroll = SCROLL_MEDIUM;
     s->fullscreen = 1;
-    s->filter = 1;   /* EPX */
+    s->filter = 0;   /* Sharp */
+    s->epx = 1;      /* with EPX */
     s->panel = 1;    /* fitted to the height */
     s->controls = 1;
     s->wasd = 1;
@@ -145,7 +146,11 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "plant_balance")) s->plants = atoi(v) != 0;
         else if (!_stricmp(k, "pathfinding")) s->pathfind = pick(v, pathfind_ini, 2, s->pathfind);
         else if (!_stricmp(k, "group_queue")) s->group_wait = pick(v, group_queue_ini, 2, s->group_wait);
-        else if (!_stricmp(k, "filter")) s->filter = pick(v, filter_ini, 5, s->filter);
+        else if (!_stricmp(k, "filter")) {
+            s->filter = pick(v, filter_ini, 5, s->filter);
+            if (s->filter == 1) { s->filter = 0; s->epx = 1; }   /* before v0.9.56 EPX was a filter */
+        }
+        else if (!_stricmp(k, "epx")) s->epx = atoi(v) != 0;
         else if (!_stricmp(k, "ntsc")) s->ntsc = pick(v, ntsc_ini, 3, s->ntsc);
         else if (!_stricmp(k, "panel")) s->panel = pick(v, panel_ini, 2, s->panel);
         else if (!_stricmp(k, "controls")) s->controls = pick(v, controls_ini, 2, s->controls);
@@ -190,8 +195,10 @@ static int save_settings(const GwSettings *s)
                "scroll_speed = %s\n"
                "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
                "smooth_scroll = %d\n"
-               "; screen filter: sharp, epx, crt, crtpro, guest (Numpad 7 changes it while playing)\n"
+               "; screen filter: sharp, crt, crtpro, guest (Numpad 7 changes it while playing)\n"
                "filter = %s\n"
+               "; 1 = EPX smoothing under sharp, crt or crtpro (Numpad 9 changes it while playing)\n"
+               "epx = %d\n"
                "; NTSC colour under the filter: off, simple, guest (Numpad 8 changes it while playing)\n"
                "ntsc = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
@@ -217,7 +224,7 @@ static int save_settings(const GwSettings *s)
                "; 1 = the launcher's stars drift and twinkle\n"
                "launcher_stars = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
-            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], ntsc_ini[s->ntsc], panel_ini[s->panel],
+            s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], s->epx, ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants, pathfind_ini[s->pathfind], group_queue_ini[s->group_wait], s->net_address, s->net_port, s->net_internet ? "internet" : "local",
             s->start_level, s->start_brief, s->stars);
     fclose(f);
@@ -257,6 +264,7 @@ void launcher_apply(const GwSettings *s)
     put_env("GWPORT_WATER_FX", layers ? "" : "0");
     put_env("GWPORT_VSYNC", s->vsync ? "" : "0");
     put_env("GWPORT_FILTER", filter_ini[s->filter]);
+    put_env("GWPORT_EPX", s->epx ? "1" : "0");
     put_env("GWPORT_NTSC", ntsc_ini[s->ntsc]);
     put_env("GWPORT_PANEL", s->panel ? "fit" : "");
     put_env("GWPORT_PRESENT_FPS", s->smooth ? "" : "0");
@@ -982,15 +990,19 @@ static void draw_options(void)
     c = opt_row(L"VSync", L"On: each picture waits for the display's refresh, so a scrolling map does not tear. "
                 L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);
     if (c >= 0) { s->vsync = c; changed(); }
-    static const wchar_t *const filters[5] = {L"Sharp", L"EPX", L"CRT", L"CRT Pro", L"CRT Guest"};
-    c = opt_row(L"Filter", L"How the picture is shown. Sharp: square pixels with softened seams. EPX: rounds off "
-                L"the stair steps of diagonal edges (when the picture is shown at least twice its size). "
+    static const wchar_t *const filters[4] = {L"Sharp", L"CRT", L"CRT Pro", L"CRT Guest"};
+    c = opt_row(L"Filter", L"How the picture is shown. Sharp: square pixels with softened seams. "
                 L"CRT: scanlines and a colour stripe. CRT Pro: a fuller picture tube: glowing scanlines that "
                 L"widen on bright colours, an aperture grille and a soft glow. CRT Guest: guest(r)'s "
                 L"crt-guest-advanced, the shader under the CyberLab presets (beam, mask, glow, bloom). "
                 L"The last three run on the graphics card (Direct3D 12) and are greyed out without one. "
-                L"Numpad 7 changes it while playing.", filters, 5, s->filter, shaders_ok() ? 0 : 0x1c);
-    if (c >= 0) { s->filter = c; changed(); }
+                L"Numpad 7 changes it while playing.", filters, 4, s->filter ? s->filter - 1 : 0, shaders_ok() ? 0 : 0xe);
+    if (c >= 0) { s->filter = c ? c + 1 : 0; changed(); }
+    static const wchar_t *const epxs[2] = {L"Off", L"On"};
+    c = opt_row(L"EPX", L"Rounds off the stair steps of diagonal edges, when the picture is shown at least twice "
+                L"its size. Works under Sharp, CRT and CRT Pro (not CRT Guest or NTSC, which work at the "
+                L"game's own size). Numpad 9 switches it while playing.", epxs, 2, s->epx, 0);
+    if (c >= 0) { s->epx = c; changed(); }
     static const wchar_t *const ntscs[3] = {L"Off", L"Simple", L"Guest"};
     c = opt_row(L"NTSC", L"The colour of a composite TV signal, under any filter: colours bleed past edges, fine "
                 L"detail shows rainbow fringes. Simple: a light version of it. Guest: the NTSC passes of "
@@ -1103,7 +1115,7 @@ static void draw_help(void)
     rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
-        {L"Numpad 7 / 8", L"filter / NTSC colour (picture)"},
+        {L"Numpad 7 / 8 / 9", L"filter / NTSC colour / EPX (picture)"},
         {L"Numpad 4", L"game speed: slow, normal, fast"},
         {L"Numpad 5 (hold)", L"turbo: up to 4 times the game speed"},
         {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},

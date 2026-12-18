@@ -54,6 +54,7 @@ extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);
 extern unsigned int lbScreenTweenRate;
 extern int lbScreenFilter;   /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 CRT Guest */
+extern int lbScreenEpx;      /* 1: EPX under Sharp, CRT or CRT Pro (Numpad 9) */
 extern int lbScreenNtsc;     /* 0 off, 1 simple, 2 Guest (under any filter) */
 #define LB_SCREEN_FILTERS 5
 extern char lbScreenRendererName[64];

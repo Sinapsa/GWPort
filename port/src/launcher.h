@@ -26,7 +26,8 @@ typedef struct {
     int group_wait;   /* 1: a group's queued step leaves together (GWPORT_GROUP_QUEUE=wait), 0: each member alone (stagger) */
     int pathfind;     /* 1: A* routes (ER bio/src/pathfind.cpp), 0: v1.1 movement (GWPORT_PATHFIND=v11) */
     int smooth;       /* in-between pictures and the glide while scrolling (0: GWPORT_PRESENT_FPS=0, GWPORT_GLIDE=0) */
-    int filter;       /* 0 sharp, 1 EPX, 2 CRT, 3 CRT Pro, 4 CRT Guest (lbScreenFilter; Numpad 7 while playing) */
+    int filter;       /* 0 sharp, (1 old EPX: read as sharp + epx), 2 CRT, 3 CRT Pro, 4 CRT Guest (lbScreenFilter; Numpad 7 while playing) */
+    int epx;          /* 1: EPX smoothing (lbScreenEpx; Numpad 9 while playing), under Sharp, CRT, CRT Pro */
     int ntsc;         /* 0 off, 1 simple, 2 Guest (lbScreenNtsc; Numpad 8 while playing) */
     int panel;        /* 0 original size, 1 fitted to the height (GWPORT_PANEL=fit, Modern wide) */
     int wasd;         /* W A S D scroll the map (GWPORT_WASD=1, hotkeys.c) */
