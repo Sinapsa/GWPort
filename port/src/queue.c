@@ -33,6 +33,7 @@
  * font it came out purple. */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "er.h"
@@ -725,9 +726,17 @@ static void merge_group(uint8_t *rec, uint16_t step, uint32_t turn)
  * GROUP_WAIT turns after the first was (one stuck member does not hold the
  * rest for ever); orders not from a group always */
 static struct { uint16_t step; uint32_t since; } step_wait[32];
+/* GWPORT_GROUP_QUEUE=stagger (the launcher's Group queue): no waiting, each
+ * member goes on when it is free (members free in the same turn still go together) */
+static int group_stagger(void)
+{
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("GWPORT_GROUP_QUEUE"); v = e && !_stricmp(e, "stagger"); }
+    return v;
+}
 static int step_due(uint16_t step, uint32_t turn)
 {
-    if (!step) return 1;
+    if (!step || group_stagger()) return 1;
     int all = 1;
     for (int i = 0; i < NSPECS && all; i++)
         if (sq[i].n && step_of(sq[i].pk[0]) == step && !spec_ready(i, turn)) all = 0;
