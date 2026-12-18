@@ -157,8 +157,14 @@ static int cq_slot(int cre, int make)
  *   0xffd8, a click on the picked row: picked again instead of unpicked;
  *   0x68ef4, the pointer's thing: with Shift v1.1 takes only things of
  *   players you are not allied with (to pick one for the alliance key), so
- *   Shift + click on a plant (player 4) or your own thing was a move. */
+ *   Shift + click on a plant (player 4) or your own thing was a move;
+ *   skipped while a thing of yours or a box group is selected (orders on
+ *   things, the queue lines of the hovered unit). */
 #define SELECTED_THING 0x17434
+#define GROUP_SELECT    0x85bb6   /* +4 s16 x 300 creature indices */
+#define GROUP_COUNT     0x85e1a   /* u16: creatures in the box group */
+#define GROUP_SPEC_BITS 0x85e23   /* u8: bit i = Player +4 + i */
+#define MD_HOVER        0x6cd88   /* MapDisplay +0x18: the thing under the pointer */
 #define CUR_IFC        0x157e8
 #define IFC_LEVEL      0x85e9a
 #define SPEC_BUSY      0x1743c   /* the selected specialist has a job */
@@ -169,6 +175,15 @@ static int own_spec_selected(void)
 {
     const uint8_t *t = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
     return t && t[6] == 3 && t[24] == D8(LOCAL_PLAYER);
+}
+
+/* a specialist or creature of yours selected, or a box group (the game
+ * makes one only of your things) */
+static int own_selection(void)
+{
+    const uint8_t *t = (const uint8_t *)(uintptr_t)D32(SELECTED_THING);
+    if (!t) return D16(GROUP_COUNT) || D8(GROUP_SPEC_BITS);
+    return (t[6] == 3 || t[6] == 1) && t[24] == D8(LOCAL_PLAYER);
 }
 
 int queue_shift_override(void);
@@ -208,7 +223,7 @@ uint32_t qj_ghost_a, qj_ghost_b;
 int qj_ghost_c(uint32_t eax);
 int qj_ghost_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
 int qj_hover_c(uint32_t eax);
-int qj_hover_c(uint32_t eax) { (void)eax; return shift_held() && !own_spec_selected(); }
+int qj_hover_c(uint32_t eax) { (void)eax; return shift_held() && !own_selection(); }
 int qj_footprint_c(uint32_t eax);
 int qj_footprint_c(uint32_t eax) { (void)eax; return D8(SPEC_BUSY) && !queue_shift_override(); }
 int qj_engineer_c(uint32_t pls);
@@ -640,10 +655,6 @@ uint32_t queue_spec_draw(uint32_t a, uint32_t d, uint32_t b, uint32_t c)
  * group's members) and of the one under the pointer: from it to its current place and each queued place;
  * the selected specialist's on to the pointer while a building is armed.
  * Also ends the current places that are done. */
-#define GROUP_SELECT    0x85bb6   /* +4 s16 x 300 creature indices */
-#define GROUP_COUNT     0x85e1a   /* u16: creatures in the box group */
-#define GROUP_SPEC_BITS 0x85e23   /* u8: bit i = Player +4 + i */
-#define MD_HOVER        0x6cd88   /* MapDisplay +0x18: the thing under the pointer */
 static int cre_index(uint32_t t)
 {
     if (t < g_data_base + CRE_TABLE || t >= g_data_base + CRE_TABLE + NCRES * CRE_SIZE) return -1;

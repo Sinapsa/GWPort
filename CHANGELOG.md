@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.50, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.51, 2026-12-18)
+- Holding Shift with a creature or a box group selected no longer stops the pointer from picking your own things: the unit under it shows its order line, and Shift + click on a thing queues an order on it.
 - With Shift held, the order lines show for every selected unit, creatures and box groups too, and for the unit under the pointer; they stay under the side panel.
 - Launcher Options > Group queue: Group wait (a group's queued steps leave together) or Stagger (each member goes on as soon as it is free).
 - A group's queued orders wait for the group: each next order goes out to all members together once they have arrived (up to 2 seconds for the last ones; stragglers follow on their own).
