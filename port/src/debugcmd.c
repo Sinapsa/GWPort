@@ -208,9 +208,11 @@ static void dump_one(int kind, int i, uint8_t *p)
             s ? (int8_t)s[26] : 0, s ? (int8_t)s[25] : 0, s ? (int8_t)s[27] : 0, s ? (int8_t)s[24] : 0,
             s ? (int8_t)s[23] : 0);
     } else if (kind == T_CRE) {
-        out("creature %d: player %d species %d at %.2f,%.2f state %d mode %d health %d/%d energy %d/%d life %d",
+        out("creature %d: player %d species %d at %.2f,%.2f state %d mode %d health %d/%d energy %d/%d life %d"
+            " flags 0x%04x cua %d turf %.2f,%.2f",
             i, p[24], p[122], x, y, p[94], p[95], *(int16_t *)(p + 106), *(int16_t *)(p + 100),
-            *(int16_t *)(p + 104), *(int16_t *)(p + 98), *(int16_t *)(p + 102));
+            *(int16_t *)(p + 104), *(int16_t *)(p + 98), *(int16_t *)(p + 102), *(uint16_t *)(p + 96), p[120],
+            *(int16_t *)(p + 114) / 256.0, *(int16_t *)(p + 116) / 256.0);
     } else if (kind == T_PLANT) {
         out("plant %d: player %d species %d at %.2f,%.2f health %d age %d wood %d%s", i, p[24], p[43], x, y,
             *(int16_t *)(p + 44), p[47], p[48], p[0x2e] & 0x88 ? " (falling)" : "");
@@ -322,6 +324,7 @@ static int rel_button = -1, rel_key = -1, rel_hotkey = -1;
  * drawn a frame and knows the thing under the pointer (the modern controls
  * decide by it: with none a left press is a click on the ground) */
 static int press_button = -1;
+static int press_kind = -1, press_idx;   /* `click KIND I`: aimed again at the press (it may walk) */
 static void cmd_team(int launch);
 static void start_begin(int level, int brief);
 static DWORD press_at;
@@ -801,6 +804,7 @@ static void run(char *line)
         else if (n >= 3) { x = atof(a[1]); y = atof(a[2]); r = n > 3 && a[3][0] == 'r'; }
         else { out("click X Y [r] | click KIND I [r]"); return; }
         cmd_click(x, y, r);
+        if (k >= 0 && n >= 3) { press_kind = k; press_idx = atoi(a[2]); }
     } else if (!_stricmp(a[0], "queue")) {
         void queue_show(void (*out)(const char *fmt, ...));
         queue_show(out);
@@ -1506,6 +1510,11 @@ void debugcmd_poll(void)
         if (e && *e == '0' && ai_set(0)) gw_log("ai: computer players off (GWPORT_AI=0)");
     }
     if (press_button >= 0 && (int32_t)(now - press_at) >= 0) {
+        double px, py;
+        long cx, cy;
+        if (press_kind >= 0 && thing_xy(press_kind, press_idx, &px, &py) && screen_of(px, py, &cx, &cy))
+            LbInputMouseMove(cx, cy);
+        press_kind = -1;
         LbInputMouseButton(press_button, 1);
         rel_button = press_button;
         rel_at = now + 150;

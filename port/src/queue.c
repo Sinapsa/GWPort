@@ -57,14 +57,20 @@
 #define LAB_SPECIES   0x6ae     /* Player +: the species list the gene pad shows */
 
 #define SQ_MAX     16
+#define PK         13           /* a queued packet: the 11 bytes, + a creature for 0x12 */
+#define CRE_TABLE  0x52f86
+#define CRE_SIZE   124
+#define NCRES      300
+#define CQ_MAX     64
+#define GROUP_LIST 0x157fc      /* s16 *: the creatures of the group packet 0x12 being sent */
 #define IDLE_TURNS 3
 #define LAB_MAX    5            /* creatures a building: the one made + 4 */
 
 static struct {
-    uint8_t pk[SQ_MAX][11];
+    uint8_t pk[SQ_MAX][PK];
     int n, idle;
     uint32_t sent;
-    uint8_t cur[11];            /* the build released last: its ghost stays */
+    uint8_t cur[PK];            /* the build released last: its ghost stays */
     int cur_on;                 /* until he starts it or gets another order */
 } sq[NSPECS];
 
@@ -74,6 +80,14 @@ static struct {
     int n;
     uint32_t sent;
 } lq[16];
+
+/* creatures' queues (one per creature with orders waiting) */
+static struct {
+    int16_t cre;
+    uint8_t pk[SQ_MAX][PK];
+    int n, idle;
+    uint32_t sent;
+} cq[CQ_MAX];
 
 static int shift_held(void) { return D8(KEY_LSHIFT) || D8(KEY_RSHIFT); }
 
@@ -99,6 +113,31 @@ static int packet_spec(const uint8_t *p)
 }
 
 static int16_t pw(const uint8_t *p, int i) { int16_t v; memcpy(&v, p + 2 * i, 2); return v; }
+
+static uint8_t *cre_at(int i) { return (uint8_t *)DPTR(CRE_TABLE + (uint32_t)i * CRE_SIZE); }
+
+/* yours and alive (state 24.. dying, bones) */
+static int my_cre(int i)
+{
+    if (i < 0 || i >= NCRES) return 0;
+    const uint8_t *c = cre_at(i);
+    return c[6] == 1 && c[24] == D8(LOCAL_PLAYER) && c[94] < 24;
+}
+
+/* walking to an order: flags (+0x60) bit 0x8000, set by the order
+ * (0x3a470: +0x61 |= 0x80), cleared where it arrives */
+static int cre_busy(int i) { return (*(const uint16_t *)(cre_at(i) + 0x60) & 0x8000) != 0; }
+
+static int cq_slot(int cre, int make)
+{
+    int fr = -1;
+    for (int k = 0; k < CQ_MAX; k++) {
+        if (cq[k].n && cq[k].cre == cre) return k;
+        if (!cq[k].n && fr < 0) fr = k;
+    }
+    if (make && fr >= 0) { cq[fr].cre = (int16_t)cre; cq[fr].idle = 0; }
+    return make ? fr : -1;
+}
 
 /* --- Shift + click on a busy specialist ---
  * v1.1 lets a busy specialist take no new order from the panel or the map,
@@ -187,9 +226,111 @@ static void set_current(int i, const uint8_t *p)
     sq[i].cur_on = order_place(p) != 0;
 }
 
+/* a creature's order now or into its queue (Shift, and it is busy or has
+ * some waiting); 1 = queued */
+static uint32_t cre_sent[NCRES];
+static int cre_take(int c, const uint8_t *p, int shift)
+{
+    uint32_t turn = D32(GAME_TURN);
+    int k = cq_slot(c, 0);
+    if (!shift) {
+        if (k >= 0) { gw_log("queue: creature %d: order 0x%02x without Shift, %d queued dropped", c, p[10], cq[k].n); cq[k].n = 0; }
+        cre_sent[c] = turn;
+        return 0;
+    }
+    if (k < 0 && !cre_busy(c) && turn - cre_sent[c] >= IDLE_TURNS) { cre_sent[c] = turn; return 0; }
+    if (k < 0) k = cq_slot(c, 1);
+    if (k < 0 || cq[k].n >= SQ_MAX) return 1;
+    if (!cq[k].n) cq[k].sent = cre_sent[c];
+    memcpy(cq[k].pk[cq[k].n++], p, PK);
+    gw_log("queue: creature %d: order 0x%02x (%d %d %d %d) queued, %d waiting", c, p[10],
+           pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), cq[k].n);
+    return 1;
+}
+
+static int spec_idle(int i)
+{
+    return !sq[i].n && spec_at(i)[0x55] == 1 && D32(GAME_TURN) - sq[i].sent >= IDLE_TURNS;
+}
+
+/* the group order 0x12 (pPA GROUP 0x67090; w0 0 = to a place, 1 = on a
+ * thing; w3 the creatures, listed at *0x157fc; the specialists' bits in +8
+ * (place) or +9 (thing), bit i = Player +4 + i). With Shift and a member
+ * busy (or with orders waiting) it is split: each member gets the same
+ * packet for itself alone (a specialist: its bit only, no creatures; a
+ * creature: no bits, itself as the list) in its own queue. */
+static int group_take(const uint8_t *p)
+{
+    int sub = pw(p, 0), cnt = pw(p, 3);
+    if ((sub != 0 && sub != 1) || cnt < 0 || cnt > NCRES) return 0;
+    int mb = sub ? 9 : 8;
+    const uint8_t *pl = (const uint8_t *)DPTR(PLAYERS + (uint32_t)D8(LOCAL_PLAYER) * PLAYER_SIZE);
+    const int16_t *list = (const int16_t *)(uintptr_t)D32(GROUP_LIST);
+    if (!list) cnt = 0;
+    int shift = shift_held(), busy = 0;
+    for (int b = 0; b < 5; b++) {
+        if (!(p[mb] & (1 << b))) continue;
+        int si = (int8_t)pl[4 + b];
+        if (!my_spec(si)) continue;
+        if (!shift) {
+            if (sq[si].n) gw_log("queue: spec %d: group order without Shift, %d queued dropped", si, sq[si].n);
+            sq[si].n = 0; sq[si].cur_on = 0; sq[si].sent = D32(GAME_TURN);
+        } else if (!spec_idle(si)) busy = 1;
+    }
+    for (int j = 0; j < cnt; j++) {
+        int c = list[j];
+        if (!my_cre(c)) continue;
+        if (!shift) cre_take(c, p, 0);
+        else if (cq_slot(c, 0) >= 0 || cre_busy(c) || D32(GAME_TURN) - cre_sent[c] < IDLE_TURNS) busy = 1;
+    }
+    if (!shift) return 0;
+    uint32_t turn = D32(GAME_TURN);
+    if (!busy) {                    /* all free: the order as it is */
+        for (int b = 0; b < 5; b++) if (p[mb] & (1 << b) && my_spec((int8_t)pl[4 + b])) sq[(int8_t)pl[4 + b]].sent = turn;
+        for (int j = 0; j < cnt; j++) if (my_cre(list[j])) cre_sent[list[j]] = turn;
+        return 0;
+    }
+    uint8_t q[PK];
+    for (int b = 0; b < 5; b++) {
+        int si = (int8_t)pl[4 + b];
+        if (!(p[mb] & (1 << b)) || !my_spec(si) || sq[si].n >= SQ_MAX) continue;
+        memset(q, 0, PK);
+        memcpy(q, p, 11);
+        q[mb] = (uint8_t)(1 << b);
+        q[6] = q[7] = 0;
+        if (spec_idle(si)) { sq[si].sent = turn; sq[si].idle = 0; }
+        memcpy(sq[si].pk[sq[si].n++], q, PK);
+        gw_log("queue: spec %d: group order (%d) queued, %d waiting", si, sub, sq[si].n);
+    }
+    for (int j = 0; j < cnt; j++) {
+        int c = list[j];
+        if (!my_cre(c)) continue;
+        memset(q, 0, PK);
+        memcpy(q, p, 11);
+        q[mb] = 0;
+        q[6] = 1; q[7] = 0;
+        memcpy(q + 11, &list[j], 2);
+        int k = cq_slot(c, 1);
+        if (k < 0 || cq[k].n >= SQ_MAX) continue;
+        if (!cq[k].n) cq[k].sent = cre_sent[c];
+        memcpy(cq[k].pk[cq[k].n++], q, PK);
+    }
+    gw_log("queue: group order (%d, %d creatures, specialists 0x%02x) split into the members' queues", sub, cnt, p[mb]);
+    return 1;
+}
+
 int queue_take(const uint8_t *p);
 int queue_take(const uint8_t *p)
 {
+    if (p[10] == 0x12) return group_take(p);
+    if (p[10] == 0x17 || p[10] == 0x11) {   /* a creature's order on a thing (its pad, input.c
+                                                  group_orders) / to a place (0x11: w1 x, w2 y) */
+        int c = pw(p, 0);
+        if (!my_cre(c)) return 0;
+        uint8_t q[PK] = {0};
+        memcpy(q, p, 11);
+        return cre_take(c, q, shift_held());
+    }
     int i = packet_spec(p);
     if (!my_spec(i)) return 0;
     uint32_t turn = D32(GAME_TURN);
@@ -203,6 +344,7 @@ int queue_take(const uint8_t *p)
     int busy = sq[i].n || spec_at(i)[0x55] != 1 || turn - sq[i].sent < IDLE_TURNS;
     if (!busy) { sq[i].sent = turn; sq[i].idle = 0; set_current(i, p); return 0; }
     if (sq[i].n >= SQ_MAX) return 1;
+    memset(sq[i].pk[sq[i].n], 0, PK);
     memcpy(sq[i].pk[sq[i].n++], p, 11);
     gw_log("queue: spec %d: order 0x%02x (%d %d %d %d) queued, %d waiting", i, p[10],
            pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), sq[i].n);
@@ -402,6 +544,8 @@ static uint32_t order_place(const uint8_t *p)
     switch (p[10]) {
     case 0x03: return (uint16_t)pw(p, 0) | (uint32_t)(uint16_t)pw(p, 1) << 16;
     case 0x10: return (uint16_t)pw(p, 3) | (uint32_t)(uint16_t)pw(p, 4) << 16;
+    case 0x12: return pw(p, 0) ? 0 : (uint16_t)pw(p, 1) | (uint32_t)(uint16_t)pw(p, 2) << 16;
+    case 0x11: return (uint16_t)pw(p, 1) | (uint32_t)(uint16_t)pw(p, 2) << 16;
     }
     return 0;
 }
@@ -508,6 +652,18 @@ void queue_install(void)
 
 /* each turn, our turn record empty: the next queued order whose unit is
  * free goes in it (one a turn); 1 = one went */
+/* a queued packet into our turn record; a group packet's creature list is
+ * its one creature (static: the turn reads it after we return) */
+static int16_t rel_list[1];
+static void put_rec(uint8_t *rec, const uint8_t *q)
+{
+    memcpy(rec, q, 11);
+    if (rec[10] == 0x12) {
+        memcpy(rel_list, q + 11, 2);
+        D32(GROUP_LIST) = (uint32_t)(uintptr_t)rel_list;
+    }
+}
+
 int queue_release(uint8_t *rec);
 int queue_release(uint8_t *rec)
 {
@@ -520,14 +676,28 @@ int queue_release(uint8_t *rec)
         if (!my_spec(i) || s[0x55] == 4 || s[0x55] == 3) { sq[i].n = 0; continue; }
         sq[i].idle = s[0x55] == 1 ? sq[i].idle + 1 : 0;
         if (done || sq[i].idle < IDLE_TURNS || turn - sq[i].sent < IDLE_TURNS) continue;
-        memcpy(rec, sq[i].pk[0], 11);
-        memmove(sq[i].pk[0], sq[i].pk[1], (size_t)(sq[i].n - 1) * 11);
+        put_rec(rec, sq[i].pk[0]);
+        memmove(sq[i].pk[0], sq[i].pk[1], (size_t)(sq[i].n - 1) * PK);
         sq[i].n--;
         sq[i].sent = turn;
         sq[i].idle = 0;
         set_current(i, rec);
         done = 1;
         gw_log("queue: spec %d: next order 0x%02x sent, %d waiting", i, rec[10], sq[i].n);
+    }
+    for (int k = 0; k < CQ_MAX; k++) {
+        if (!cq[k].n) continue;
+        int c = cq[k].cre;
+        if (!my_cre(c)) { cq[k].n = 0; continue; }
+        cq[k].idle = cre_busy(c) ? 0 : cq[k].idle + 1;
+        if (done || cq[k].idle < IDLE_TURNS || turn - cq[k].sent < IDLE_TURNS) continue;
+        put_rec(rec, cq[k].pk[0]);
+        memmove(cq[k].pk[0], cq[k].pk[1], (size_t)(cq[k].n - 1) * PK);
+        cq[k].n--;
+        cq[k].sent = cre_sent[c] = turn;
+        cq[k].idle = 0;
+        done = 1;
+        gw_log("queue: creature %d: next order 0x%02x sent, %d waiting", c, rec[10], cq[k].n);
     }
     for (int i = 0; i < 16; i++) {
         if (!lq[i].n) continue;
@@ -557,6 +727,7 @@ void queue_reset(void)
 {
     for (int i = 0; i < NSPECS; i++) sq[i].n = sq[i].cur_on = 0;
     for (int i = 0; i < 16; i++) lq[i].n = 0;
+    for (int k = 0; k < CQ_MAX; k++) cq[k].n = 0;
 }
 
 /* debug `queue` */
@@ -570,6 +741,15 @@ void queue_show(void (*out)(const char *fmt, ...))
         out("queue: spec %d (mode %d): %d orders", i, spec_at(i)[0x55], sq[i].n);
         for (int k = 0; k < sq[i].n; k++) {
             const uint8_t *p = sq[i].pk[k];
+            out("queue:   0x%02x  %d %d %d %d  +8 %02x %02x", p[10], pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), p[8], p[9]);
+        }
+    }
+    for (int k = 0; k < CQ_MAX; k++) {
+        if (!cq[k].n) continue;
+        any = 1;
+        out("queue: creature %d (%s): %d orders", cq[k].cre, cre_busy(cq[k].cre) ? "on an order" : "free", cq[k].n);
+        for (int j = 0; j < cq[k].n; j++) {
+            const uint8_t *p = cq[k].pk[j];
             out("queue:   0x%02x  %d %d %d %d  +8 %02x %02x", p[10], pw(p, 0), pw(p, 1), pw(p, 2), pw(p, 3), p[8], p[9]);
         }
     }
