@@ -1,7 +1,8 @@
 /* CRT Pro (filter 3): a fuller CRT in the style of the CyberLab Mega Bezel
  * "Death To Pixels" presets, without the bezel and the curvature (the
  * pointer stays where it is drawn):
- * - light is worked out in linear light (gamma 2.4 in, 2.2 out);
+ * - light is worked out in linear light (gamma 2.4 in, 2.5 out, and a soft
+ *   shoulder on the brights: v0.9.57, the contrast of CRT Guest);
  * - each screen line is an electron beam: a Gaussian across the line whose
  *   width grows with the brightness (bright lines bloom into the dark gaps,
  *   dark ones stay thin), from the two nearest lines;
@@ -10,6 +11,8 @@
  * - an aperture grille (R G B stripes) at a third of its full strength;
  * - a soft vignette and rounded corners. */
 #include "common.hlsli"
+
+#define TONE_SHOULDER 0.15
 
 float3 lin(float3 c) { return pow(max(c, 0.0), 2.4); }
 
@@ -40,7 +43,7 @@ float4 main(PSInput input) : SV_Target
     float y1 = area.y + (row + 0.5) * lp, y2 = area.y + (other + 0.5) * lp;
     float3 c1 = beam_colour(p.x, y1, lp), c2 = beam_colour(p.x, y2, lp);
     float3 col = beam(abs(d), c1) + beam(1.0 - abs(d), c2);
-    col *= 1.45;   /* the beam's area: a line of a flat colour keeps its brightness */
+    col *= 1.38;   /* the beam's area: a line of a flat colour keeps its brightness */
 
     /* halation */
     float3 glow = 0;
@@ -64,5 +67,9 @@ float4 main(PSInput input) : SV_Target
     float corner = length(max(4.0 - e, 0.0));
     col *= saturate(4.0 - corner);
 
-    return float4(pow(saturate(col), 1.0 / 2.2), 1.0) * input.v_color;
+    /* the tone curve: darks lifted (2.5 out), the brights eased (user: less
+     * contrast, as CRT Guest) */
+    float3 o = pow(saturate(col), 1.0 / 2.5);
+    o *= 1.0 - TONE_SHOULDER * o * o;
+    return float4(o, 1.0) * input.v_color;
 }
