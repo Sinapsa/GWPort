@@ -1188,7 +1188,7 @@ static float wrap(HFONT f, float x, float y, float w, float lh, uint32_t c, cons
     return h;
 }
 
-/* the changelog (CHANGELOG.md, built in), scrolled with the mouse wheel */
+/* the short changelog (CHANGELOG_SHORT.md, built in), scrolled with the mouse wheel */
 static void draw_changes(void)
 {
     text(cv.f_head, 260, 24, C_TEXT, L"What's new", 0);

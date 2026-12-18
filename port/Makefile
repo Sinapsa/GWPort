@@ -66,7 +66,8 @@ $(GEN)/version.h: FORCE | $(GEN)
 
 FORCE:
 
-$(GEN)/changelog.h: ../CHANGELOG.md res/changelog2h.py | $(GEN)
+# the launcher shows the short changelog; the full one goes into the release
+$(GEN)/changelog.h: ../CHANGELOG_SHORT.md res/changelog2h.py | $(GEN)
 	$(PYTHON) -I res/changelog2h.py $< $@
 
 $(BUILD)/obj/launcher.o: $(GEN)/changelog.h

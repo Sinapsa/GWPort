@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.54, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.55, 2026-12-18)
+- The launcher's Changes page shows a short summary of each version, its changes grouped and in plain words; this full list stays in CHANGELOG.txt.
 - New order lines: a thin line in your player's colour that follows the ground, with light glints running towards the target and a small diamond at each waypoint (was the power-link sparkle).
 - The ghosts of a specialist's queued buildings also show when the pointer is on him (or he is in the selected group), and stay under the side panel.
 - Holding Shift no longer stops the pointer from picking your own things, with or without a selection: the unit under it shows its order line, and Shift + click on a thing queues an order on it.
