@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.46, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.47, 2026-12-18)
+- Queued orders follow on faster: a unit gets its next order one turn after it finishes (was three).
 - Shift + click queues orders for creatures and box groups too: a lone creature's moves and orders, and a group's (specialists, creatures or both), each member going on to its next order as it finishes its own.
 - Shift + right click on the map cancels the building or plant zone being placed (both control schemes; the specialist stays selected); the order line runs on to the pointer only while one is being placed.
 - The selected specialist's orders show as a sparkling line while Shift is held: from him to the place he is going, through each queued place in turn, on to the pointer. The building he walks to keeps its footprint; queued buildings' footprints no longer move when Shift is let go.

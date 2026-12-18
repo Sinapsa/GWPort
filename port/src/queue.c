@@ -63,7 +63,7 @@
 #define NCRES      300
 #define CQ_MAX     64
 #define GROUP_LIST 0x157fc      /* s16 *: the creatures of the group packet 0x12 being sent */
-#define IDLE_TURNS 3
+#define IDLE_TURNS 1            /* idle this many turns (and as long since the last order) before the next */
 #define LAB_MAX    5            /* creatures a building: the one made + 4 */
 
 static struct {
