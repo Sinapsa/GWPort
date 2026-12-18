@@ -602,7 +602,7 @@ static void lines_off(void)
 static int rope_project(uint32_t xy, int *x, int *y)
 {
     int32_t sx = 0, sy = 0;
-    GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, xy & 0xffff, (xy >> 16) & 0xffff);
+    GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, xy & 0x7fff, (xy >> 16) & 0x7fff);
     *x = sx + rope_left;
     *y = sy;
     return *x > -2000 && *x < 4000 && *y > -2000 && *y < 4000;
@@ -633,13 +633,18 @@ static void rope_line(uint32_t from, uint32_t to)
 {
     static int px[ROPE_PTS], py[ROPE_PTS];
     if (!rope_ws || !from || !to || from == to) return;
-    int32_t ax = (int16_t)(from & 0xffff), ay = (int16_t)(from >> 16);
-    int32_t bx = (int16_t)(to & 0xffff), by = (int16_t)(to >> 16);
-    int32_t dx = bx - ax, dy = by - ay;
+    /* the map wraps every 128 tiles (32768 units), and orders past its edge
+     * carry x or y above 32767 (user: lines broken near the edge): the
+     * short way round, each point back on the map */
+    int32_t ax = (int32_t)(from & 0x7fff), ay = (int32_t)((from >> 16) & 0x7fff);
+    int32_t bx = (int32_t)(to & 0x7fff), by = (int32_t)((to >> 16) & 0x7fff);
+    int32_t dx = ((bx - ax) & 0x7fff), dy = ((by - ay) & 0x7fff);
+    if (dx >= 0x4000) dx -= 0x8000;
+    if (dy >= 0x4000) dy -= 0x8000;
     int n = (int)(sqrtf((float)dx * dx + (float)dy * dy) / 32.0f) + 1;   /* 32 = 1/8 tile */
     if (n >= ROPE_PTS) n = ROPE_PTS - 1;
     for (int k = 0; k <= n; k++) {
-        uint32_t xy = (uint32_t)(uint16_t)(ax + dx * k / n) | (uint32_t)(uint16_t)(ay + dy * k / n) << 16;
+        uint32_t xy = (uint32_t)((ax + dx * k / n) & 0x7fff) | (uint32_t)((ay + dy * k / n) & 0x7fff) << 16;
         if (!rope_project(xy, &px[k], &py[k])) return;
     }
     for (int pass = 0; pass < 2; pass++) {
@@ -790,7 +795,7 @@ static void blueprints(void)
         uint32_t frames = *(const uint32_t *)(uintptr_t)(tbl + 10);   /* anim 1: the first stage, built */
         if (!frames) continue;
         int32_t sx = 0, sy = 0;
-        GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, bp_pos[k] & 0xffff, bp_pos[k] >> 16);
+        GAME_CALL(PROJECT, (uint32_t)(uintptr_t)&sx, (uint32_t)(uintptr_t)&sy, bp_pos[k] & 0x7fff, (bp_pos[k] >> 16) & 0x7fff);
         if (sx < -400 || sx > pitch + 400 || sy < -400 || sy > h + 400) continue;
         GAME_CALL(SPRITE_DRAW, (uint32_t)sx, (uint32_t)sy, frames, remap);
     }
