@@ -923,7 +923,14 @@ static void LbScreenPresent1(void)
     bool out_fx = (filt == 2 || filt == 3) && fx_ready(filt - 2);
     bool lowres = gpu_dev && (ntsc || filt == 4) && lines >= 1;
     if (lowres) {
-        int w2 = (int)SDL_roundf(area.w * lines / area.h), h2 = (int)SDL_roundf(lines);
+        /* a zoomed-in map (more than one line per map row) would be
+         * stretched into `lines` and then softened again by the filter
+         * (user: CRT Guest blurry above 1x): the picture gets as many
+         * more lines as the zoom, up to one line per two output pixels
+         * (v0.9.59) */
+        float low = lines, zk = crop.h > 0 ? lines / crop.h : 1.0f;
+        if (zk > 1.01f) low = SDL_max(lines, SDL_min(lines * zk, area.h / 2));
+        int w2 = (int)SDL_roundf(area.w * low / area.h), h2 = (int)SDL_roundf(low);
         if (ensure_target(&orig_tex, &orig_w, &orig_h, w2, h2) && SDL_SetRenderTarget(lbSdlRenderer, orig_tex))
             area = (SDL_FRect){ 0, 0, (float)w2, (float)h2 };
         else

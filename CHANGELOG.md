@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.58, 2026-12-18)
+## v0.9 - Release (v0.9.0 - v0.9.59, 2026-12-18)
+- CRT Guest no longer strobes (in the menus, films, briefing and Classic views), and with CRT Guest or NTSC a zoomed-in map stays sharp: the filter works at more lines the further you zoom in.
 - The mouse pointer goes through the screen filters with the picture (CRT, CRT Pro, CRT Guest, NTSC): scanlines and colour fringes on it too.
 - CRT Pro has less contrast, close to CRT Guest's: dark parts are lighter and the brightest a little softer.
 - EPX is its own switch (Numpad 9, launcher Options > EPX) instead of a filter, so it stays on under the CRT and CRT Pro filters. Numpad 7 goes Sharp, CRT, CRT Pro, CRT Guest; a saved EPX filter comes back as Sharp with EPX on.

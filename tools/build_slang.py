@@ -50,6 +50,12 @@ CHAINS = {
     "ntsc": "gw/gw-ntsc.slangp",
 }
 
+# the port's own parameter values, over the presets' (v0.9.59). interm 0:
+# no interlacing. crt-guest takes a picture of 375 lines or more (inter) as
+# interlaced and shows its odd and even lines in turn, frame by frame: the
+# game's 480 and 540 lines strobed (user: menus, films, briefing, Classic).
+PORT_PARAMS = {"interm": 0.0}
+
 BUILTIN = {"SourceSize", "OriginalSize", "OutputSize", "FinalViewportSize", "FrameCount", "FrameDirection"}
 MAX_TEX = 10
 
@@ -234,6 +240,7 @@ def main():
     dxc = find_dxc()
     for chain, preset in CHAINS.items():
         passes, overrides = read_preset(os.path.join(SLANG, preset))
+        overrides.update(PORT_PARAMS)
         log = []
         out = [f"/* {preset} converted by tools/build_slang.py; do not edit.",
                " * The shaders are GPL-2.0-or-later (guest(r) and others; see shaders/slang/README.md). */"]
