@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.65, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.66, 2026-12-20)
 - The first start writes gwport.ini with the defaults, so there is one to look at and edit. New defaults: the intro films skipped, Group queue Stagger; pathfinding stays A*.
 - Fixed: order lines near the map's edge (where it wraps round) broke into stray pieces; they now go the short way round.
 - Queued buildings show as blueprints: the building itself in see-through blue on its footprint, until the engineer starts it.
