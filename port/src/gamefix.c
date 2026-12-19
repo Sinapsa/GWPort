@@ -405,7 +405,7 @@ void gamefix_install(void)
     static const uint8_t tu[] = {0x53, 0x51, 0x52, 0x83, 0xec, 0x04};   /* push ebx, ecx, edx; sub $4, esp */
     orig_topo_update = hook_wrap(0x53b60, wct_gamefix_topo_update, sizeof tu, tu, sizeof tu);
 
-    /* the level byte (player +0x6e7) past the campaign's 25 levels: no
+    /* the level byte (player +0x6e7) past the campaign's 24 levels: no
      * LEVELS\hdrco header ("Planet Invalid"), no data\levscr06, wrong
      * terrain. The cheat raised it without a limit. */
     extern char gf_levup_thunk[], gf_levdown_thunk[], gf_techup_thunk[];

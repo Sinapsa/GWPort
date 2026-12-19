@@ -2,7 +2,7 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.66, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.67, 2026-12-20)
 - The first start writes gwport.ini with the defaults, so there is one to look at and edit. New defaults: the intro films skipped, Group queue Stagger; pathfinding stays A*.
 - Fixed: order lines near the map's edge (where it wraps round) broke into stray pieces; they now go the short way round.
 - Queued buildings show as blueprints: the building itself in see-through blue on its footprint, until the engineer starts it.
@@ -30,7 +30,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Gene buildings queue up to 5 creatures: Shift + Space or Shift + click on the make button adds one, Space or a click takes one off (with none queued: v1.1's make / cancel). The next one starts when the building is free and the GOOP is there; the count shows in yellow in the creature window's corner.
 - A\* pathfinding: creatures and specialists of every player plan a route around water, walls and buildings instead of feeling their way round them, so they no longer get stuck behind a lake or in a bay. Options > Gameplay > Pathfinding switches back to the original; in a network game the host's setting counts.
 - The plant help (help mode, a click on a plant) shows how it spreads: how often it seeds, how far, its lifespan.
-- Launcher: Play from level starts a new game at any of the 25 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.
+- Launcher: Play from level starts a new game at any of the 24 levels, from its briefing screen or (Skip briefing) straight on the planet. The movie choice moved to Options.
 - Launcher: type the level into Play from level's box; the stars behind the launcher drift down-left at 20 degrees and twinkle, the brightest with Hubble's four spikes (Options > Launcher > Animated stars); the Play page lost its settings chips and the Shift hint.
 - Launcher: titles, labels and buttons in the Audiowide font (SIL Open Font License, OFL-Audiowide.txt next to gwport.exe), close to the briefing screen's lettering.
 - Shields: the sound of something passing through is half as loud and shorter, the zap of an enemy bouncing off is half as loud, and a plant dragged by a creature passes a shield instead of bouncing off it again and again.
@@ -131,7 +131,7 @@ Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest firs
 - Fixed: the water effects could cost a frame at 0.5x zoom. A new animation step is now drawn over two pictures (every second row each), and unchanged parts of the last picture are reused in small pieces.
 - Fixed: the game speed changed the scroll speed (Slow scrolled at half the speed of Fast). Each scroll speed is now the same at every game speed and under the turbo key.
 - Fixed: the building shortcuts picked the wrong buildings (v0.8.74 read the list as building types; it holds building families).
-- Fixed: the cheat mode's S raised the level past the campaign's 25 (mission screen and in a level). The game then showed "Planet Invalid" with wrong colours, the lose text and broken terrain, and could not go on. It now stops at level 25 (and Shift+S at level 1).
+- Fixed: the cheat mode's S raised the level past the campaign's 25 (mission screen and in a level). The game then showed "Planet Invalid" with wrong colours, the lose text and broken terrain, and could not go on. It now stops at level 24, the last (and Shift+S at level 1).
 - Fixed (original game): a botanist planting a zone could not be given another plant; the click on the ground cancelled his work instead. Now picking a different plant and clicking the ground starts the new zone.
 
 ## v0.7 - Display modes and zoom (v0.7.0 - v0.7.20, 2026-12-09)

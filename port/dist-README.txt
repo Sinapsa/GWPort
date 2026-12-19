@@ -14,7 +14,7 @@ Starting
    the path turn on when the folder is right.
 4. Choose view, screen, game speed and films (Options), then press START.
    CONTINUE loads your newest save. PLAY FROM LEVEL starts a new game at
-   any of the 25 levels, from its briefing or straight on the planet.
+   any of the 24 levels, from its briefing or straight on the planet.
 
 Your choices are saved in gwport.ini next to gwport.exe (the first start
 writes it with the defaults). With "Start directly"

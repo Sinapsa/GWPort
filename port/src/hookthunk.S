@@ -477,15 +477,17 @@ _gf_shield_drag_thunk:
 1:      jmp     *_gf_shield_drag_skip
 
 /* gamefix.c: the level byte (player +0x6e7, eax = the player's offset from
- * the first player, or the player) stays in the campaign's 0..24: the
- * cheat's S on the mission screen (0x7a74 incb, 0x7a5f decb, both on to
- * 0x7a7a) and the in-level raise packet (0x66c2c incb 0x6e7(%eax), on to
- * 0x66c32). */
+ * the first player, or the player) stays in range. The cheat's S on the
+ * mission screen (0x7a74 incb, 0x7a5f decb, both on to 0x7a7a) keeps it in
+ * the campaign's 0..23: 24 levels, 24 is only the byte after the last win
+ * (0x62490 then plays the ending). The in-level raise packet (0x66c2c incb
+ * 0x6e7(%eax), on to 0x66c32) stops at 24, the computer players' cap
+ * (0x61cb4). */
         .globl  _gf_levup_thunk, _gf_levdown_thunk, _gf_techup_thunk
 _gf_levup_thunk:
         push    %edx
         mov     _gf_level_byte, %edx
-        cmpb    $24, (%edx,%eax)
+        cmpb    $23, (%edx,%eax)
         jge     1f
         incb    (%edx,%eax)
 1:      pop     %edx

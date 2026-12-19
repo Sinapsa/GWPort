@@ -1424,7 +1424,7 @@ static void start_poll(void)
 static void start_begin(int level, int brief)
 {
     start_brief = brief;
-    if (level < 1 || level > 25) { out("start: level 1..25"); return; }
+    if (level < 1 || level > 24) { out("start: level 1..24"); return; }
     if (cur_ifc != g_data_base + IFC_MAIN_MENU && cur_ifc != g_data_base + IFC_BRIEFING) {
         out("start: from the main menu or the briefing screen");
         return;

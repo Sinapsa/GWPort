@@ -163,7 +163,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "net_address")) snprintf(s->net_address, sizeof s->net_address, "%s", v);
         else if (!_stricmp(k, "net_port")) { int p = atoi(v); if (p > 0 && p <= 65535) s->net_port = p; }
         else if (!_stricmp(k, "net_play")) s->net_internet = _stricmp(v, "local") != 0;
-        else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 25) s->start_level = l; }
+        else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 24) s->start_level = l; }
         else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
         else if (!_stricmp(k, "launcher_stars")) s->stars = atoi(v) != 0;
         else if (!_stricmp(k, "debug_console")) s->debug = atoi(v) != 0;
@@ -224,7 +224,7 @@ static int save_settings(const GwSettings *s)
                "net_port = %d\n"
                "; internet (the host's router opens the port by UPnP) or local\n"
                "net_play = %s\n"
-               "; the launcher's Play from level: the level (1..25), 1 = stop on its briefing screen\n"
+               "; the launcher's Play from level: the level (1..24), 1 = stop on its briefing screen\n"
                "start_level = %d\n"
                "start_briefing = %d\n"
                "; 1 = the launcher's stars drift and twinkle\n"
@@ -290,7 +290,7 @@ void launcher_apply(const GwSettings *s)
         put_env("GWPORT_LOAD", n);
         put_env("GWPORT_NOINTRO", "1");
     }
-    if (s->play_level && s->start_level >= 1 && s->start_level <= 25) {   /* Play from level (debugcmd.c start) */
+    if (s->play_level && s->start_level >= 1 && s->start_level <= 24) {   /* Play from level (debugcmd.c start) */
         snprintf(n, sizeof n, s->start_brief ? "%d brief" : "%d", s->start_level);
         put_env("GWPORT_START", n);
         put_env("GWPORT_NOINTRO", "1");
@@ -825,13 +825,13 @@ static int big_button(float x, float y, float w, float h, const wchar_t *label, 
     return hot && ui.click;
 }
 
-/* the level box's typing: keep (1, clamped to 1..25) or drop (0) */
+/* the level box's typing: keep (1, clamped to 1..24) or drop (0) */
 static void lv_commit(int keep)
 {
     if (keep && ui.lv_buf[0]) {
         int v = atoi(ui.lv_buf);
         if (v < 1) v = 1;
-        if (v > 25) v = 25;
+        if (v > 24) v = 24;
         if (v != ui.s->start_level) { ui.s->start_level = v; changed(); }
     }
     ui.lv_edit = 0;
@@ -883,7 +883,7 @@ static void draw_play(void)
     rr_fill(302, ry, 44, 28, 8, C_SCREEN, C_SCREEN, 1);
     rr_line(302, ry, 44, 28, 8, ui.lv_edit ? 1.6f : 1, ui.lv_edit ? C_TEAL : hot ? C_BTNHI0 : C_SCREEN2, 1);
     text_in(cv.f_button, 302, ry, 44, 28, C_TEAL, lv);
-    if (button(350, ry, 32, 28, L"+", s->start_level < 25 ? B_GHOST : B_DISABLED, cv.f_button)) {
+    if (button(350, ry, 32, 28, L"+", s->start_level < 24 ? B_GHOST : B_DISABLED, cv.f_button)) {
         s->start_level++; changed();
     }
     static const wchar_t *const brief[2] = {L"Briefing", L"Skip briefing"};
