@@ -81,18 +81,20 @@ static int pick(const char *v, const char *const *names, int n, int def)
     return def;
 }
 
+static int save_settings(const GwSettings *s);
+
 void launcher_load(GwSettings *s)
 {
-    memset(s, 0, sizeof *s);   /* the defaults: the user's settings of 2026-12-16 */
+    memset(s, 0, sizeof *s);   /* the defaults: the user's settings (gwport.ini of 2026-12-19) */
     s->view = VIEW_MODERN;
     s->speed = SPEED_NORMAL;
-    s->videos = VIDEOS_ALL;   /* user: films play all */
+    s->videos = VIDEOS_NOINTRO;   /* user's ini: the intro films skipped, the others play */
     s->show = 1;
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
     s->plants = 1;
-    s->pathfind = 1;
-    s->group_wait = 1;
+    s->pathfind = 0;     /* user's ini: v11 */
+    s->group_wait = 0;   /* user's ini: stagger */
     s->vsync = 1;
     s->scroll = SCROLL_MEDIUM;
     s->fullscreen = 1;
@@ -118,7 +120,10 @@ void launcher_load(GwSettings *s)
     char ip[MAX_PATH];
     ini_path(ip, sizeof ip);
     FILE *f = fopen(ip, "r");
-    if (!f) return;
+    if (!f) {   /* the first start: write the defaults, so there is a gwport.ini to look at */
+        save_settings(s);
+        return;
+    }
     char line[MAX_PATH + 64];
     while (fgets(line, sizeof line, f)) {
         if (line[0] == ';' || line[0] == '#') continue;
@@ -127,7 +132,7 @@ void launcher_load(GwSettings *s)
         *eq = 0;
         char *k = line, *v = eq + 1;
         trim(k); trim(v);
-        if (!_stricmp(k, "game_dir")) snprintf(s->game_dir, sizeof s->game_dir, "%s", v);
+        if (!_stricmp(k, "game_dir")) { if (*v) snprintf(s->game_dir, sizeof s->game_dir, "%s", v); }   /* empty: the default (exe folder with GW.EXE) */
         else if (!_stricmp(k, "view")) s->view = pick(v, view_ini, 3, s->view);
         else if (!_stricmp(k, "fullscreen")) s->fullscreen = atoi(v) != 0;
         else if (!_stricmp(k, "speed")) {

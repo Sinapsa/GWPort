@@ -16,7 +16,8 @@ Starting
    CONTINUE loads your newest save. PLAY FROM LEVEL starts a new game at
    any of the 25 levels, from its briefing or straight on the planet.
 
-Your choices are saved in gwport.ini next to gwport.exe. With "Start directly"
+Your choices are saved in gwport.ini next to gwport.exe (the first start
+writes it with the defaults). With "Start directly"
 the game starts at once next time; hold Shift while starting gwport.exe to
 see the launcher again.
 
