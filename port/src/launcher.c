@@ -93,7 +93,7 @@ void launcher_load(GwSettings *s)
     s->ripples = s->waves = s->goop = 1;
     s->smooth = 1;
     s->plants = 1;
-    s->pathfind = 0;     /* user's ini: v11 */
+    s->pathfind = 1;     /* A* (user: the default, 2026-12-20) */
     s->group_wait = 0;   /* user's ini: stagger */
     s->vsync = 1;
     s->scroll = SCROLL_MEDIUM;
