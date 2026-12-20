@@ -88,14 +88,33 @@ static int green_sea(void)
 }
 
 static int fx_green;   /* this level's sea is green (worlds B and C) */
+/* the sea's texture has land-coloured texels: the green seas' dark shades
+ * (FADE), and world D's olive streaks (118, 119, 71, 121: a ninth of its
+ * sea tile, shaded into the land's 71..74, 104, 175) */
+static int fx_specks;
 static uint8_t is_dark[256];
+static uint8_t is_ground[256];   /* not the sea's colours and not the void: land, rock, GOOP */
+
+/* the bank's sea tile has more than 2 % texels the classes call land */
+static int sea_specks(void)
+{
+    const uint8_t *bank = (const uint8_t *)(uintptr_t)D32(TEX_BANK);
+    if (!bank) return 0;
+    int n = 0;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) n += is_land[bank[y * 256 + x]];
+    return n > 20;
+}
 
 static void classify(const uint32_t *lut)
 {
     static int last_green = -1;
+    static const uint8_t *last_bank;
+    const uint8_t *bank = (const uint8_t *)(uintptr_t)D32(TEX_BANK);
     int green = fx_green = green_sea();
-    if (lut_ok && green == last_green && !memcmp(last_lut, lut, sizeof last_lut)) return;
+    if (lut_ok && green == last_green && bank == last_bank && !memcmp(last_lut, lut, sizeof last_lut)) return;
     last_green = green;
+    last_bank = bank;
     memcpy(last_lut, lut, sizeof last_lut);
     lut_ok = 1;
     lut_gen++;
@@ -110,7 +129,11 @@ static void classify(const uint32_t *lut)
          * map's edge; grey rock (r = b) and GOOP stay land */
         is_land[k] = t != FX_WATER && r + g + b >= 24 && (t == FX_GOOP || b <= r + 8);
         is_dark[k] = r + g + b < 0x90;
+        is_ground[k] = t != FX_WATER && r + g + b >= 24;
     }
+    int sp = green || sea_specks();
+    if (sp != fx_specks) gw_log("fx: sea %s, land-coloured specks in its texture: %s", green ? "green" : "teal", sp ? "yes" : "no");
+    fx_specks = sp;
 }
 
 /* the terrain-only picture's pixel at screen (x, y), or -1 where there is none */
@@ -344,6 +367,22 @@ static int sea_around(int x, int y)
     return n;
 }
 
+/* how many of the same 16 pixels are ground (is_ground: also the bluish
+ * stones that are neither land nor sea): world D's grass has specks of the
+ * sea's colours and of those stones, each would get a ring of foam */
+static int land_around(int x, int y)
+{
+    static const int8_t d[16][2] = { {-3,0},{3,0},{0,-3},{0,3},{-2,-2},{2,-2},{-2,2},{2,2},
+                                     {-7,0},{7,0},{0,-7},{0,7},{-5,-5},{5,-5},{-5,5},{5,5} };
+    int n = 0;
+    for (int i = 0; i < 16; i++) {
+        int t = terrain(x + d[i][0], y + d[i][1]);
+        n += t >= 0 && is_ground[t];
+        if (i == 3 && n < 2) return n;   /* open sea: stop early */
+    }
+    return n;
+}
+
 /* classify frame rows 32 b .. 32 b + 31 (every other one) into wcls */
 static void classify_band(int b, int16_t *trow)
 {
@@ -358,10 +397,13 @@ static void classify_band(int b, int16_t *trow)
             int tv = trow[x];
             if (tv < 0) continue;   /* nothing drawn there: keep what was seen */
             uint8_t k = is_land[tv] ? 1 : kind_of[tv] == FX_WATER ? 2 : 0;
-            /* the green sea darkens (FADE) into colours the land uses too:
+            /* the sea's texture has specks in land colours (fx_specks):
              * a dark speck with sea on half its sides (any speck: on
              * three quarters) is sea, not an island */
-            if (k == 1 && fx_green && sea_around(x, y) >= (is_dark[tv] ? 8 : 12)) k = 2;
+            if (k == 1 && fx_specks && sea_around(x, y) >= (is_dark[tv] ? 8 : 12)) k = 2;
+            /* and a sea-coloured or stone speck with ground on three
+             * quarters is land */
+            else if (k != 1 && is_ground[tv] + (k == 2) && land_around(x, y) >= 12) k = 1;
             int X = (base_x + x) >> 1;
             uint8_t *p = c + ((X + xo) & (WM_W - 1));
             if (*p != k) {
@@ -724,6 +766,9 @@ static void effects_span(int y, int xa, int xb, uint32_t *crow, const int16_t *t
             if (trow[x] != k) continue;
             int wx = wxp;
             if (kind == FX_WATER) {
+                /* sea-coloured specks in the grass (world D's land has
+                 * 55..58 texels): inside land, no water effects */
+                if (maps && maprow_cell(mr.s0, &mr, wxp) == 0 && SHORE_AT(&mr, wxp) == 0) continue;
                 uint8_t ks = k;
                 if (fx_layers & L_RIPPLE) {
                     /* ripples: two sine waves, ~1.2 px across and ~0.6 px down */
@@ -880,6 +925,18 @@ void fx_toggle_group(int g, char *buf, int n)
     gw_log("fx layers %02x", fx_layers);
 }
 
+/* debug `fx [on|off|HEX]`: the effects on or off, or the layer mask
+ * (1 ripples, 2 glints, 4 foam, 8 its noise, 10 GOOP) */
+int fx_debug(const char *arg, char *buf, int n);
+int fx_debug(const char *arg, char *buf, int n)
+{
+    if (arg && !_stricmp(arg, "on")) fx_set_enabled(1);
+    else if (arg && !_stricmp(arg, "off")) fx_set_enabled(0);
+    else if (arg && *arg) { fx_layers = (int)strtol(arg, NULL, 16) & L_ALL; maps_valid = 0; }
+    snprintf(buf, (size_t)n, "fx: %s, layers %02x (1 ripples, 2 glints, 4 foam, 8 noise, 10 GOOP), %.2f ms a picture", fx_enabled() ? "on" : "off", fx_layers, fx_cost_ms);
+    return 1;
+}
+
 /* for the debug overlay and the layer notice */
 double fx_cost(void);
 double fx_cost(void) { return lbScreenView.effects ? fx_cost_ms : 0; }
@@ -907,4 +964,82 @@ void fx_install(void)
     if (l && *l) fx_layers = (int)strtol(l, NULL, 16) & L_ALL;
     const char *e = getenv("GWPORT_WATER_FX");
     fx_set_enabled(!(e && e[0] == '0'));
+}
+
+/* debug `fxdump NAME`: how the effects see the last picture's terrain.
+ * NAME.bmp (frame size): land red, the sea's colours blue (the green sea's
+ * dark specks taken back as sea: cyan), neither grey, nothing drawn black;
+ * pixels in the foam band (shore distance under SHORE_FAR) are lighter,
+ * the brighter the nearer the land. The log gets the 48 commonest terrain
+ * indices with their colour and class. */
+int fx_dump(const char *name, char *msg, int n);
+int fx_dump(const char *name, char *msg, int n)
+{
+    if (!ring || !fw || !fh || !lut_ok) { snprintf(msg, (size_t)n, "fxdump: no level picture yet"); return 0; }
+    int sxs = fx_shift_x, sys = fx_shift_y;
+    fx_shift_x = fx_shift_y = 0;
+    static unsigned cnt[256];
+    memset(cnt, 0, sizeof cnt);
+    int rowb = (fw * 3 + 3) & ~3;
+    uint8_t *img = calloc((size_t)rowb, (size_t)fh);
+    if (!img) { fx_shift_x = sxs; fx_shift_y = sys; snprintf(msg, (size_t)n, "fxdump: no memory"); return 0; }
+    for (int y = 0; y < fh; y++) {
+        uint8_t *o = img + (size_t)(fh - 1 - y) * rowb;
+        for (int x = 0; x < fw; x++) {
+            int t = terrain(x, y);
+            int r = 0, g = 0, b = 0;
+            if (t >= 0) {
+                cnt[t]++;
+                int k = is_land[t] ? 1 : kind_of[t] == FX_WATER ? 2 : 0;
+                int back = k == 1 && fx_specks && sea_around(x, y) >= (is_dark[t] ? 8 : 12);
+                if (k != 1 && is_ground[t] + (k == 2) && land_around(x, y) >= 12) { r = 120; g = 120; b = 0; }   /* a speck taken as land: olive */
+                else if (back) { r = 0; g = 140; b = 160; }
+                else if (k == 1) { r = 150; g = 40; b = 30; }
+                else if (k == 2) { r = 20; g = 40; b = 150; }
+                else { r = g = b = 90; }
+                if (wshore && maps_valid) {
+                    int sd = wshore[map_index((base_x + x) >> 1, (base_y + y) >> 1)];
+                    if (sd < SHORE_FAR) {
+                        int f = (SHORE_FAR - sd) * 100 / SHORE_FAR;
+                        r += (255 - r) * f / 160; g += (255 - g) * f / 160; b += (255 - b) * f / 160;
+                    }
+                }
+            }
+            o[x * 3] = (uint8_t)b; o[x * 3 + 1] = (uint8_t)g; o[x * 3 + 2] = (uint8_t)r;
+        }
+    }
+    fx_shift_x = sxs; fx_shift_y = sys;
+    char path[300];
+    snprintf(path, sizeof path, "%s.bmp", name);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        uint32_t sz = (uint32_t)(rowb * fh);
+        uint8_t h[54] = { 'B', 'M' };
+        uint32_t v;
+        v = 54 + sz; memcpy(h + 2, &v, 4);
+        v = 54; memcpy(h + 10, &v, 4);
+        v = 40; memcpy(h + 14, &v, 4);
+        v = (uint32_t)fw; memcpy(h + 18, &v, 4);
+        v = (uint32_t)fh; memcpy(h + 22, &v, 4);
+        h[26] = 1; h[28] = 24;
+        memcpy(h + 34, &sz, 4);
+        fwrite(h, 1, 54, f);
+        fwrite(img, 1, sz, f);
+        fclose(f);
+    }
+    free(img);
+    unsigned total = 0;
+    for (int k = 0; k < 256; k++) total += cnt[k];
+    gw_log("fxdump: %s, green sea %d, specks %d, %u terrain pixels; commonest indices:", path, fx_green, fx_specks, total);
+    for (int i = 0; i < 48; i++) {
+        int best = -1;
+        for (int k = 0; k < 256; k++) if (cnt[k] && (best < 0 || cnt[k] > cnt[best])) best = k;
+        if (best < 0) break;
+        uint32_t c = last_lut[best];
+        gw_log("fxdump:   %3d  %6u  rgb %3u %3u %3u  %s%s", best, cnt[best], (c >> 16) & 255u, (c >> 8) & 255u, c & 255u,
+               is_land[best] ? "land" : kind_of[best] == FX_WATER ? "sea" : "neither", kind_of[best] == FX_GOOP ? " goop" : "");
+        cnt[best] = 0;
+    }
+    snprintf(msg, (size_t)n, "fxdump: %s (%s)", path, f ? "written" : "cannot write");
+    return f != NULL;
 }

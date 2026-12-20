@@ -59,6 +59,8 @@
  *   filter [N|name]              the screen filter (0 sharp .. 4 guest) and the renderer
  *   ntsc [N|name]                the NTSC stage (0 off, 1 simple, 2 guest)
  *   shot [NAME]                  the next picture as shown -> NAME.bmp in the game folder
+ *   fxdump [NAME]                the water effects' view of the terrain -> NAME.bmp, indices in the log
+ *   fx [on|off|HEX]              the water / GOOP effects on, off, or the layer mask
  *   lab make|left|right|state    the gene buildings' panel: make the creature, turn the list, show it
  *   panel click N                click row N of the open building list (picks or unpicks)
  */
@@ -1121,6 +1123,16 @@ static void run(char *line)
     } else if (!_stricmp(a[0], "shot")) {   /* shot [NAME]: the output as shown -> NAME.bmp */
         snprintf(lbScreenShotName, sizeof lbScreenShotName, "%s.bmp", n >= 2 ? a[1] : "shot");
         out("shot: %s at the next picture", lbScreenShotName);
+    } else if (!_stricmp(a[0], "fx")) {   /* fx [on|off|HEX] */
+        int fx_debug(const char *arg, char *buf, int n);
+        char m[160];
+        fx_debug(n >= 2 ? a[1] : NULL, m, sizeof m);
+        out("%s", m);
+    } else if (!_stricmp(a[0], "fxdump")) {   /* fxdump [NAME]: fx.c's classes and foam band -> NAME.bmp */
+        int fx_dump(const char *name, char *msg, int n);
+        char m[160];
+        fx_dump(n >= 2 ? a[1] : "fxdump", m, sizeof m);
+        out("%s", m);
     } else if (!_stricmp(a[0], "ntsc")) {   /* ntsc [N|off|simple|guest] */
         if (n >= 2) {
             int f = -1;
