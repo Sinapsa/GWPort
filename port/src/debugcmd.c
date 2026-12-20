@@ -55,6 +55,7 @@
  *   wait level|menu|options      (scripts) hold until that screen is up
  *   wait turn N | wait net       (scripts) until the level's turn N / net auto is in the game
  *   cheat on|off                 the game's cheat mode (SALMONAXE)
+ *   win                          win the running level: cheat mode on, then W
  *   tech N                       the tech level (1..25) now, or when the next level starts
  *   filter [N|name]              the screen filter (0 sharp .. 4 guest) and the renderer
  *   ntsc [N|name]                the NTSC stage (0 off, 1 simple, 2 guest)
@@ -1080,6 +1081,15 @@ static void run(char *line)
         LbInputKey(sc, 1, 0);
         rel_key = (int)sc;
         rel_at = GetTickCount() + (n > 2 ? (DWORD)atoi(a[2]) : 120);
+    } else if (!_stricmp(a[0], "win")) {
+        /* SALMONAXE's W in a level (key handler 0x117c2, case 0x11 at
+         * 0x1279b): plugs in the win interface 0x85ed4, as a won level does
+         * (Shift+W: 0x17464 |= 0x80 instead). `clear` loses the level. */
+        D8(RUN_FLAGS_1) |= 0x10;
+        LbInputKey(0x11, 1, 'w');
+        rel_key = 0x11;
+        rel_at = GetTickCount() + 120;
+        out("win: cheat mode on, W pressed");
     } else if (!_stricmp(a[0], "hold") && n >= 3) {
         /* a set-1 key held MS ms while the next commands run (key waits) */
         if (hold_key >= 0) LbInputKey((unsigned)hold_key, 0, 0);

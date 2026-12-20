@@ -342,10 +342,22 @@ int s_exe_launch(void)
     snprintf(cmd, sizeof cmd, "\"%s\" --s-exe --game-dir \"%s\"", exe, dir);
     DWORD had = GetEnvironmentVariableA("GWPORT_LOG", oldlog, sizeof oldlog);
     SetEnvironmentVariableA("GWPORT_LOG", "gwport_s.log");
+    /* a test run's scripts are for this game, not the child */
+    static const char *const scripts[] = {"GWPORT_LOAD", "GWPORT_START", "GWPORT_CMDS", "GWPORT_KEYS", "GWPORT_SHOTS"};
+    char *saved[5];
+    for (int i = 0; i < 5; i++) {
+        const char *v = getenv(scripts[i]);
+        saved[i] = v ? _strdup(v) : NULL;
+        SetEnvironmentVariableA(scripts[i], NULL);
+    }
     STARTUPINFOA si = {sizeof si};
     PROCESS_INFORMATION pi;
     BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     SetEnvironmentVariableA("GWPORT_LOG", had && had < sizeof oldlog ? oldlog : NULL);
+    for (int i = 0; i < 5; i++) {
+        SetEnvironmentVariableA(scripts[i], saved[i]);
+        free(saved[i]);
+    }
     if (!ok) {
         gw_log("rocket: starting the hidden game failed (error %lu)", GetLastError());
         return 0;

@@ -455,8 +455,12 @@ int dos_int21(CONTEXT *c)
     }
     case 0x4A: /* resize memory block: always fine */
         return 1;
-    case 0x4C:
+    case 0x4C: {
+        extern void gw_backtrace(CONTEXT *c);
+        gw_log("int 21h 4Ch: exit code %d", AL(c));
+        gw_backtrace(c);   /* who quit: the game code on the stack */
         gw_exit(AL(c));
+    }
         return 1;
     case 0x4E:
         return find_next(c, 1, xpath(c->Edx));

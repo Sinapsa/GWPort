@@ -334,6 +334,9 @@ static void debug_keys(void)
         lbMouseScripted = 0;   /* script done: the real pointer again */
 }
 
+#define CUR_IFC        0x157e8
+#define IFC_MAIN_MENU  0x84ad8   /* IFCTitle */
+#define PEND_IFC       0x157ec
 static void modern_poll(void);
 void LbInputPoll(void);
 void LbInputPoll(void)
@@ -350,6 +353,15 @@ void LbInputPoll(void)
     extern void debugcmd_poll(void);
     debugcmd_poll();
     modern_poll();
+    /* the campaign won (gamefix.c): the hidden game, opening with its
+     * credits, once the main menu is up */
+    extern volatile uint8_t gamefix_final_win;
+    if (gamefix_final_win && D32(CUR_IFC) == g_data_base + IFC_MAIN_MENU && !D32(PEND_IFC)) {
+        int s_exe_launch(void);
+        gamefix_final_win = 0;
+        gw_log("final win: starting the hidden game for its credits");
+        s_exe_launch();
+    }
 }
 
 /* ---------------------------------------------------------------- mouse */
@@ -464,14 +476,11 @@ static void mouse_button_raw(int button, unsigned char pressed)
  * A press decides what its release sends. A left press on ground waits:
  * moved more than DRAG_PX it becomes v1.1's left press where it started
  * (a box), released before that it is a right click. */
-#define CUR_IFC        0x157e8
-#define IFC_MAIN_MENU  0x84ad8   /* IFCTitle */
 /* the rocket in front of the moon at the menu's top (640x480) */
 #define ROCKET_X0 312
 #define ROCKET_X1 362
 #define ROCKET_Y0 52
 #define ROCKET_Y1 92
-#define PEND_IFC       0x157ec
 #define IFC_LEVEL      0x85e9a
 #define GADGET_HIT     0x15816   /* s16: the level's gadget under the pointer, 5 = the map */
 #define MD_FLAGS       0x6cd8c   /* MapDisplay +0x1c: bit 0x40 while a building is being placed */

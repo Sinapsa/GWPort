@@ -38,6 +38,17 @@
  * bounced, the drag pulled it in again: a zap again and again. Now the
  * shields leave dragged plants alone (the user: "make ignore the plants").
  *
+ * The game closed after the last level. Winning level 24 (the level byte
+ * reaches 0x18 in the win interface's Update, 0x62490) writes S\s.dat, the
+ * file that unlocks the hidden game S.EXE (0x87f18, path selector 0x1765c
+ * = 5), then puts a quit order (action 1) in this turn's record (*0x157f4)
+ * and main (0x83f30) returns 1 to DOS: there was no ending, the DOS prompt
+ * came back. In a window that looks like a crash. Now the block keeps the
+ * s.dat write, sets gamefix_final_win and goes on to the main menu, as a
+ * won skirmish does (its branch at 0x624d5 plugs in IFCTitle 0x84ad8);
+ * once the menu is up, input.c starts the hidden game (s_exe_launch), which
+ * opens with its credits, and the menu comes back when it ends.
+ *
  * GWPORT_NO_FIX=1 leaves all fixes out. */
 #include <stdint.h>
 #include <stdio.h>
@@ -364,6 +375,38 @@ static void techlevel_install(void)
     hook_jump(0x623a1, gf_win_thunk, NULL, 0);
 }
 
+/* 0x62495..0x624c0, the level-24 win (see the header):
+ *   mov $5, bl; mov $s_dat_data, edx; mov $"s\s.dat", eax; mov bl, 0x1765c;
+ *   mov $0x12, ebx; call 0x87f18;
+ *   mov 0x157f4, eax; movb $1, 0xa(eax); movw $1, (eax); jmp 0x624ec
+ * becomes the same with push eax / pop eax (this) around it, movb $1,
+ * gamefix_final_win and jmp 0x624d5.
+ * The data addresses are relocated, so they are copied from the code. */
+volatile uint8_t gamefix_final_win;
+static void final_win_install(void)
+{
+    uint8_t *c = (uint8_t *)(uintptr_t)(g_code_base + 0x62495);
+    static const uint8_t tail[] = {0xc6, 0x40, 0x0a, 0x01, 0x66, 0xc7, 0x00, 0x01, 0x00, 0xeb, 0x2b};
+    int32_t rel;
+    memcpy(&rel, c + 0x18, 4);
+    if (c[0] != 0xb3 || c[1] != 0x05 || c[2] != 0xba || c[7] != 0xb8 || c[12] != 0x88 || c[13] != 0x1d ||
+        c[18] != 0xbb || c[19] != 0x12 || c[23] != 0xe8 || 0x624b1 + rel != 0x87f18 || c[28] != 0xa1 ||
+        memcmp(c + 33, tail, sizeof tail))
+        gw_fatal("gamefix: code at 0x62495 differs - wrong GW.EXE version?");
+    uint8_t b[0x2c];
+    int n = 0;
+    b[n++] = 0x50;                                   /* push eax */
+    memcpy(b + n, c, 23); n += 23;                   /* mov bl / edx / eax, mov bl -> 0x1765c, mov ebx */
+    rel = 0x87f18 - (0x62495 + n + 5);
+    b[n++] = 0xe8; memcpy(b + n, &rel, 4); n += 4;   /* call 0x87f18 */
+    b[n++] = 0x58;                                   /* pop eax */
+    uint32_t flag = (uint32_t)(uintptr_t)&gamefix_final_win;
+    b[n++] = 0xc6; b[n++] = 0x05; memcpy(b + n, &flag, 4); n += 4; b[n++] = 1;   /* movb $1, flag */
+    b[n] = 0xeb; b[n + 1] = (uint8_t)(0x624d5 - (0x62495 + n + 2)); n += 2;   /* jmp 0x624d5 */
+    if (n > 0x2c) gw_fatal("gamefix: final win patch too long");
+    memcpy(c, b, n);
+}
+
 void gamefix_install(void);
 void gamefix_install(void)
 {
@@ -426,5 +469,6 @@ void gamefix_install(void)
     gf_shield_drag_skip = g_code_base + 0x27514;
     hook_jump(0x276ec, gf_shield_drag_thunk, sd, sizeof sd);
 
+    final_win_install();
     techlevel_install();
 }

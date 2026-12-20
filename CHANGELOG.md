@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.72, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.73, 2026-12-20)
+- Winning the last level (24) no longer closes the game. As in the original it unlocks the hidden game; the main menu comes back and Night of the Earthlings starts with its credits.
 - The hidden shooter "Night of the Earthlings" (S\S.EXE, the credits program) runs in the port: click the little rocket in front of the moon at the top of the main menu. The credits come first (Space to leave them, Space again to play; arrows move, Ctrl fires, Esc ends them), with sound; Gene Wars waits hidden and silent meanwhile. Its S.DAT unlock is supplied by the port (no file is written).
 - Launcher: Play from level no longer moves the pointer to SINGLE PLAYER and clicks it; the game starts the single-player game directly, and sooner.
 - Blueprints of queued buildings are a soft see-through blue, and they (and the order lines) no longer slide away from their place while the view scrolls at other zoom levels.
