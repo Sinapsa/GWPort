@@ -75,7 +75,7 @@ folder) starts in its own window. The credits come first: press Space to
 leave them, then Space again to play. Arrows or W A S D move, Ctrl or the
 left mouse button fires; Esc in the credits returns to Gene Wars. It also
 starts after you win the last level. GWPORT_S_FPS=N sets its speed
-(frames a second, 60 by default).
+(frames a second, 45 by default).
 
 Problems
 --------

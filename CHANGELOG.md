@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.75, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.76, 2026-12-20)
+- The hidden game runs at 45 frames a second.
 - The hidden game: its music plays (CD track 5 from the MUSIC folder), W A S D move as well as the arrows, the left mouse button and either Ctrl fire (it only knew Right Ctrl), and it runs at a steady 60 frames a second (GWPORT_S_FPS sets another rate).
 - Winning the last level (24) no longer closes the game. As in the original it unlocks the hidden game; the main menu comes back and Night of the Earthlings starts with its credits.
 - The hidden shooter "Night of the Earthlings" (S\S.EXE, the credits program) runs in the port: click the little rocket in front of the moon at the top of the main menu. The credits come first (Space to leave them, Space again to play; arrows move, Ctrl fires, Esc ends them), with sound; Gene Wars waits hidden and silent meanwhile. Its S.DAT unlock is supplied by the port (no file is written).

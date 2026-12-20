@@ -2,7 +2,7 @@
 
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
-## v0.9 - Release (v0.9.0 - v0.9.75, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.76, 2026-12-20)
 - The hidden shooter Night of the Earthlings, with its music: click the little rocket at the top of the main menu (W A S D or the arrows move, click or Ctrl fires). Winning the last level shows its credits.
 - Order queues: hold Shift and click to line up orders for specialists, creatures and groups; queued buildings wait as blue blueprints.
 - Gene buildings can queue up to 5 creatures.

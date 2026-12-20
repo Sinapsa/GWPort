@@ -342,8 +342,8 @@ void hooks_install_s(void)
  * and its copy into the banked VESA window: about 30 frames/s on a Pentium
  * of its day; the port draws at once, which gives 63 (the ship moves 8
  * pixels a frame, 0x7747). The limiter is replaced by exact pacing: frames
- * GWPORT_S_FPS apart (default 60, the limiter's own aim; the user chose it
- * over 30), timers and keys let in while it waits. */
+ * GWPORT_S_FPS apart (default 45, the user's choice between 30 and the
+ * limiter's own 60), timers and keys let in while it waits. */
 uint32_t s_frame_limit(uint32_t a);
 uint32_t s_frame_limit(uint32_t a)
 {
@@ -356,8 +356,8 @@ uint32_t s_frame_limit(uint32_t a)
     static int frames;
     if (!period) {
         const char *e = getenv("GWPORT_S_FPS");
-        int fps = e ? atoi(e) : 60;
-        if (fps < 10 || fps > 200) fps = 60;
+        int fps = e ? atoi(e) : 45;
+        if (fps < 10 || fps > 200) fps = 45;
         period = SDL_NS_PER_SECOND / (uint64_t)fps;
         gw_log("S.EXE: %d frames/s (GWPORT_S_FPS)", fps);
     }
