@@ -34,6 +34,7 @@ static void s_patch_window(uint8_t *code, uint32_t size);
 #define S_CODE_InitRtns   0x2dca2
 #define S_CODE_CMain      0x2dc53
 #define S_CODE_saved_ds   0x1d54d
+#define S_CODE_frame_limit 0x638c   /* s_frame_limit */
 /* object 2: data (Watcom runtime variables) */
 #define S_DATA_dynend     0x56b8
 #define S_DATA_curbrk     0x56bc
@@ -321,6 +322,52 @@ void hooks_install_s(void)
     mem_hooks_install_s();
     void sound_hooks_install_s(void);
     sound_hooks_install_s();
+    void cd_hooks_install_s(void);
+    cd_hooks_install_s();   /* its music: CD track 5 (cdaudio.c) */
+    extern char wct_s_frame_limit[];
+    static const uint8_t fl[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55};   /* push ebx ecx edx esi edi ebp */
+    hook_jump(S_CODE_frame_limit, wct_s_frame_limit, fl, sizeof fl);
+}
+
+/* The shooter's frame limiter (code 0x638c, end of every frame) waits
+ * delay(16 - the frame's time), the time from clock() (0x1b1e2: DOS 2Ch,
+ * 1/100 s). On DOS that clock moved 18.2 times a second, so the frame's
+ * time was nearly always 0 and every frame took 16 ms more than its drawing
+ * and its copy into the banked VESA window: about 30 frames/s on a Pentium
+ * of its day. The port draws at once and ran it at 63 (the ship moves 8
+ * pixels a frame, 0x7747: twice as fast). The limiter is replaced: frames
+ * GWPORT_S_FPS apart (default 30), timers and keys let in while it waits. */
+uint32_t s_frame_limit(uint32_t a);
+uint32_t s_frame_limit(uint32_t a)
+{
+    (void)a;
+    static uint64_t next, since;
+    static uint64_t period;
+    static int frames;
+    if (!period) {
+        const char *e = getenv("GWPORT_S_FPS");
+        int fps = e ? atoi(e) : 30;
+        if (fps < 10 || fps > 200) fps = 30;
+        period = SDL_NS_PER_SECOND / (uint64_t)fps;
+        gw_log("S.EXE: %d frames/s (GWPORT_S_FPS)", fps);
+    }
+    uint64_t now = SDL_GetTicksNS();
+    if (!next || now > next + period) next = now;   /* started, or fell behind: no catching up */
+    next += period;
+    if (next > now) {
+        extern volatile int g_irq_safe;
+        g_irq_safe = 1;
+        SDL_DelayPrecise(next - now);
+        g_irq_safe = 0;
+    }
+    now = SDL_GetTicksNS();
+    if (!since) since = now;
+    if (++frames, now - since >= 60 * SDL_NS_PER_SECOND) {
+        gw_log("S.EXE: %.1f frames/s", frames * 1e9 / (double)(now - since));
+        since = now;
+        frames = 0;
+    }
+    return 0;
 }
 
 /* ---------------------------------------------------------- from GW.EXE

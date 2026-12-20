@@ -118,8 +118,27 @@ int keyboard_int16(CONTEXT *c)
 }
 
 /* bfwindows.h interface: TbBool is unsigned char */
+/* S.EXE's shooter (s_exe.c) moves with the arrows and fires with Ctrl;
+ * W A S D move too (as the arrows), the left mouse button fires (Ctrl,
+ * LbInputMouseButton). It has no typing (no name entry). */
+static unsigned s_exe_key(unsigned code)
+{
+    switch (code) {
+    case 0x11: return 0x148;   /* W: up */
+    case 0x1e: return 0x14b;   /* A: left */
+    case 0x1f: return 0x150;   /* S: down */
+    case 0x20: return 0x14d;   /* D: right */
+    }
+    return code;
+}
+
 void LbInputKey(unsigned int set1_code, unsigned char pressed, unsigned char ascii)
 {
+    extern int g_s_exe_mode;
+    if (g_s_exe_mode && s_exe_key(set1_code) != set1_code) {
+        set1_code = s_exe_key(set1_code);
+        ascii = 0;
+    }
     if (pressed) bios_key_push(set1_code, ascii);
     kb_press_release(set1_code, pressed);
 }
@@ -815,7 +834,10 @@ static void modern_poll(void)
 void LbInputMouseButton(int button, unsigned char pressed)
 {
     extern int g_s_exe_mode;
-    if (g_s_exe_mode) return;
+    if (g_s_exe_mode) {   /* the shooter: left fires (Ctrl), see s_exe_key */
+        if (button == 0) kb_press_release(0x1d, pressed);
+        return;
+    }
     if (button < 0 || button > 2) return;
     if (!pressed) {
         if (button == 0 && left_wait) {   /* a click on the ground: deselect */

@@ -19,9 +19,17 @@
 
 extern uint32_t g_data_base;
 
-#define D8(off)  (*(uint8_t *)(uintptr_t)(g_data_base + (off)))
-#define D16(off) (*(uint16_t *)(uintptr_t)(g_data_base + (off)))
-#define D32(off) (*(uint32_t *)(uintptr_t)(g_data_base + (off)))
+/* S.EXE (s_exe.c) links the same cd_ctrl module: its code is GW.EXE's
+ * address - 0x7c9a0 (cd_init 0x2cb80, play 0x2c910), its data GW.EXE's +
+ * 0xc81d8 in S.EXE's object 2 (0xa1288 -> 0x169460). It plays track 5
+ * (0x1bfb0) in the credits and the game. */
+#define S_CD_CODE_SHIFT 0x7c9a0
+#define S_CD_DATA_SHIFT 0xc81d8
+static uint32_t data_shift;
+
+#define D8(off)  (*(uint8_t *)(uintptr_t)(g_data_base + data_shift + (off)))
+#define D16(off) (*(uint16_t *)(uintptr_t)(g_data_base + data_shift + (off)))
+#define D32(off) (*(uint32_t *)(uintptr_t)(g_data_base + data_shift + (off)))
 
 /* cd_ctrl data in GW.EXE v1.1 (object 3) */
 #define CD_TRACK_START   0xa0f08  /* uint32[track], in 1/75 s frames */
@@ -121,16 +129,28 @@ uint32_t cd_hook_mscdex_version(void)
 extern char wct_cd_hook_init[], wct_cd_hook_play[], wct_cd_hook_stop[], wct_cd_hook_resume[],
     wct_cd_hook_set_volume[], wct_cd_hook_get_volume[], wct_cd_hook_mscdex_version[];
 
-void cd_hooks_install(void)
+static void install(uint32_t code_shift)
 {
     static const uint8_t push6[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55};
     static const uint8_t play[] = {0x51, 0x56, 0x57, 0x55, 0x83, 0x3d};
     static const uint8_t ver[] = {0x53, 0x51, 0x52, 0x56, 0x55, 0xbb};
-    hook_jump(0xa9520, wct_cd_hook_init, push6, 6);
-    hook_jump(0xa92b0, wct_cd_hook_play, play, 6);
-    hook_jump(0xa93a0, wct_cd_hook_stop, push6, 6);
-    hook_jump(0xa9460, wct_cd_hook_resume, push6, 6);
-    hook_jump(0xa9a40, wct_cd_hook_set_volume, push6, 6);
-    hook_jump(0xa9b90, wct_cd_hook_get_volume, push6, 6);
-    hook_jump(0xa9090, wct_cd_hook_mscdex_version, ver, 6);
+    hook_jump(0xa9520 - code_shift, wct_cd_hook_init, push6, 6);
+    hook_jump(0xa92b0 - code_shift, wct_cd_hook_play, play, 6);
+    hook_jump(0xa93a0 - code_shift, wct_cd_hook_stop, push6, 6);
+    hook_jump(0xa9460 - code_shift, wct_cd_hook_resume, push6, 6);
+    hook_jump(0xa9a40 - code_shift, wct_cd_hook_set_volume, push6, 6);
+    hook_jump(0xa9b90 - code_shift, wct_cd_hook_get_volume, push6, 6);
+    hook_jump(0xa9090 - code_shift, wct_cd_hook_mscdex_version, ver, 6);
+}
+
+void cd_hooks_install(void)
+{
+    install(0);
+}
+
+void cd_hooks_install_s(void);
+void cd_hooks_install_s(void)
+{
+    data_shift = S_CD_DATA_SHIFT;
+    install(S_CD_CODE_SHIFT);
 }

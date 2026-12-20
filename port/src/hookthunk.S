@@ -45,6 +45,7 @@ _wct_\name:
         WC_THUNK AILSDL_ms_clock, 0
         /* S.EXE's VESA queries (s_exe.c) */
         WC_THUNK s_vbe_present, 0
+        WC_THUNK s_frame_limit, 1
         WC_THUNK s_vbe_mode_ok, 1
         WC_THUNK s_vbe_mode_info, 1
 
