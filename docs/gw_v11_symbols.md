@@ -447,6 +447,7 @@ The game's linked Miles AIL is replaced at its API: every entry below is hooked 
 | 0x71059 | code | main menu Options button | — | verified | 0x157ec = &0x86034, 0x157f0 = this + vtadj. |
 | 0x60eb0 | code | `IFCTitle::Update()` (the main menu) | wc (esi = this) | verified | Hit test 0x98ed0 → id (stored at 0x15816); ids 0..3 through the jump table 0x60e9c: 0 SINGLE PLAYER 0x60ed9, 1 0x60f95 (→ 0x858e9), 2 0x60fe2 (→ 0x86a41), 3 0x6102c. Each acts when 0x9f49c bit 3 is set (the button released) and plays sample 0x14/0x15/0x1a through 0x268b0. EngineRewrite has only a stub (ifctitle.cpp). |
 | 0x60ed9 | code | main menu SINGLE PLAYER (case 0 of 0x60eb0) | — | verified | Needs 0x17662 bit 0 (else 0x854a0, 0x82170, message 0xe00e and quit 0x88c19). Clears the local player (0x86c10(player, 0, 0x70d)), sets it up (0x659f0(player, 0, 0x96)), clears 0x96 bytes at 0x1aee2, click sound, then 0x157ec = 0x86a11 (briefing), 0x157f0 = this + vtadj. Port `debugcmd.c title_single_player` does the same without the click (the launcher's Play from level). |
+| 0x84ad8 | data | IFCTitle instance (the main menu) | — | verified | Current interface 0x157e8 = it on the menu. Its `RocketShip` (ifctitle.hpp) is not used by Update/Draw in v1.1; the rocket in front of the moon is part of the picture (x 312..362, y 52..92). Port `input.c`: a left click there starts the hidden game (S.EXE section). Update after 30 s idle plugs in 0x86a24. |
 | 0x86c10 | code | memset (eax dst, dl byte, ebx count) | wc | verified | Spreads dl over edx, count in ecx, calls 0xa7050; keeps eax, ecx. |
 | 0x659f0 | code | new player set up (eax = player, edx 0, ebx 0x96) | wc | partial | Called by SINGLE PLAYER after the player is cleared. Keeps ebx, ecx, edx. |
 | 0x17662 | data | game flags | u8 | partial | Bit 0: tested by SINGLE PLAYER (0x60ee6) and the options' Load (0x5acc9); clear → the game shuts down with a message (0xe00e / 0xdf7d). Always set in the port. |
@@ -598,6 +599,30 @@ The "IPX" service talks to an external real-mode driver through a shared command
 | 0x62b18 / 0x64550 | code | network-mode tests (runFlags bit 2) | inline | verified | The only users of the bit: the Multiplay screen's default connection (0 network) and SetService. |
 | 0x64540 | code | `IFCCustom::SetService(this, kind)` | wc | verified | IFCCustom (0x858e9) +0x3f9 kind: 0 network (only in network mode, else 1), 1 serial, 2 modem; service type +0x429 = 1 or COM port (+0x3fe) + 1. |
 | 0x63798 | code | the connection button's step (`jge` after `cmp $2`) | inline | patched | Steps 0 → 1 → 2 → 0. Port `net.c` makes it a `jmp`: always 0, NETWORK (modem and serial off). |
+
+## S.EXE, the hidden game (port `s_exe.c`; code/data offsets in S.EXE's objects 1/2)
+
+S.EXE is the credits program in GAME\S with the shooter "Night of the Earthlings". LE, 3 objects (code 0x42afc, data 0x173130, stack); the same Watcom start-up and Bullfrog libraries as GW.EXE, older builds. The port loads it with `--s-exe` (main.c) beside GW.EXE's image (EngineRewrite's screen state lives in GW.EXE's data).
+
+| Offset | Obj | Name | Notes | Status |
+|---|---|---|---|---|
+| 0x2dca2 / 0x2dc53 | code | `__InitRtns` / `__CMain` | Run by `s_exe_main` like GW.EXE's. | verified |
+| 0x1d54d | code | saved DS | | verified |
+| 0x56b8..0x56f4 | data | runtime variables (dynend, curbrk, LpCmdLine, LpPgmName, psp, STACKLOW, STACKTOP, no87, Extender, Envptr, osmajor/minor) | GW.EXE's offsets − 0x60a4. | verified |
+| 0x7aa0..0x16b128 | data | bss | | verified |
+| 0x1c80 | code | main loop | S.DAT check 0x63dc, then credits/title 0x1040 while 0x47cc, then the shooter (0x14a8, 0x1730) while 0x8813c bit 1. | verified |
+| 0x63dc | code | S.DAT check | Opens "S.DAT" (data 0x150); found: 0x881f8 = 1 (the shooter can be started). The port answers with an empty file (dos.c). | verified |
+| 0x34 | code | menu keys | Reads the last scancode 0x14fe1c: Space (0x39) or Enter's release (0x9c) at 0x1a8: credits (0x881b9) → title, title → game (0x88144 = 0); Esc 0xb4. | verified |
+| 0x1d5c | code | one credits frame | Rocket sound 0x5e9c (mode 3, rate falling each frame). | verified |
+| 0x638c / 0x19568 | code | frame limiter / `delay(ms)` | delay = Watcom's calibrated loop of int 21h 2Ch calls (calibrated in `__InitRtns`): the port must answer 2Ch fast (no present there). | verified |
+| 0x1c5f4 | code | int 9 handler | lbKeyOn 0x14fd1c[256], last scancode 0x14fe1c, modifiers 0x14fe1d, lbInkey 0x14fe1e. | verified |
+| 0x16bfc..0x19132, 0x1a6be..0x1a8cf | code | the VESA window as constants | 21 × `0xA0000` and 4 × `0xB0000` (the blit clip): rewritten to the port's window (Windows keeps 0xA0000 reserved). Two other 0xA0000 are sizes and stay: 0x18006 (first DOS block tried) and 0x1856c (below it, DOS memory). | patched |
+| 0x1daa4 / 0x1db68 / 0x1d8c0 | code | VESA present / mode in list / mode info | Read the answers from the DOS buffer (0x16468c, a real-mode address): replaced (`s_vbe_*`): mode 0x101 only; mode info to 0x164692 (granularity KB), 0x164684 (bytes per line), 0x164686 / 0x164688 (width / height). | replaced |
+| 0x500c | data | video mode table | 38-byte entries {w, h, bpp, …, mode @+0xa}. | verified |
+| 0x17f6c | code | `setup_memory_pools` | As GW.EXE's 0x821f0: pool table 0x14fe38, free list 0x150a38. Wrapped (DOS blocks relocated, then 16 MB more budget for the C heap). | wrapped |
+| 0x173f0 | code | config.ini reader | `fopen("..\\config.ini")`; failed when the pools had taken all memory. | verified |
+| 0x1ca90 | code | play sample (modes 1..3) | Mode 3 restarts a playing sample (AIL_start_sample) with new volume/pan/rate. | verified |
+| 0x227e0..0x26840 | code | Miles AIL 3.03 API | GW.EXE's entry points − 0x7d930 (all 66 prologues match; the wrappers' "AIL_…(" strings agree). Redirected to the SDL backend (`sound_hooks_install_s`); start_sample: a playing sample is not restarted. | replaced |
 
 ## Strings / misc data
 

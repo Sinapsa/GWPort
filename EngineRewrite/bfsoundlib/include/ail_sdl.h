@@ -176,6 +176,9 @@ extern int (*AILSDL_window_for)(HSAMPLE S, float w[4]);
 /* low-pass a sample at hz (0 = off), for distant sounds; reset when it starts */
 void AILSDL_set_sample_lowpass(HSAMPLE S, float hz);          /* 1: log sample starts and files, 2: also stream buffers */
 
+/* the whole output (samples and CD music) held (1) or going again (0) */
+void AILSDL_pause_output(int pause);
+
 /* CD music player (cd_mp3.c), mixed into the same output stream */
 int cdmp3_scan(const char *dir);                /* returns number of tracks */
 uint32_t cdmp3_track_frames(int track);         /* track 0..n-1, length in 1/75 s */

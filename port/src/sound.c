@@ -417,6 +417,42 @@ static DWORD WINAPI service_thread(LPVOID arg)
 
 extern char wct_snd_debug_print[], wct_AILSDL_ms_clock[];
 
+/* S.EXE (s_exe.c) links the same Miles AIL 3.03 build, 0x7d930 lower in its
+ * code (checked: every entry point's first bytes, and the wrappers' own
+ * "AIL_...(" trace strings). Only the AIL redirection; the rest of this file
+ * is GW.EXE's. */
+#define S_AIL_SHIFT 0x7d930
+#define AIL_START_SAMPLE 0xa1fb0
+
+/* S.EXE updates a sound that plays (the falling rocket's whistle in the
+ * credits, its pitch lower each frame) by setting its rate and starting it
+ * again, every frame. Miles starts it from the beginning, under the DMA
+ * buffer's latency; here that's a stutter. A sample still playing keeps on
+ * at its new rate and volume. */
+void s_start_sample(HSAMPLE S);
+void s_start_sample(HSAMPLE S)
+{
+    if (AILSDL_sample_playback_rate(S) <= 0) {   /* the sweep's end: silent */
+        AILSDL_end_sample(S);
+        return;
+    }
+    if (AILSDL_sample_status(S) == SMP_PLAYING) return;
+    AILSDL_start_sample(S);
+}
+
+void sound_hooks_install_s(void)
+{
+    AILSDL_log = ail_log;
+    const char *tr = getenv("GWPORT_AILTRACE");
+    AILSDL_trace = tr ? atoi(tr) : 0;
+    for (unsigned i = 0; i < sizeof ail_hooks / sizeof ail_hooks[0]; i++)
+        hook_jump(ail_hooks[i].off - S_AIL_SHIFT, ail_hooks[i].target, ail_hooks[i].expect, 4);
+    extern char wcs_s_start_sample[];
+    hook_jump(AIL_START_SAMPLE - S_AIL_SHIFT, wcs_s_start_sample, NULL, 0);
+    HANDLE t = CreateThread(NULL, 1 << 20, service_thread, NULL, 0, NULL);
+    SetThreadPriority(t, THREAD_PRIORITY_HIGHEST);
+}
+
 void sound_hooks_install(void)
 {
     AILSDL_log = ail_log;

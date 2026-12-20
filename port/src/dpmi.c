@@ -18,6 +18,11 @@ static int rm_int(int num, CONTEXT *r, uint8_t *rmi)
         return 1;
     if (num == 0x21 && AX(r) == 0x6300)   /* DBCS lead-byte table: none */
         return 0;
+    extern int g_s_exe_mode;
+    if (g_s_exe_mode && num == 0x10 && AH(r) == 0x4F) {   /* S.EXE's VESA calls (s_exe.c) */
+        int s_vbe(CONTEXT *r, uint8_t *rmi);
+        return s_vbe(r, rmi);
+    }
     return 0;
 }
 
@@ -25,8 +30,13 @@ static struct { void *mem; uint32_t size; } blocks[MAX_BLOCKS];
 
 /* Memory budget for DPMI allocations. The game probes memory by allocating
  * until it fails, so there must be a limit; this is a generous 1996 PC. */
-#define MEM_BUDGET (64u << 20)
+static uint32_t MEM_BUDGET = 64u << 20;
 static uint32_t mem_used;
+
+/* S.EXE's memory library (s_exe.c) takes all there is when it sets up its
+ * pools, which left its C library's heap nothing (fopen failed: "Can't read
+ * config.ini!"). Once the pools are set up, there is this much more. */
+void mem_budget_grow(uint32_t more) { MEM_BUDGET += more; }
 
 /* Shared with int 21h/48h, which allocates from the same pool under DOS/4GW. */
 int mem_reserve(uint32_t size)

@@ -158,8 +158,9 @@ void gw_exit(int code)
     void upnp_shutdown(void);
     upnp_shutdown();   /* the router forwarding of network play */
     gw_log("game exited with code %d", code);
-    gw_log("  cd path '%s' hd path '%s' flag1765b=%d",
-           (char *)le_ptr(&img, 3, 0x174b1), (char *)le_ptr(&img, 3, 0x17531), *(uint8_t *)le_ptr(&img, 3, 0x1765b));
+    if (img.num_objects == 4)   /* GW.EXE (not S.EXE, s_exe.c) */
+        gw_log("  cd path '%s' hd path '%s' flag1765b=%d",
+               (char *)le_ptr(&img, 3, 0x174b1), (char *)le_ptr(&img, 3, 0x17531), *(uint8_t *)le_ptr(&img, 3, 0x1765b));
     if (logf) fclose(logf);
     ExitProcess(code);
 }
@@ -252,9 +253,10 @@ static void setup_runtime(int argc, char **argv)
 int main(int argc, char **argv)
 {
     const char *game_dir = NULL;
-    int force_launcher = 0;
+    int force_launcher = 0, s_exe = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game-dir") && i + 1 < argc) game_dir = argv[i + 1];
+        if (!strcmp(argv[i], "--s-exe")) s_exe = 1;   /* the hidden game S\S.EXE (s_exe.c) */
         if (!strcmp(argv[i], "--launcher")) force_launcher = 1;
         if (!strcmp(argv[i], "--debug")) _putenv("GWPORT_DEBUG=1");   /* hotkeys.c: cheat mode on */
     }
@@ -267,7 +269,7 @@ int main(int argc, char **argv)
         launcher_load(&settings);
         int show = force_launcher || settings.show || !launcher_folder_ok(settings.game_dir) ||
                    (GetAsyncKeyState(VK_SHIFT) & 0x8000);
-        if (show && !launcher_run(&settings)) return 0;
+        if (show && !s_exe && !launcher_run(&settings)) return 0;
         launcher_apply(&settings);
         if (settings.game_dir[0]) game_dir = settings.game_dir;
     }
@@ -331,6 +333,14 @@ int main(int argc, char **argv)
     gw_log("GW.EXE loaded at %p (%u bytes, %u relocations)", img.block, (unsigned)img.block_size, img.num_fixups);
     for (int i = 0; i < img.num_objects; i++)
         gw_log("  object %d: %p size %06x", i + 1, img.obj[i].mem, img.obj[i].vsize);
+    if (s_exe) {
+        /* the hidden game (s_exe.c): GW.EXE's image stays loaded, not run,
+         * for EngineRewrite's state that lives in its data */
+        int s_exe_main(const char *args);
+        const char *a = getenv("GWPORT_S_ARGS");
+        s_exe_main(a ? a : "");
+        gw_exit(0);
+    }
 
     {
         extern uint32_t g_code_base, g_code_size, g_data_base, g_data_size;

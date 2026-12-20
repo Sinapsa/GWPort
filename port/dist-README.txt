@@ -67,6 +67,14 @@ are remembered in gwport.ini.
 If a player stops answering, the game pauses with "Waiting for ..."; it goes
 on when the player is back, or press Esc to go on without them.
 
+The hidden game
+---------------
+Click the little rocket in front of the moon at the top of the main menu:
+Gene Wars' secret shooter "Night of the Earthlings" (S\S.EXE in the GAME
+folder) starts in its own window. The credits come first: press Space to
+leave them, then Space again to play. Arrows move, Ctrl fires; Esc in the
+credits returns to Gene Wars.
+
 Problems
 --------
 gwport.log and GW.ERR in the GAME folder describe what happened; please

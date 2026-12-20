@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.70, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.71, 2026-12-20)
+- The hidden shooter "Night of the Earthlings" (S\S.EXE, the credits program) runs in the port: click the little rocket in front of the moon at the top of the main menu. The credits come first (Space to leave them, Space again to play; arrows move, Ctrl fires, Esc ends them), with sound; Gene Wars waits hidden and silent meanwhile. Its S.DAT unlock is supplied by the port (no file is written).
 - Launcher: Play from level no longer moves the pointer to SINGLE PLAYER and clicks it; the game starts the single-player game directly, and sooner.
 - Blueprints of queued buildings are a soft see-through blue, and they (and the order lines) no longer slide away from their place while the view scrolls at other zoom levels.
 - Fixed: on the grass and ice worlds of the later levels the shore waves rolled around the streaks in the sea and around specks in the grass; they now stay on the coasts.

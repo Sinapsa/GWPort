@@ -140,6 +140,18 @@ static int is_cd_marker(const char *path)
            !_stricmp(path + 2, "\\install\\gw.ico");
 }
 
+/* the file name part of a path */
+static const char *base_name(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') b = p + 1;
+    return b;
+}
+/* s_exe.c: S.EXE runs (the hidden game). Its S.DAT (written by GW.EXE when
+ * the campaign is won) unlocks the shooter; the port says it is there
+ * without writing it into the game folder. */
+int g_s_exe_mode;
+
 /* ---- config.ini ----
  * The game's config.ini was written by the DOS installer. The port generates
  * its own instead, so the original installation is never modified. */
@@ -163,6 +175,16 @@ static HANDLE open_config_ini(void)
     WriteFile(h, text, n, &done, NULL);
     SetFilePointer(h, 0, NULL, FILE_BEGIN);
     return h;
+}
+
+/* an empty temporary file (S.DAT for S.EXE) */
+static HANDLE open_empty_file(void)
+{
+    char tmp[MAX_PATH], name[MAX_PATH];
+    GetTempPathA(sizeof(tmp), tmp);
+    GetTempFileNameA(tmp, "gws", 0, name);
+    return CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
 }
 
 static void fill_find(const WIN32_FIND_DATAA *fd)
@@ -297,8 +319,12 @@ int dos_int21(CONTEXT *c)
             access = GENERIC_READ | GENERIC_WRITE;
         }
         HANDLE h;
-        if (AH(c) == 0x3D && (AL(c) & 3) == 0 && !_stricmp(path, "config.ini"))
+        /* GW.EXE opens "config.ini", S.EXE "<its folder>\\config.ini" */
+        if (AH(c) == 0x3D && (AL(c) & 3) == 0 && !_stricmp(base_name(path), "config.ini"))
             h = open_config_ini();
+        else if (g_s_exe_mode && AH(c) == 0x3D && !_stricmp(base_name(path), "S.DAT") &&
+                 GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+            h = open_empty_file();   /* there: an empty file, as the shortcut makes */
         else
             h = CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, disp,
                             FILE_ATTRIBUTE_NORMAL, NULL);
@@ -358,6 +384,7 @@ int dos_int21(CONTEXT *c)
     case 0x43: /* get/set attributes */
         if (AL(c) == 0) {
             if (is_cd_marker(str(c->Edx))) { set_cx(c, 0x21); return 1; }
+            if (g_s_exe_mode && !_stricmp(base_name(str(c->Edx)), "S.DAT")) { set_cx(c, 0x20); return 1; }
             DWORD a = GetFileAttributesA(xpath(c->Edx));
             if (a == INVALID_FILE_ATTRIBUTES) {
                 gw_log("attributes of '%s' failed", xpath(c->Edx));

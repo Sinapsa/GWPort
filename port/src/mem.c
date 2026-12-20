@@ -10,10 +10,11 @@
 #include "hook.h"
 #include "trap.h"
 
-#define POOL_TABLE   0x86c40   /* 256 x {u32 linear, u32 selector, u32 size} */
 #define POOL_ENTRIES 256
-#define FREE_LIST    0x87840   /* 256 x 18-byte nodes {u32 linear, u32 size, next, prev, ...} */
 #define FREE_NODES   256
+/* GW.EXE's (S.EXE's: mem_hooks_install_s) */
+static uint32_t POOL_TABLE = 0x86c40;   /* 256 x {u32 linear, u32 selector, u32 size} */
+static uint32_t FREE_LIST = 0x87840;    /* 256 x 18-byte nodes {u32 linear, u32 size, next, prev, ...} */
 
 uint32_t dos_fake_to_real(uint32_t linear);
 
@@ -38,6 +39,11 @@ uint32_t mem_setup_pools(void)
             node[0] = dos_fake_to_real(node[0]);
         }
         gw_log("memory pools: %d DOS block(s) relocated", n);
+        extern int g_s_exe_mode;
+        if (g_s_exe_mode) {
+            void mem_budget_grow(uint32_t more);
+            mem_budget_grow(16u << 20);
+        }
     }
     return r;
 }
@@ -47,4 +53,14 @@ void mem_hooks_install(void)
     extern char wct_mem_setup_pools[];
     static const uint8_t prologue[] = {0x53, 0x51, 0x52, 0x56, 0x57, 0x55};
     orig_setup_pools = hook_wrap(0x821f0, wct_mem_setup_pools, sizeof(prologue), prologue, sizeof(prologue));
+}
+
+/* S.EXE (s_exe.c) has the same memory library: setup at code 0x17f6c */
+void mem_hooks_install_s(void)
+{
+    extern char wct_mem_setup_pools[];
+    static const uint8_t prologue[] = {0x53, 0x51, 0x52, 0x57, 0x55};
+    POOL_TABLE = 0x14fe38;
+    FREE_LIST = 0x150a38;
+    orig_setup_pools = hook_wrap(0x17f6c, wct_mem_setup_pools, sizeof(prologue), prologue, sizeof(prologue));
 }

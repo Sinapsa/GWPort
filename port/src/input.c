@@ -399,6 +399,8 @@ static void modern_move(void);
 
 void LbInputMouseMove(long x, long y)
 {
+    extern int g_s_exe_mode;
+    if (g_s_exe_mode) return;   /* S.EXE (s_exe.c): keyboard only; this path is GW.EXE's mouse */
     mouse_move_raw(x, y);
     modern_move();
 }
@@ -463,6 +465,12 @@ static void mouse_button_raw(int button, unsigned char pressed)
  * moved more than DRAG_PX it becomes v1.1's left press where it started
  * (a box), released before that it is a right click. */
 #define CUR_IFC        0x157e8
+#define IFC_MAIN_MENU  0x84ad8   /* IFCTitle */
+/* the rocket in front of the moon at the menu's top (640x480) */
+#define ROCKET_X0 312
+#define ROCKET_X1 362
+#define ROCKET_Y0 52
+#define ROCKET_Y1 92
 #define PEND_IFC       0x157ec
 #define IFC_LEVEL      0x85e9a
 #define GADGET_HIT     0x15816   /* s16: the level's gadget under the pointer, 5 = the map */
@@ -797,6 +805,8 @@ static void modern_poll(void)
 
 void LbInputMouseButton(int button, unsigned char pressed)
 {
+    extern int g_s_exe_mode;
+    if (g_s_exe_mode) return;
     if (button < 0 || button > 2) return;
     if (!pressed) {
         if (button == 0 && left_wait) {   /* a click on the ground: deselect */
@@ -814,6 +824,15 @@ void LbInputMouseButton(int button, unsigned char pressed)
         return;
     }
     int b = button;
+    /* the main menu's rocket, in front of the moon: the hidden game (s_exe.c) */
+    if (button == 0 && D32(CUR_IFC) == g_data_base + IFC_MAIN_MENU && !D32(PEND_IFC)) {
+        int x = ptr_x, y = ptr_y;   /* the game takes it over at its next poll */
+        int s_exe_launch(void);
+        if (x >= ROCKET_X0 && x <= ROCKET_X1 && y >= ROCKET_Y0 && y <= ROCKET_Y1 && s_exe_launch()) {
+            sent_as[0] = -2;   /* swallowed, and its release */
+            return;
+        }
+    }
     /* right with a building armed: unpicked (modern); classic too with
      * Shift held (v1.1's right would deselect him) */
     int on_modern = modern_on_map();    /* sets modern */

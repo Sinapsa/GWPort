@@ -340,6 +340,13 @@ static int open_device(void)
     return 1;
 }
 
+void AILSDL_pause_output(int pause)
+{
+    if (!stream) return;
+    if (pause) SDL_PauseAudioStreamDevice(stream);
+    else SDL_ResumeAudioStreamDevice(stream);
+}
+
 /******************************************************************************/
 /* startup, preferences, drivers */
 

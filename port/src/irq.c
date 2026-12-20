@@ -47,9 +47,14 @@ void pit_write(uint16_t port, uint8_t v)
     }
 }
 
+/* set while the game thread waits in a safe place outside game code: S.EXE's
+ * frame present (s_exe.c), reached from its retrace polling, between two of
+ * its instructions as on real hardware */
+volatile int g_irq_safe;
+
 static int in_game_code(uint32_t eip)
 {
-    return eip - g_code_base < g_code_size;
+    return eip - g_code_base < g_code_size || g_irq_safe;
 }
 
 static DWORD WINAPI timer_thread(LPVOID arg)

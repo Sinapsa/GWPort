@@ -43,6 +43,10 @@ _wct_\name:
         WC_THUNK cd_hook_mscdex_version, 0
         WC_THUNK snd_debug_print, 1
         WC_THUNK AILSDL_ms_clock, 0
+        /* S.EXE's VESA queries (s_exe.c) */
+        WC_THUNK s_vbe_present, 0
+        WC_THUNK s_vbe_mode_ok, 1
+        WC_THUNK s_vbe_mode_info, 1
 
 /* CDECL_THUNK name, nargs  defines _wcs_<name> for game functions that take
  * their arguments on the stack (Watcom __cdecl): copies the arguments and
@@ -91,6 +95,7 @@ _wcs_\name:
         CDECL_THUNK AILSDL_set_sample_address, 3
         CDECL_THUNK AILSDL_set_sample_type, 3
         CDECL_THUNK AILSDL_start_sample, 1
+        CDECL_THUNK s_start_sample, 1
         CDECL_THUNK AILSDL_stop_sample, 1
         CDECL_THUNK AILSDL_resume_sample, 1
         CDECL_THUNK AILSDL_end_sample, 1

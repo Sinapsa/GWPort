@@ -6,6 +6,11 @@ int bios_int(int num, CONTEXT *c)
 {
     switch (num) {
     case 0x10:
+        if (AH(c) == 0x4F) {
+            extern int g_s_exe_mode;
+            int s_vbe(CONTEXT *r, uint8_t *rmi);
+            if (g_s_exe_mode && s_vbe(c, NULL)) return 1;   /* S.EXE (s_exe.c) */
+        }
         gw_log("int 10h ax=%04x bx=%04x", AX(c), BX(c));
         if (AH(c) == 0x4F) {          /* VESA: report unsupported for now */
             set_ax(c, 0x014F);
@@ -36,6 +41,8 @@ int port_in(uint16_t port, int size, uint32_t *value)
     if (video_port_in(port, value) || input_port_in(port, value))
         return 1;
     if (port == 0x3DA) {               /* VGA input status: toggle retrace bits */
+        extern int g_s_exe_mode;
+        if (g_s_exe_mode) { void s_present(int force); s_present(0); }
         static uint8_t t;
         t ^= 0x09;
         *value = t;
