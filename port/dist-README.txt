@@ -74,8 +74,8 @@ Gene Wars' secret shooter "Night of the Earthlings" (S\S.EXE in the GAME
 folder) starts in its own window. The credits come first: press Space to
 leave them, then Space again to play. Arrows or W A S D move, Ctrl or the
 left mouse button fires; Esc in the credits returns to Gene Wars. It also
-starts after you win the last level. It runs at 30 frames a second, about
-as fast as on a PC of its day; GWPORT_S_FPS=N sets another speed.
+starts after you win the last level. GWPORT_S_FPS=N sets its speed
+(frames a second, 60 by default).
 
 Problems
 --------

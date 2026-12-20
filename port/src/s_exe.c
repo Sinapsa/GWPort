@@ -35,6 +35,7 @@ static void s_patch_window(uint8_t *code, uint32_t size);
 #define S_CODE_CMain      0x2dc53
 #define S_CODE_saved_ds   0x1d54d
 #define S_CODE_frame_limit 0x638c   /* s_frame_limit */
+static uint64_t last_input_frame;   /* input_frame_s (input.c) last called */
 /* object 2: data (Watcom runtime variables) */
 #define S_DATA_dynend     0x56b8
 #define S_DATA_curbrk     0x56bc
@@ -159,6 +160,11 @@ void s_present(int force)
     uint64_t now = SDL_GetTicks();
     if (!force && now - last_present < 15) return;
     last_present = now;
+    if (now - last_input_frame >= 50) {   /* the credits: no s_frame_limit */
+        void input_frame_s(void);
+        input_frame_s();
+        last_input_frame = now;
+    }
     bank_out();
     uint8_t *phys = *(uint8_t **)(gw_data() + LBD_PHYS_SCREEN);
     if (phys) memcpy(phys, fb, FB_W * FB_H);
@@ -334,20 +340,24 @@ void hooks_install_s(void)
  * 1/100 s). On DOS that clock moved 18.2 times a second, so the frame's
  * time was nearly always 0 and every frame took 16 ms more than its drawing
  * and its copy into the banked VESA window: about 30 frames/s on a Pentium
- * of its day. The port draws at once and ran it at 63 (the ship moves 8
- * pixels a frame, 0x7747: twice as fast). The limiter is replaced: frames
- * GWPORT_S_FPS apart (default 30), timers and keys let in while it waits. */
+ * of its day; the port draws at once, which gives 63 (the ship moves 8
+ * pixels a frame, 0x7747). The limiter is replaced by exact pacing: frames
+ * GWPORT_S_FPS apart (default 60, the limiter's own aim; the user chose it
+ * over 30), timers and keys let in while it waits. */
 uint32_t s_frame_limit(uint32_t a);
 uint32_t s_frame_limit(uint32_t a)
 {
     (void)a;
+    void input_frame_s(void);
+    input_frame_s();   /* key releases held for a frame (input.c) */
+    last_input_frame = SDL_GetTicks();
     static uint64_t next, since;
     static uint64_t period;
     static int frames;
     if (!period) {
         const char *e = getenv("GWPORT_S_FPS");
-        int fps = e ? atoi(e) : 30;
-        if (fps < 10 || fps > 200) fps = 30;
+        int fps = e ? atoi(e) : 60;
+        if (fps < 10 || fps > 200) fps = 60;
         period = SDL_NS_PER_SECOND / (uint64_t)fps;
         gw_log("S.EXE: %d frames/s (GWPORT_S_FPS)", fps);
     }

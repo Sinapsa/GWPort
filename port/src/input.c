@@ -118,9 +118,10 @@ int keyboard_int16(CONTEXT *c)
 }
 
 /* bfwindows.h interface: TbBool is unsigned char */
-/* S.EXE's shooter (s_exe.c) moves with the arrows and fires with Ctrl;
- * W A S D move too (as the arrows), the left mouse button fires (Ctrl,
- * LbInputMouseButton). It has no typing (no name entry). */
+/* S.EXE's shooter (s_exe.c) moves with the arrows and fires with Right
+ * Ctrl or Numpad 0 (lbKeyOn 0x14fd1c, E0 keys at +0x80: 0x14fdb9 = E0 1D);
+ * W A S D move too (as the arrows), Left Ctrl and the left mouse button
+ * fire (as Right Ctrl, LbInputMouseButton). It has no typing. */
 static unsigned s_exe_key(unsigned code)
 {
     switch (code) {
@@ -128,6 +129,7 @@ static unsigned s_exe_key(unsigned code)
     case 0x1e: return 0x14b;   /* A: left */
     case 0x1f: return 0x150;   /* S: down */
     case 0x20: return 0x14d;   /* D: right */
+    case 0x1d: return 0x11d;   /* Left Ctrl: Right Ctrl */
     }
     return code;
 }
@@ -357,6 +359,18 @@ static void debug_keys(void)
 #define IFC_MAIN_MENU  0x84ad8   /* IFCTitle */
 #define PEND_IFC       0x157ec
 static void modern_poll(void);
+/* S.EXE never calls LbInputPoll (GW.EXE's poll): s_exe.c calls this once
+ * a frame, so a release held back above (the click's Ctrl, a quick tap)
+ * still reaches the game. */
+void input_frame_s(void);
+void input_frame_s(void)
+{
+    int n = ndeferred;
+    ndeferred = 0;
+    npressed_now = 0;
+    for (int i = 0; i < n; i++) kb_code(deferred[i], 0);
+}
+
 void LbInputPoll(void);
 void LbInputPoll(void)
 {
@@ -835,7 +849,7 @@ void LbInputMouseButton(int button, unsigned char pressed)
 {
     extern int g_s_exe_mode;
     if (g_s_exe_mode) {   /* the shooter: left fires (Ctrl), see s_exe_key */
-        if (button == 0) kb_press_release(0x1d, pressed);
+        if (button == 0) kb_press_release(0x11d, pressed);   /* Right Ctrl */
         return;
     }
     if (button < 0 || button > 2) return;
