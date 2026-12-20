@@ -1387,6 +1387,31 @@ static void net_auto_poll(void)
 #define BRIEF_STAGE  0x9a9
 #define BRIEF_GO     0x9b7
 static int start_state, start_level, start_brief;   /* start_brief: stay on the briefing */
+
+/* The main menu's SINGLE PLAYER, as its Update (0x60eb0, IFCTitle; hit
+ * test 0x98ed0, ids 0..3 through the table at 0x60e9c) does it for id 0
+ * (0x60ed9) with the mouse released (0x9f49c bit 3): when the game is
+ * installed (0x17662 bit 0; else it quits with a message, as the options'
+ * Load) the local player is cleared (0x86c10, memset: eax, dl, ebx) and set
+ * up (0x659f0: eax the player, edx 0, ebx 0x96), 0x96 bytes at 0x1aee2
+ * cleared, the click sound played (0x268b0, left out here), and the
+ * briefing plugged in (0x157ec = 0x86a11, 0x157f0 = the menu). Without
+ * moving the pointer or clicking (user, 2026-12-20). 0: not done. */
+#define F_MEMSET      0x86c10
+#define F_PLAYER_NEW  0x659f0
+#define TITLE_CLEARED 0x1aee2
+#define GAME_FLAGS    0x17662   /* bit 0: installed (SINGLE PLAYER and Load test it) */
+static int title_single_player(void)
+{
+    if (cur_ifc != g_data_base + IFC_MAIN_MENU || !(D8(GAME_FLAGS) & 1)) return 0;
+    uint32_t pl = g_data_base + PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+    GAME_CALL(F_MEMSET, pl, 0, PLAYER_SIZE, 0);
+    GAME_CALL(F_PLAYER_NEW, pl, 0, 0x96, 0);
+    GAME_CALL(F_MEMSET, g_data_base + TITLE_CLEARED, 0, 0x96, 0);
+    D32(IFC_PLUG_IN) = g_data_base + IFC_BRIEFING;
+    D32(IFC_PULL_OUT) = cur_ifc;
+    return 1;
+}
 static uint64_t start_at;
 static void start_poll(void)
 {
@@ -1402,7 +1427,12 @@ static void start_poll(void)
     switch (start_state) {
     case 1:   /* the main menu */
         if (in_brief) start_state = 2;
-        else if (in_menu && now - ifc_since >= 1500) { auto_click(320, 100, "start: SINGLE PLAYER"); start_at = now + 2000; }
+        else if (in_menu && title_single_player()) {
+            uint32_t pl = PLAYERS + PLAYER_SIZE * D8(CUR_PLAYER);
+            D8(pl + PLAYER_LEVEL) = (uint8_t)(start_level - 1);   /* the clear took it */
+            gw_log("start: SINGLE PLAYER called at %llu ms", (unsigned long long)now);
+            start_at = now + 2000;
+        } else if (in_menu && now - ifc_since >= 1500) { auto_click(320, 100, "start: SINGLE PLAYER (game flag 0x17662 not set)"); start_at = now + 2000; }
         break;
     case 2:   /* the briefing: its stage is reset to 0 when it opens */
         if (in_brief && D8(BRIEF_OBJ + BRIEF_STAGE) < 7) {
