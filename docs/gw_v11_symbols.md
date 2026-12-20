@@ -600,29 +600,29 @@ The "IPX" service talks to an external real-mode driver through a shared command
 | 0x64540 | code | `IFCCustom::SetService(this, kind)` | wc | verified | IFCCustom (0x858e9) +0x3f9 kind: 0 network (only in network mode, else 1), 1 serial, 2 modem; service type +0x429 = 1 or COM port (+0x3fe) + 1. |
 | 0x63798 | code | the connection button's step (`jge` after `cmp $2`) | inline | patched | Steps 0 → 1 → 2 → 0. Port `net.c` makes it a `jmp`: always 0, NETWORK (modem and serial off). |
 
-## S.EXE, the hidden game (port `s_exe.c`; code/data offsets in S.EXE's objects 1/2)
+## S.EXE, the hidden game (port `s_exe.c`; code/data offsets in S.EXE's objects 1/2; Obj "S code"/"S data", so tools/gen_gwlink.py never takes them for GW.EXE symbols)
 
 S.EXE is the credits program in GAME\S with the shooter "Night of the Earthlings". LE, 3 objects (code 0x42afc, data 0x173130, stack); the same Watcom start-up and Bullfrog libraries as GW.EXE, older builds. The port loads it with `--s-exe` (main.c) beside GW.EXE's image (EngineRewrite's screen state lives in GW.EXE's data).
 
 | Offset | Obj | Name | Notes | Status |
 |---|---|---|---|---|
-| 0x2dca2 / 0x2dc53 | code | `__InitRtns` / `__CMain` | Run by `s_exe_main` like GW.EXE's. | verified |
-| 0x1d54d | code | saved DS | | verified |
-| 0x56b8..0x56f4 | data | runtime variables (dynend, curbrk, LpCmdLine, LpPgmName, psp, STACKLOW, STACKTOP, no87, Extender, Envptr, osmajor/minor) | GW.EXE's offsets − 0x60a4. | verified |
-| 0x7aa0..0x16b128 | data | bss | | verified |
-| 0x1c80 | code | main loop | S.DAT check 0x63dc, then credits/title 0x1040 while 0x47cc, then the shooter (0x14a8, 0x1730) while 0x8813c bit 1. | verified |
-| 0x63dc | code | S.DAT check | Opens "S.DAT" (data 0x150); found: 0x881f8 = 1 (the shooter can be started). The port answers with an empty file (dos.c). | verified |
-| 0x34 | code | menu keys | Reads the last scancode 0x14fe1c: Space (0x39) or Enter's release (0x9c) at 0x1a8: credits (0x881b9) → title, title → game (0x88144 = 0); Esc 0xb4. | verified |
-| 0x1d5c | code | one credits frame | Rocket sound 0x5e9c (mode 3, rate falling each frame). | verified |
-| 0x638c / 0x19568 | code | frame limiter / `delay(ms)` | delay = Watcom's calibrated loop of int 21h 2Ch calls (calibrated in `__InitRtns`): the port must answer 2Ch fast (no present there). | verified |
-| 0x1c5f4 | code | int 9 handler | lbKeyOn 0x14fd1c[256], last scancode 0x14fe1c, modifiers 0x14fe1d, lbInkey 0x14fe1e. | verified |
-| 0x16bfc..0x19132, 0x1a6be..0x1a8cf | code | the VESA window as constants | 21 × `0xA0000` and 4 × `0xB0000` (the blit clip): rewritten to the port's window (Windows keeps 0xA0000 reserved). Two other 0xA0000 are sizes and stay: 0x18006 (first DOS block tried) and 0x1856c (below it, DOS memory). | patched |
-| 0x1daa4 / 0x1db68 / 0x1d8c0 | code | VESA present / mode in list / mode info | Read the answers from the DOS buffer (0x16468c, a real-mode address): replaced (`s_vbe_*`): mode 0x101 only; mode info to 0x164692 (granularity KB), 0x164684 (bytes per line), 0x164686 / 0x164688 (width / height). | replaced |
-| 0x500c | data | video mode table | 38-byte entries {w, h, bpp, …, mode @+0xa}. | verified |
-| 0x17f6c | code | `setup_memory_pools` | As GW.EXE's 0x821f0: pool table 0x14fe38, free list 0x150a38. Wrapped (DOS blocks relocated, then 16 MB more budget for the C heap). | wrapped |
-| 0x173f0 | code | config.ini reader | `fopen("..\\config.ini")`; failed when the pools had taken all memory. | verified |
-| 0x1ca90 | code | play sample (modes 1..3) | Mode 3 restarts a playing sample (AIL_start_sample) with new volume/pan/rate. | verified |
-| 0x227e0..0x26840 | code | Miles AIL 3.03 API | GW.EXE's entry points − 0x7d930 (all 66 prologues match; the wrappers' "AIL_…(" strings agree). Redirected to the SDL backend (`sound_hooks_install_s`); start_sample: a playing sample is not restarted. | replaced |
+| 0x2dca2 / 0x2dc53 | S code | `__InitRtns` / `__CMain` | Run by `s_exe_main` like GW.EXE's. | verified |
+| 0x1d54d | S code | saved DS | | verified |
+| 0x56b8..0x56f4 | S data | runtime variables (dynend, curbrk, LpCmdLine, LpPgmName, psp, STACKLOW, STACKTOP, no87, Extender, Envptr, osmajor/minor) | GW.EXE's offsets − 0x60a4. | verified |
+| 0x7aa0..0x16b128 | S data | bss | | verified |
+| 0x1c80 | S code | main loop | S.DAT check 0x63dc, then credits/title 0x1040 while 0x47cc, then the shooter (0x14a8, 0x1730) while 0x8813c bit 1. | verified |
+| 0x63dc | S code | S.DAT check | Opens "S.DAT" (data 0x150); found: 0x881f8 = 1 (the shooter can be started). The port answers with an empty file (dos.c). | verified |
+| 0x34 | S code | menu keys | Reads the last scancode 0x14fe1c: Space (0x39) or Enter's release (0x9c) at 0x1a8: credits (0x881b9) → title, title → game (0x88144 = 0); Esc 0xb4. | verified |
+| 0x1d5c | S code | one credits frame | Rocket sound 0x5e9c (mode 3, rate falling each frame). | verified |
+| 0x638c / 0x19568 | S code | frame limiter / `delay(ms)` | delay = Watcom's calibrated loop of int 21h 2Ch calls (calibrated in `__InitRtns`): the port must answer 2Ch fast (no present there). | verified |
+| 0x1c5f4 | S code | int 9 handler | lbKeyOn 0x14fd1c[256], last scancode 0x14fe1c, modifiers 0x14fe1d, lbInkey 0x14fe1e. | verified |
+| 0x16bfc..0x19132, 0x1a6be..0x1a8cf | S code | the VESA window as constants | 21 × `0xA0000` and 4 × `0xB0000` (the blit clip): rewritten to the port's window (Windows keeps 0xA0000 reserved). Two other 0xA0000 are sizes and stay: 0x18006 (first DOS block tried) and 0x1856c (below it, DOS memory). | patched |
+| 0x1daa4 / 0x1db68 / 0x1d8c0 | S code | VESA present / mode in list / mode info | Read the answers from the DOS buffer (0x16468c, a real-mode address): replaced (`s_vbe_*`): mode 0x101 only; mode info to 0x164692 (granularity KB), 0x164684 (bytes per line), 0x164686 / 0x164688 (width / height). | replaced |
+| 0x500c | S data | video mode table | 38-byte entries {w, h, bpp, …, mode @+0xa}. | verified |
+| 0x17f6c | S code | `setup_memory_pools` | As GW.EXE's 0x821f0: pool table 0x14fe38, free list 0x150a38. Wrapped (DOS blocks relocated, then 16 MB more budget for the C heap). | wrapped |
+| 0x173f0 | S code | config.ini reader | `fopen("..\\config.ini")`; failed when the pools had taken all memory. | verified |
+| 0x1ca90 | S code | play sample (modes 1..3) | Mode 3 restarts a playing sample (AIL_start_sample) with new volume/pan/rate. | verified |
+| 0x227e0..0x26840 | S code | Miles AIL 3.03 API | GW.EXE's entry points − 0x7d930 (all 66 prologues match; the wrappers' "AIL_…(" strings agree). Redirected to the SDL backend (`sound_hooks_install_s`); start_sample: a playing sample is not restarted. | replaced |
 
 ## Strings / misc data
 
