@@ -701,6 +701,8 @@ static int glide_picture(const PathPt *pts, int n, int w, int h)
     compose(A->img, A->snap, A->x, A->y, B->img, B->snap, B->x, B->y, vx, vy, e->img, e->snap, w, h);
     fx_shift_x = (int)lround(e->x - vx);
     fx_shift_y = (int)lround(e->y - vy);
+    lbScreenView.lines_dx = fx_shift_x;   /* the lines layer moves with it */
+    lbScreenView.lines_dy = fx_shift_y;
     return 1;
 }
 
@@ -721,7 +723,7 @@ static void zoom_tween(double a)
     if (glide_picture(pts, n, w, h)) LbScreenPresentTween(tw_buf);
     else LbScreenPresentTween(pts[n - 1].img == cur ? cur : pts[n - 1].img);
     in_tween = 0;
-    fx_shift_x = fx_shift_y = 0;
+    fx_shift_x = fx_shift_y = 0; lbScreenView.lines_dx = lbScreenView.lines_dy = 0;
     tw_count++;
 }
 
@@ -739,8 +741,10 @@ static void glide_frame(uint8_t *ps, int w, int h)
     if (glide_picture(pts, n, w, h) && (uintptr_t)ps != (uintptr_t)D32(LBD_WSCREEN)) {
         memcpy(ps, tw_buf, (size_t)w * h);
         glided = ps;
-    } else
+    } else {
         fx_shift_x = fx_shift_y = 0;
+        lbScreenView.lines_dx = lbScreenView.lines_dy = 0;
+    }
 }
 
 /* lbScreenAfterPresent: a pending canvas switch, between two frames. The
@@ -752,7 +756,7 @@ static void glide_frame(uint8_t *ps, int w, int h)
  * map draw a full redraw. */
 static void zoom_after_present(void)
 {
-    fx_shift_x = fx_shift_y = 0;
+    fx_shift_x = fx_shift_y = 0; lbScreenView.lines_dx = lbScreenView.lines_dy = 0;
     if (glided) {
         if (hist_n && (uintptr_t)glided == (uintptr_t)D32(LBD_PHYS_SCREEN))
             memcpy(glided, hist[HIST - 1].img, (size_t)tw_w * tw_h);

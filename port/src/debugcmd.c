@@ -1641,6 +1641,7 @@ void debugcmd_settings(void)
         {"GWPORT_FULLSCREEN", "window"},
         {"GWPORT_FILTER", "sharp"},
         {"GWPORT_EPX", "off"},
+        {"GWPORT_BLUEPRINT_ALPHA", "120 (queued buildings' blue, 1..255 opacity)"},
         {"GWPORT_CONSOLE", "no console; the log is gwport.log in the game folder (1: console + logs\\ beside gwport.exe)"},
         {"GWPORT_NTSC", "off"},
         {"GWPORT_FPS_LIMIT", "game default"},

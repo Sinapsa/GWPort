@@ -994,10 +994,18 @@ static void LbScreenPresent1(void)
             lines_tex_h = lines_tex ? h : 0;
         }
         if (lines_tex && SDL_LockTexture(lines_tex, NULL, &pixels, &pitch)) {
+            /* moved with the map while it glides (lines_dx / dy) */
+            int dx = v->lines_dx, dy = v->lines_dy;
             for (int y = 0; y < h; y++) {
-                const unsigned char *s = v->lines + (size_t)y * w;
                 uint32_t *d = (uint32_t *)((unsigned char *)pixels + (size_t)y * pitch);
-                for (int x = 0; x < w; x++) d[x] = s[x] ? (lbSdlPalette32[s[x]] | 0xff000000u) : 0;
+                int sy = y - dy;
+                if (sy < 0 || sy >= h) { memset(d, 0, (size_t)w * 4); continue; }
+                const unsigned char *s = v->lines + (size_t)sy * w;
+                const unsigned char *al = v->lines_alpha ? v->lines_alpha + (size_t)sy * w : NULL;
+                for (int x = 0; x < w; x++) {
+                    int sx = x - dx;
+                    d[x] = sx >= 0 && sx < w && s[sx] ? ((lbSdlPalette32[s[sx]] & 0xffffffu) | (uint32_t)(al ? al[sx] : 255) << 24) : 0;
+                }
             }
             SDL_UnlockTexture(lines_tex);
             draw_sharp(6, lines_tex, &crop, &area, true);

@@ -584,12 +584,17 @@ static float rope_d, rope_phase;
  * frame: the map redraws only what changed and keeps parts of the frame,
  * so pixels drawn there stayed behind. */
 static uint8_t *lines_buf;
+static uint8_t *lines_alpha;   /* each pixel's opacity: ropes solid, blueprints see-through */
 static int lines_w, lines_h, lines_used;
+#define BP_ALPHA 120           /* the blueprints' opacity, 47 % (user: more transparent than v0.9.61's every
+                                  * other pixel solid); GWPORT_BLUEPRINT_ALPHA = 1..255 sets it */
+static int bp_alpha = -1;
 
 static void rope_px(int x, int y, int shade)
 {
     if (x < 0 || y < 0 || x >= rope_pitch || y >= rope_h || (x < rope_left && y < 480)) return;
     rope_ws[y * rope_pitch + x] = (uint8_t)(rope_ramp + shade);
+    lines_alpha[y * rope_pitch + x] = 255;
     lines_used = 1;
 }
 
@@ -614,11 +619,14 @@ static void rope_begin(void)
     rope_h = (int)D32(LBD_GHEIGHT);
     if (!lines_buf || lines_w != rope_pitch || lines_h != rope_h) {
         free(lines_buf);
+        free(lines_alpha);
         lines_buf = calloc((size_t)rope_pitch * rope_h, 1);
+        lines_alpha = calloc((size_t)rope_pitch * rope_h, 1);
+        if (!lines_alpha) { free(lines_buf); lines_buf = NULL; }
         lines_w = lines_buf ? rope_pitch : 0;
         lines_h = lines_buf ? rope_h : 0;
     } else if (lines_used)
-        memset(lines_buf, 0, (size_t)lines_w * lines_h);
+        memset(lines_buf, 0, (size_t)lines_w * lines_h);   /* the alpha only counts where an index is */
     lines_used = 0;
     rope_ws = lines_buf;
     rope_left = *(const uint16_t *)DPTR(MAP_LEFT);
@@ -740,8 +748,9 @@ static void footprint_setup(void)
  * view-relative in the graphics window, ebx the frame, cl the owner's
  * colour base 0xc0 + owner * 16) with draw flags 0x9cab8 = 0. Here: the
  * frame is saved, each queued building drawn that way, every pixel it
- * changed goes into the lines layer as the blue of its brightness (every
- * other pixel, so the ground shows through), and the frame is put back. */
+ * changed goes into the lines layer as the blue of its brightness, at
+ * BP_ALPHA opacity (v0.9.69; before, every other pixel solid), and the
+ * frame is put back. */
 #define BLD_ANIMS    0x156d0   /* building family -> its anim table */
 #define SPRITE_DRAW  0x819c0
 #define GWIN_SPRITE  0x86338   /* graphics window: eax x, edx y, ebx w, ecx h */
@@ -806,15 +815,20 @@ static void blueprints(void)
     LbPaletteGet(pal);
     static uint8_t map[256], done[256];
     memset(done, 0, sizeof done);
+    if (bp_alpha < 0) {
+        const char *e = getenv("GWPORT_BLUEPRINT_ALPHA");
+        bp_alpha = e && atoi(e) >= 1 && atoi(e) <= 255 ? atoi(e) : BP_ALPHA;
+    }
     for (int y = 0; y < h; y++) {
         const uint8_t *a = before + (size_t)y * pitch;
         const uint8_t *b = ws + (size_t)y * pitch;
-        uint8_t *l = lines_buf + (size_t)y * pitch;
+        uint8_t *l = lines_buf + (size_t)y * pitch, *la = lines_alpha + (size_t)y * pitch;
         for (int x = (y < 480 ? left : 0); x < pitch; x++) {
-            if (a[x] == b[x] || ((x + y) & 1)) continue;
+            if (a[x] == b[x]) continue;
             uint8_t c = b[x];
             if (!done[c]) { map[c] = blue_of(pal, c); done[c] = 1; }
             l[x] = map[c];
+            la[x] = (uint8_t)bp_alpha;
             lines_used = 1;
         }
     }
@@ -903,6 +917,7 @@ void queue_map_lines(void)
     if (shift_held()) map_lines(sel, hover);
     if (lines_used && lines_buf) {
         lbScreenView.lines = lines_buf;
+        lbScreenView.lines_alpha = lines_alpha;
         lbScreenView.lines_w = lines_w;
         lbScreenView.lines_h = lines_h;
     } else

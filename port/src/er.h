@@ -49,6 +49,8 @@ typedef struct TbScreenView {
     float view_w, view_h;           /* > 0: the shape shown (the screen has a margin) */
     const unsigned char *lines;     /* lines_w x lines_h palette indices over the map (0 = none), under the GUI layer */
     int lines_w, lines_h;
+    int lines_dx, lines_dy;      /* shown at (x + dx, y + dy): with the map's glide */
+    const unsigned char *lines_alpha;   /* per lines pixel its opacity (255 solid); NULL: solid */
 } TbScreenView;
 extern TbScreenView lbScreenView;
 extern void (*lbScreenTween)(double a);

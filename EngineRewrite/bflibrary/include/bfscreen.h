@@ -261,9 +261,15 @@ typedef struct TbScreenView {
     float view_w, view_h;
     /* Port addition: a layer over the map, under the GUI layer: lines_w x
      * lines_h palette indices in screen (canvas) pixels, 0 = transparent,
-     * drawn through the screen's crop (the port's queue lines). NULL: none. */
+     * drawn through the screen's crop (the port's queue lines). NULL: none.
+     * lines_dx / lines_dy: the layer's pixel (x, y) is shown at (x + dx,
+     * y + dy), as the map picture is while it glides between frames. */
     const unsigned char *lines;
     int lines_w, lines_h;
+    int lines_dx, lines_dy;
+    /* Port addition: per lines pixel its opacity (255 solid); NULL: all
+     * solid. The port's blueprints are see-through. */
+    const unsigned char *lines_alpha;
 } TbScreenView;
 /** In-between pictures: while LbScreenLimitFrameRate() waits for a frame's
  * time, lbScreenTween(a) is called so that pictures come lbScreenTweenRate
