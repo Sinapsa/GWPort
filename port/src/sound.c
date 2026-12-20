@@ -428,16 +428,67 @@ extern char wct_snd_debug_print[], wct_AILSDL_ms_clock[];
  * credits, its pitch lower each frame) by setting its rate and starting it
  * again, every frame. Miles starts it from the beginning, under the DMA
  * buffer's latency; here that's a stutter. A sample still playing keeps on
- * at its new rate and volume. */
+ * at its new rate and volume (the mixer reads the rate live, so the pitch
+ * slides down). The whistle starts at 7x its rate (154 kHz): its 2.35 s
+ * run out within a third of a second and it starts again, lower each time.
+ * Waiting for the next frame's call (73 ms apart in the credits) left a
+ * gap, the skip the user heard. While the rate keeps changing from call to
+ * call (a sweep: the same sound, calls < 250 ms apart) the sample loops, so
+ * it restarts at its end at once; s_sound_tick lets the pass end once the
+ * calls stop. A sound started again at its own rate (a shot) is a one-shot. */
+#define S_SWEEP_SLOTS 16
+static struct { HSAMPLE s; const void *data; int32_t rate; uint64_t at; int looped; } s_sweep[S_SWEEP_SLOTS];
+
 void s_start_sample(HSAMPLE S);
 void s_start_sample(HSAMPLE S)
 {
-    if (AILSDL_sample_playback_rate(S) <= 0) {   /* the sweep's end: silent */
+    int32_t rate = AILSDL_sample_playback_rate(S);
+    int k, free_k = -1;
+    for (k = 0; k < S_SWEEP_SLOTS && s_sweep[k].s != S; k++)
+        if (free_k < 0 && !s_sweep[k].s) free_k = k;
+    if (rate <= 0) {   /* the sweep's end: silent */
+        if (k < S_SWEEP_SLOTS) s_sweep[k].s = NULL;
         AILSDL_end_sample(S);
         return;
     }
+    uint64_t now = GetTickCount64();
+    int sweep = 0;
+    if (k < S_SWEEP_SLOTS)
+        sweep = now - s_sweep[k].at < 250 && s_sweep[k].rate != rate && s_sweep[k].data == S->start[0];
+    else if (free_k >= 0)
+        k = free_k;
+    else
+        k = 0;
+    s_sweep[k].s = S;
+    s_sweep[k].data = S->start[0];
+    s_sweep[k].rate = rate;
+    s_sweep[k].at = now;
+    if (sweep) {
+        AILSDL_set_sample_loop_count(S, 0);   /* again from the start at its end */
+        s_sweep[k].looped = 1;
+    } else if (s_sweep[k].looped) {
+        AILSDL_set_sample_loop_count(S, 1);
+        s_sweep[k].looped = 0;
+    }
     if (AILSDL_sample_status(S) == SMP_PLAYING) return;
     AILSDL_start_sample(S);
+}
+
+/* from s_present (s_exe.c): a looping sweep whose calls stopped, or whose
+ * channel got another sound, plays its pass to the end */
+void s_sound_tick(void);
+void s_sound_tick(void)
+{
+    uint64_t now = GetTickCount64();
+    for (int k = 0; k < S_SWEEP_SLOTS; k++) {
+        if (!s_sweep[k].s) continue;
+        HSAMPLE S = s_sweep[k].s;
+        if (s_sweep[k].looped && (now - s_sweep[k].at > 150 || S->start[0] != s_sweep[k].data)) {
+            if (S->start[0] == s_sweep[k].data) AILSDL_set_sample_loop_count(S, 1);
+            s_sweep[k].looped = 0;
+        }
+        if (now - s_sweep[k].at > 1000) s_sweep[k].s = NULL;
+    }
 }
 
 void sound_hooks_install_s(void)

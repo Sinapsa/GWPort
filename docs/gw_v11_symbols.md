@@ -627,7 +627,7 @@ S.EXE is the credits program in GAME\S with the shooter "Night of the Earthlings
 | 0x500c | S data | video mode table | 38-byte entries {w, h, bpp, …, mode @+0xa}. | verified |
 | 0x17f6c | S code | `setup_memory_pools` | As GW.EXE's 0x821f0: pool table 0x14fe38, free list 0x150a38. Wrapped (DOS blocks relocated, then 16 MB more budget for the C heap). | wrapped |
 | 0x173f0 | S code | config.ini reader | `fopen("..\\config.ini")`; failed when the pools had taken all memory. | verified |
-| 0x1ca90 | S code | play sample (modes 1..3) | Mode 3 restarts a playing sample (AIL_start_sample) with new volume/pan/rate. | verified |
+| 0x1ca90 | S code | play sample (modes 1..3) | Mode 3 (0x1cbd3) reuses the channel that has this sound (sample id +0xe, source +0x12; ended or not), skips init / set_sample_file and sets volume, pan, rate (× 0x1689d4 / 100), loop count (arg + 1), then AIL_start_sample: Miles restarted it every frame. Port `s_start_sample` (sound.c): a playing sample keeps on; while the rate changes call to call it loops (no gap at its end), `s_sound_tick` ends the loop when the calls stop. | verified |
 | 0x227e0..0x26840 | S code | Miles AIL 3.03 API | GW.EXE's entry points − 0x7d930 (all 66 prologues match; the wrappers' "AIL_…(" strings agree). Redirected to the SDL backend (`sound_hooks_install_s`); start_sample: a playing sample is not restarted. | replaced |
 
 ## Strings / misc data

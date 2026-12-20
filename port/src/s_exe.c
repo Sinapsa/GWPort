@@ -160,6 +160,8 @@ void s_present(int force)
     uint64_t now = SDL_GetTicks();
     if (!force && now - last_present < 15) return;
     last_present = now;
+    void s_sound_tick(void);
+    s_sound_tick();   /* sweeping sounds (sound.c) */
     if (now - last_input_frame >= 50) {   /* the credits: no s_frame_limit */
         void input_frame_s(void);
         input_frame_s();
