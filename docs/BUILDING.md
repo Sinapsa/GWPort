@@ -45,14 +45,18 @@ next to the hooks that use them.
 ## Building
 
 MSYS2 with the 32-bit MinGW toolchain (`C:\msys64\mingw32`) and the SDL3
-MinGW development package (the `SDL3` path at the top of the `Makefile`).
-Run from PowerShell in the repository root (the MSYS2 shell's temp directory
-setup breaks GCC in some environments):
+MinGW development package (`SDL3-devel-3.x-mingw` from SDL's releases; the
+build uses its `i686-w64-mingw32` folder). Run from PowerShell in the
+repository root (the MSYS2 shell's temp directory setup breaks GCC in some
+environments), and tell make where you unpacked SDL3 (MSYS2 path style):
 
 ```
 $env:PATH = "C:\msys64\mingw32\bin;C:\msys64\usr\bin;$env:PATH"
-make
+make SDL3=/c/libs/SDL3-3.4.18/i686-w64-mingw32
 ```
+
+Without `SDL3=` the `Makefile`'s default is used (the maintainer's folder);
+`MINGW=` likewise changes the toolchain folder (default `/c/msys64/mingw32`).
 
 Output: `build\gwport.exe` and `build\SDL3.dll`.
 

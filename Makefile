@@ -49,7 +49,7 @@ ER_CSRCS := bflibrary/src/general/poly_setup.c \
 SRCS  := $(wildcard src/*.c)
 ASRCS := $(wildcard src/*.S)
 OBJS  := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst src/%.S,$(BUILD)/obj/%.o,$(ASRCS)) \
-         $(patsubst %.cpp,$(BUILD)/obj/er/%.o,$(ER_SRCS)) $(patsubst %.c,$(BUILD)/obj/er/%.o,$(ER_CSRCS))          $(BUILD)/obj/gwv11_calls.o
+         $(patsubst %.cpp,$(BUILD)/obj/er/%.o,$(ER_SRCS)) $(patsubst %.c,$(BUILD)/obj/er/%.o,$(ER_CSRCS)) $(BUILD)/obj/gwport_res.o          $(BUILD)/obj/gwv11_calls.o
 
 all: $(OUT)
 
@@ -85,6 +85,10 @@ $(BUILD)/obj/%.o: src/%.c src/*.h | $(BUILD)/obj
 
 $(BUILD)/obj/%.o: src/%.S | $(BUILD)/obj
 	$(CC) -pipe -m32 -c -o $@ $<
+
+# the icon (res/gwport.rc -> a COFF object linked into gwport.exe)
+$(BUILD)/obj/gwport_res.o: res/gwport.rc res/gwport.ico | $(BUILD)/obj
+	$(MINGW)/bin/windres -F pe-i386 -I res -i $< -o $@
 
 # bio (game classes) needs the other EngineRewrite libraries' headers; most of
 # its functions are still empty stubs, hence -Wno-return-type
