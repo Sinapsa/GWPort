@@ -50,7 +50,7 @@ make -C port
 
 Output: `build\gwport.exe` and `build\SDL3.dll`.
 
-Versions are git tags `v0.X.Y` (X: major milestones, Y: commits since the
+Versions are git tags `vM.X.Y` (X: major milestones, Y: commits since the
 last one); the build takes `git describe --tags` into `build\gen\version.h`,
 shown in the launcher and on the first line of `gwport.log`. `CHANGELOG.md`
 (written by hand, one section per milestone) is built into the launcher's
@@ -59,13 +59,10 @@ the release as `CHANGELOG.txt`.
 
 `make -C port dist` makes the build for players: no console window (Windows
 subsystem) and no debug info, compiled in `build-dist\`, packaged in
-`dist\GWPort\` as `gwport.exe`, `SDL3.dll` and `README.txt` (from
-`port\dist-README.txt`). No game files go in; the logs (`gwport.log`, the
+`dist\GWPort\` as `gwport.exe`, `SDL3.dll`, `README.txt` (from
+`port\dist-README.txt`), `CHANGELOG.txt` and the licences of the Audiowide font
+and GWRecomp. No game files go in; the logs (`gwport.log`, the
 game's `GW.ERR`) are still written in the game folder.
-
-`port\run-test.ps1` builds, runs the port against the game folder for a few
-seconds and prints the log (`gwport.log` in the game folder). `-Trace` logs
-every DOS call.
 
 ## Running
 
@@ -77,13 +74,12 @@ the launcher; hold Shift while starting, or pass `--launcher`, to see it again.
 Copied into the `GAME` folder, `gwport.exe` uses that folder by default.
 
 `--game-dir <path to GAME>` starts the game at once and ignores `gwport.ini`;
-the options then come from the `GWPORT_*` variables (`play.ps1`, `run-test.ps1`).
+the options then come from the `GWPORT_*` variables.
 
 ## Game folder used for development
 
 `GWPort\` at the repository root (not committed) is a copy of the Gene Wars
-v1.1 CD with only the files the port uses; `play.ps1` and `run-test.ps1` run
-against `GWPort\GAME` by default (`-GameDir` to change it). The untouched
+v1.1 CD with only the files the port uses. The untouched
 original CD stays in `references\Gene_Wars_ISO` (not committed either); files
 needed later are copied over from there. Left out of the copy:
 
@@ -93,7 +89,7 @@ needed later are copied over from there. Left out of the copy:
   drivers in `SOUND\` (`*.DIG`, `*.MDI`, `*.LST`, FM patches; only
   `SOUND.DAT`, `MUSIC.DAT` and `BULLFROG.SBK` stay), `SETSOUND.EXE`,
   `CONFIG.INI` (generated) and the Windows version's DLLs and `GENEWARS.EXE`;
-- `MAIN.MAP` (only the `tools\` scripts read it, from the original).
+- `MAIN.MAP`.
 
 `MUSIC\` (the CD audio tracks as MP3) is inside `GAME\`. The `S\` folder is
 kept.
