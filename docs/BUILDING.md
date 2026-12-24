@@ -60,8 +60,10 @@ Without `SDL3=` the `Makefile`'s default is used (the maintainer's folder);
 
 Output: `build\gwport.exe` and `build\SDL3.dll`.
 
-Versions are git tags `vM.X.Y` (X: major milestones, Y: commits since the
-last one); the build takes `git describe --tags` into `build\gen\version.h`,
+Releases are git tags `vM.X.Y` (X: major milestones, Y: releases since the
+last one; up to v1.0.7 every commit was tagged). The build takes
+`git describe --tags` into `build\gen\version.h` (between releases e.g.
+`v1.0.7-3-g9ea1f83`),
 shown in the launcher and on the first line of `gwport.log`. `CHANGELOG.md` is
 the full list of changes and goes into the release as `CHANGELOG.txt`;
 `res/changelog_short.md` is the grouped one built into the launcher's Changes

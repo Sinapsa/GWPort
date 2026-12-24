@@ -1,6 +1,6 @@
 # Changelog
 
-Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
+Versions are vM.X.Y: X counts major milestones, Y the releases since (up to v1.0.7 every change had its own version). Newest first.
 
 ## v1.0 - Release (v1.0.0 - v1.0.7, 2026-12-24)
 - The launcher's animation is smooth again: it draws a frame 4 to 6 times faster (the inside of buttons and panels is filled row by row) and keeps to the display's refresh, 60 frames a second at both sizes (before: about 27 at Normal, 10 at Large on a 4K screen).
