@@ -29,17 +29,5 @@ build-dist/
 # the user's own bug list (never committed)
 docs/bugs.md
 
-# local only: dev docs, reference shots, test scripts, research tools
-docs/NOTES.md
-docs/GOALS.md
-docs/TESTING.md
-docs/shots/
-screenshots/
-port/run-test.ps1
-port/net-test.ps1
-port/play.ps1
-port/build_gwport.ps1
-tools/lelib.py
-tools/watcommap.py
-tools/transfer_symbols.py
-tools/rnc_unpack.py
+# local only: dev notes, tests, tools and helper screenshots
+dev/
