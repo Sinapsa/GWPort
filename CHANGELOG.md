@@ -2,7 +2,9 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v1.0 - Release (v1.0.0 - v1.0.6, 2026-12-24)
+## v1.0 - Release (v1.0.0 - v1.0.7, 2026-12-24)
+- The launcher's animation is smooth again: it draws a frame 4 to 6 times faster (the inside of buttons and panels is filled row by row) and keeps to the display's refresh, 60 frames a second at both sizes (before: about 27 at Normal, 10 at Large on a 4K screen).
+- Options > Animated helix: the DNA helix beside the menu can stand still.
 - The launcher patches Gene Wars 1.0 to 1.1: when GW.EXE is not v1.1, "Patch to 1.1…" takes the official patch (gwpatch1.exe, Gwp.exe or a zip with one) and installs its files itself, without running the DOS PATCH.EXE. Every file is checked first, the replaced ones are kept in GAME\_prepatch_backup, the English text is installed.
 - The read-only flag of the game's files is cleared when a folder is chosen and at each start (files copied from the CD keep it).
 - Options > Launcher size: Large opens the launcher window twice as large (as far as the desktop allows). The normal size now follows Windows' display scale too.

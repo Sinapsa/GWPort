@@ -40,6 +40,7 @@ typedef struct {
     int start_brief;  /* Play from level: 1 = stop on the level's briefing screen, 0 = straight into the level */
     int stars;        /* the launcher's stars drift and twinkle (launcher_stars) */
     int big;          /* 1: the launcher window twice its size (launcher_size = large) */
+    int helix;        /* the sidebar's DNA helix turns (launcher_helix) */
     int debug;        /* 1: a console window and logs\gwport_*.log beside gwport.exe (GWPORT_CONSOLE=1, main.c) */
     int play_level;   /* the PLAY button: start a new game at start_level (GWPORT_START); not in gwport.ini */
 } GwSettings;

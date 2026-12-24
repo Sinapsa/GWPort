@@ -109,6 +109,7 @@ void launcher_load(GwSettings *s)
     s->start_level = 1;
     s->start_brief = 1;   /* user: the briefing shows */
     s->stars = 1;
+    s->helix = 1;
     /* installed into the game folder: that is the default folder */
     char d[MAX_PATH], p[MAX_PATH + 16];
     exe_dir(d, sizeof d);
@@ -168,6 +169,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
         else if (!_stricmp(k, "launcher_stars")) s->stars = atoi(v) != 0;
         else if (!_stricmp(k, "launcher_size")) s->big = !_stricmp(v, "large");
+        else if (!_stricmp(k, "launcher_helix")) s->helix = atoi(v) != 0;
         else if (!_stricmp(k, "debug_console")) s->debug = atoi(v) != 0;
     }
     fclose(f);
@@ -233,12 +235,14 @@ static int save_settings(const GwSettings *s)
                "launcher_stars = %d\n"
                "; the launcher window: normal, or large (twice the size, as far as the desktop allows)\n"
                "launcher_size = %s\n"
+               "; 1 = the DNA helix beside the menu turns\n"
+               "launcher_helix = %d\n"
                "; 1 = a console window with the log (errors in red), and the logs of the last 5 starts in logs\\ beside gwport.exe\n"
                "debug_console = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], s->epx, ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants, pathfind_ini[s->pathfind], group_queue_ini[s->group_wait], s->net_address, s->net_port, s->net_internet ? "internet" : "local",
-            s->start_level, s->start_brief, s->stars, s->big ? "large" : "normal", s->debug);
+            s->start_level, s->start_brief, s->stars, s->big ? "large" : "normal", s->helix, s->debug);
     fclose(f);
     return 1;
 }
@@ -461,13 +465,54 @@ static float rr_cov(float px, float py, float x0, float y0, float x1, float y1, 
 }
 
 /* filled rounded rectangle in layout units, vertical gradient c0 -> c1 */
+/* The pixels [*a, *b) of row y (its centre) that the rounded rectangle
+ * covers fully (rr_cov = 1): only the pixels outside them need rr_cov. */
+static int full_span(float y, float X0, float Y0, float X1, float Y1, float R, int *a, int *b)
+{
+    float dy = y < Y0 + R ? Y0 + R - y : y > Y1 - R ? y - (Y1 - R) : 0, w;
+    if (dy == 0) {
+        if (y - Y0 < 0.5f || Y1 - y < 0.5f) return 0;
+        w = R - 0.5f;
+    } else {
+        float q = R - 0.5f;
+        if (q <= 0 || dy > q) return 0;
+        w = sqrtf(q * q - dy * dy);
+    }
+    *a = (int)ceilf(X0 + R - w - 0.5f);
+    *b = (int)floorf(X1 - R + w - 0.5f) + 1;
+    if (*a < 0) *a = 0;
+    if (*b > cv.w) *b = cv.w;
+    return *b > *a;
+}
+
+/* pixels [a, b) of row py blended with c at alpha (integer, as mix) */
+static void blend_row(int py, int a, int b, uint32_t c, float alpha)
+{
+    if (py < 0 || py >= cv.h || a >= b) return;
+    uint32_t *p = &cv.px[py * cv.w];
+    if (alpha >= 1) {
+        for (int x = a; x < b; x++) p[x] = c;
+        return;
+    }
+    uint32_t k = (uint32_t)(alpha * 256 + 0.5f), j = 256 - k;
+    uint32_t cr = (c >> 16 & 255) * k, cg = (c >> 8 & 255) * k, cb = (c & 255) * k;
+    for (int x = a; x < b; x++) {
+        uint32_t d = p[x];
+        p[x] = ((d >> 16 & 255) * j + cr) >> 8 << 16 | ((d >> 8 & 255) * j + cg) >> 8 << 8 | ((d & 255) * j + cb) >> 8;
+    }
+}
+
 static void rr_fill(float x, float y, float w, float h, float r, uint32_t c0, uint32_t c1, float alpha)
 {
     GdiFlush();
     float X0 = x * cv.s, Y0 = y * cv.s, X1 = (x + w) * cv.s, Y1 = (y + h) * cv.s, R = r * cv.s;
     for (int py = (int)floorf(Y0); py < (int)ceilf(Y1); py++) {
         uint32_t c = mix(c0, c1, (py - Y0) / (Y1 - Y0));
+        int fa = 0, fb = 0;
+        if (full_span(py + 0.5f, X0, Y0, X1, Y1, R, &fa, &fb)) blend_row(py, fa, fb, c, alpha);
+        else fa = fb = (int)ceilf(X1);
         for (int px = (int)floorf(X0); px < (int)ceilf(X1); px++) {
+            if (px == fa) { px = fb - 1; continue; }   /* the inside, done above */
             float a = rr_cov(px + 0.5f, py + 0.5f, X0, Y0, X1, Y1, R);
             if (a > 0) blend(px, py, c, a * alpha);
         }
@@ -480,12 +525,17 @@ static void rr_line(float x, float y, float w, float h, float r, float t, uint32
     GdiFlush();
     float X0 = x * cv.s, Y0 = y * cv.s, X1 = (x + w) * cv.s, Y1 = (y + h) * cv.s, R = r * cv.s;
     float T = t * cv.s < 1 ? 1 : t * cv.s;
-    for (int py = (int)floorf(Y0); py < (int)ceilf(Y1); py++)
+    for (int py = (int)floorf(Y0); py < (int)ceilf(Y1); py++) {
+        int fa = 0, fb = 0;   /* fully inside the inner shape: nothing of the line */
+        if (!full_span(py + 0.5f, X0 + T, Y0 + T, X1 - T, Y1 - T, R > T ? R - T : 0, &fa, &fb))
+            fa = fb = (int)ceilf(X1);
         for (int px = (int)floorf(X0); px < (int)ceilf(X1); px++) {
+            if (px == fa) { px = fb - 1; continue; }
             float a = rr_cov(px + 0.5f, py + 0.5f, X0, Y0, X1, Y1, R) -
                       rr_cov(px + 0.5f, py + 0.5f, X0 + T, Y0 + T, X1 - T, Y1 - T, R > T ? R - T : 0);
             if (a > 0) blend(px, py, c, a * alpha);
         }
+    }
 }
 
 static void disc(float cx, float cy, float r, uint32_t c, float alpha)
@@ -1108,6 +1158,9 @@ static void draw_options(void)
     c = opt_row(L"Animated stars", L"The stars behind this window drift slowly and twinkle, like the space of the "
                 L"briefing screen, with now and then a shooting star. Off: still stars.", onoff, 2, s->stars, 0);
     if (c >= 0) { s->stars = c; ui.rebuild_bg = 1; changed(); }
+    c = opt_row(L"Animated helix", L"The DNA helix beside the menu turns slowly. Off: it stands still.",
+                onoff, 2, s->helix, 0);
+    if (c >= 0) { s->helix = c; changed(); }
     static const wchar_t *const sizes[2] = {L"Normal", L"Large"};
     c = opt_row(L"Launcher size", L"The size of this window. Normal: fitted to the desktop and Windows' display scale. "
                 L"Large: twice that, as far as the desktop allows. The window opens again at the new size.",
@@ -1289,7 +1342,7 @@ static void draw(void)
     if (ui.rebuild_bg) { ui.rebuild_bg = 0; draw_backdrop(); }
     memcpy(cv.px, cv.bg, (size_t)cv.w * cv.h * 4);
     if (ui.s->stars) draw_stars(SDL_GetTicks() / 1000.0f);
-    draw_helix(SDL_GetTicks() / 1000.0f);
+    draw_helix(ui.s->helix ? SDL_GetTicks() / 1000.0f : 0);   /* Animated helix off: it stands still */
     draw_sidebar();
     ui.tip = NULL;
     if (ui.page == 1) draw_options();
@@ -1451,7 +1504,9 @@ static int run_window(GwSettings *s, int page, float oscroll, float oscroll_max)
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         return 1;
     }
-    SDL_SetRenderVSync(ren, 1);
+    /* vsync paces the frames (the stars, the helix and the glow move every frame);
+     * without it the loop waits up to 15 ms for input */
+    int vsync = SDL_SetRenderVSync(ren, 1);
     cv.px = bits;
     cv.w = pw;
     cv.h = ph;
@@ -1480,11 +1535,17 @@ static int run_window(GwSettings *s, int page, float oscroll, float oscroll_max)
     int autostart = getenv("GWPORT_LAUNCHER_AUTO") != NULL;
     float density = SDL_GetWindowPixelDensity(win);
     if (density <= 0) density = 1;
+    /* GWPORT_LAUNCHER_FPS=1: frames a second and the draw time, every 2 s, to launcher_fps.log */
+    const char *fps_env = getenv("GWPORT_LAUNCHER_FPS");
+    FILE *fps_log = fps_env && *fps_env == '1' ? fopen("launcher_fps.log", "a") : NULL;
+    if (fps_log) fprintf(fps_log, "window %d x %d pixels (scale %.2f)\n", pw, ph, cv.s);
+    uint64_t fps_t0 = SDL_GetTicksNS(), fps_draw = 0, fps_up = 0;
+    int fps_n = 0;
     while (!ui.result) {
         SDL_Event ev;
         ui.click = 0;
         ui.wheel = 0;
-        SDL_WaitEventTimeout(NULL, 15);
+        if (!vsync) SDL_WaitEventTimeout(NULL, 15);
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
             case SDL_EVENT_QUIT:
@@ -1531,7 +1592,9 @@ static int run_window(GwSettings *s, int page, float oscroll, float oscroll_max)
             }
         }
         if (ui.result) break;
+        uint64_t d0 = SDL_GetTicksNS();
         draw();
+        fps_draw += SDL_GetTicksNS() - d0;
         if (shot && shot[0]) {
             static const char *const names[4] = {"play", "options", "changes", "help"};
             if (sc) {   /* the first draw found the page height; scroll and draw again */
@@ -1556,10 +1619,22 @@ static int run_window(GwSettings *s, int page, float oscroll, float oscroll_max)
             pick_patch(win);
             continue;
         }
+        uint64_t u0 = SDL_GetTicksNS();
         SDL_UpdateTexture(tex, NULL, cv.px, cv.w * 4);
         SDL_RenderTexture(ren, tex, NULL, NULL);
+        fps_up += SDL_GetTicksNS() - u0;
         SDL_RenderPresent(ren);
+        if (fps_log && ++fps_n && SDL_GetTicksNS() - fps_t0 >= 2000000000ull) {
+            double s = (SDL_GetTicksNS() - fps_t0) / 1e9;
+            fprintf(fps_log, "%.1f fps, draw %.1f ms, upload %.1f ms a frame\n", fps_n / s,
+                    fps_draw / 1e6 / fps_n, fps_up / 1e6 / fps_n);
+            fflush(fps_log);
+            fps_t0 = SDL_GetTicksNS();
+            fps_draw = fps_up = 0;
+            fps_n = 0;
+        }
     }
+    if (fps_log) fclose(fps_log);
 
     HFONT fonts[] = {cv.f_sub, cv.f_head, cv.f_body, cv.f_small, cv.f_label, cv.f_button, cv.f_start,
                      cv.f_key};
