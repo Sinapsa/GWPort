@@ -2,7 +2,10 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.77, 2026-12-20)
+## v0.9 - Release (v0.9.0 - v0.9.78, 2026-12-24)
+- The port's numpad keys now need Ctrl (Ctrl + Numpad 7 the filter, Ctrl + Numpad 5 turbo, and so on), so typing numbers on the numpad no longer switches effects.
+- Filters: with a graphics card (Direct3D 12) Ctrl + Numpad 7 goes Sharp, CRT Pro, CRT Guest; the plain CRT shader is gone. Without one there is now a CRT filter too: simple scanlines and a colour stripe drawn without shaders, about as fast as Sharp. A saved CRT shows as CRT Pro with a graphics card.
+- The EPX notice no longer says "(not under CRT Guest)".
 - The hidden game: the falling rocket's whistle in the credits no longer skips; it restarts smoothly as its pitch goes down.
 - The hidden game runs at 45 frames a second.
 - The hidden game: its music plays (CD track 5 from the MUSIC folder), W A S D move as well as the arrows, the left mouse button and either Ctrl fire (it only knew Right Ctrl), and it runs at a steady 60 frames a second (GWPORT_S_FPS sets another rate).

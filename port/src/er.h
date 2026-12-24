@@ -67,6 +67,15 @@ static inline const char *filter_name(int f)
     static const char *const n[LB_SCREEN_FILTERS] = {"Sharp", "EPX", "CRT", "CRT Pro", "CRT Guest"};
     return f >= 0 && f < LB_SCREEN_FILTERS ? n[f] : "?";
 }
+/* the filter as shown and cycled (v0.9.78): with the shaders (GPU) CRT is
+ * CRT Pro; without them every CRT filter is the CPU CRT (filter 2) */
+static inline int filter_shown(int f, int shaders)
+{
+    if (f == 1) return 0;
+    if (shaders && f == 2) return 3;
+    if (!shaders && f > 2) return 2;
+    return f;
+}
 static inline const char *filter_key(int f)   /* GWPORT_FILTER / gwport.ini */
 {
     static const char *const n[LB_SCREEN_FILTERS] = {"sharp", "epx", "crt", "crtpro", "guest"};

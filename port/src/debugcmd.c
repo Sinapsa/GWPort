@@ -1106,11 +1106,14 @@ static void run(char *line)
             if (!_stricmp(a[1], hk[i].name)) sc = hk[i].sc;
         if (sc < 0 && a[1][0] >= '0' && a[1][0] <= '9') sc = atoi(a[1]);
         if (sc < 0) { out("hotkey kp0..kp9|kp+|kp-|kp/|kp*|SCANCODE [ms]"); return; }
+        extern int hotkeys_as_ctrl;   /* hotkeys.c: the numpad keys need Ctrl (v0.9.78) */
+        hotkeys_as_ctrl = 1;
         if (rel_hotkey >= 0) lbKeyHook(rel_hotkey, 0, 0);
         int taken = lbKeyHook(sc, 1, 0);
         int ms = n > 2 ? atoi(a[2]) : 0;
         if (ms > 0) { rel_hotkey = sc; rel_hotkey_at = GetTickCount() + (DWORD)ms; }
         else lbKeyHook(sc, 0, 0);
+        hotkeys_as_ctrl = 0;
         out("hotkey %s (scancode %d) %s%s", a[1], sc, taken ? "taken by the port" : "not a port hotkey",
             ms > 0 ? ", held" : "");
     } else if (!_stricmp(a[0], "lab") && n >= 2) {

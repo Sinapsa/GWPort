@@ -313,21 +313,21 @@ int lbScreenFilter;
  * CRT Pro (the output-size shaders); filter 1 still means Sharp + EPX */
 int lbScreenEpx;
 
-/* The screen filters 2 and 3 (CRT, CRT Pro) and NTSC Simple are pixel shaders
+/* The screen filters CRT Pro (3) and CRT Guest (4) and NTSC Simple are pixel shaders
  * (the .hlsl files in shaders/, compiled to DXIL by tools/build_shaders.py) run by SDL's
  * GPU renderer on Direct3D 12: the finished picture (game, GUI layer,
  * messages, and since v0.9.58 the cursor) is drawn into fx_tex, the
  * output's size, and that to the output through the shader; the debug text
  * comes after, unfiltered. Without the GPU renderer (GWPORT_GPU=0, or no Direct3D 12)
- * they are not offered (LbScreenShaders) and show as Sharp. */
-#include "shaders/crt.frag.dxil.h"
+ * they are not offered (LbScreenShaders) and show as the CPU CRT (filter 2,
+ * crt_cpu_pattern below). The plain CRT shader was dropped in v0.9.78. */
 #include "shaders/crtpro.frag.dxil.h"
 #include "shaders/ntsc.frag.dxil.h"
 
 static SDL_GPUDevice *gpu_dev;
-static SDL_GPUShader *fx_shader[3];
-static SDL_GPURenderState *fx_state[3];
-static int fx_ok[3];   /* 0 not tried, 1 ready, -1 failed */
+static SDL_GPUShader *fx_shader[2];      /* 0 CRT Pro, 1 NTSC Simple */
+static SDL_GPURenderState *fx_state[2];
+static int fx_ok[2];   /* 0 not tried, 1 ready, -1 failed */
 static SDL_Texture *fx_tex;
 static int fx_w, fx_h;
 char lbScreenRendererName[64] = "none";
@@ -373,8 +373,8 @@ static bool fx_ready(int i)
 {
     if (!gpu_dev) return false;
     if (fx_ok[i]) return fx_ok[i] > 0;
-    static const unsigned char *const code[3] = { crt_frag_dxil, crtpro_frag_dxil, ntsc_frag_dxil };
-    static const size_t size[3] = { sizeof crt_frag_dxil, sizeof crtpro_frag_dxil, sizeof ntsc_frag_dxil };
+    static const unsigned char *const code[2] = { crtpro_frag_dxil, ntsc_frag_dxil };
+    static const size_t size[2] = { sizeof crtpro_frag_dxil, sizeof ntsc_frag_dxil };
     SDL_GPUShaderCreateInfo info;
     SDL_zero(info);
     info.code = code[i];
@@ -392,8 +392,55 @@ static bool fx_ready(int i)
         fx_state[i] = SDL_CreateGPURenderState(lbSdlRenderer, &ci);
     }
     fx_ok[i] = fx_state[i] ? 1 : -1;
-    if (!fx_state[i]) fprintf(stderr, "screen filter %d: shader failed: %s\n", i + 2, SDL_GetError());
+    if (!fx_state[i]) fprintf(stderr, "screen shader %d: failed: %s\n", i, SDL_GetError());
     return fx_ok[i] > 0;
+}
+
+/* Port addition (v0.9.78): CRT (filter 2) without the GPU renderer, its
+ * fallback for every CRT filter there. No shader: a pattern made on the CPU
+ * once per output size, one scanline per game line (bright in the line's
+ * middle, darker at its edges) and an RGB aperture stripe a pixel wide each,
+ * multiplied over the finished picture (SDL_BLENDMODE_MOD, one quad a
+ * frame). With the GPU renderer filter 2 shows as CRT Pro (the user: CRT
+ * Pro and Guest there). */
+static SDL_Texture *crt_cpu_tex;
+static int crt_cpu_w, crt_cpu_h;
+static float crt_cpu_lines;
+
+static bool crt_cpu_pattern(int w, int h, float lines)
+{
+    if (w <= 0 || h <= 0 || lines < 1) return false;
+    if (crt_cpu_tex && crt_cpu_w == w && crt_cpu_h == h && crt_cpu_lines == lines) return true;
+    if (crt_cpu_tex) SDL_DestroyTexture(crt_cpu_tex);
+    crt_cpu_tex = SDL_CreateTexture(lbSdlRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+    crt_cpu_w = crt_cpu_tex ? w : 0;
+    crt_cpu_h = crt_cpu_tex ? h : 0;
+    crt_cpu_lines = lines;
+    if (!crt_cpu_tex) return false;
+    uint32_t *px = (uint32_t *)SDL_malloc((size_t)w * h * 4);
+    if (!px) return false;
+    float period = h / lines;   /* output pixels per game line */
+    static const float mask[3][3] = { { 1.0f, 0.86f, 0.86f }, { 0.86f, 1.0f, 0.86f }, { 0.86f, 0.86f, 1.0f } };
+    /* the brightness 0.62 + 0.38 |sin(pi t)|, t in game lines, averaged over
+     * each output row (a game line is 2.25 rows at 1080p: sampled at the
+     * row's middle the lines came out uneven); G is its integral */
+    const float pi = 3.14159265f;
+    auto G = [pi](float t) { float f = SDL_floorf(t); return f * 2.0f / pi + (1.0f - SDL_cosf(pi * (t - f))) / pi; };
+    for (int y = 0; y < h; y++) {
+        float t0 = y / period, t1 = (y + 1) / period;
+        float b = 0.62f + 0.38f * (G(t1) - G(t0)) / (t1 - t0);
+        uint32_t *row = px + (size_t)y * w;
+        for (int x = 0; x < w; x++) {
+            const float *m = mask[x % 3];
+            uint32_t r = (uint32_t)(255 * b * m[0]), g = (uint32_t)(255 * b * m[1]), bl = (uint32_t)(255 * b * m[2]);
+            row[x] = 0xff000000u | r << 16 | g << 8 | bl;
+        }
+    }
+    SDL_UpdateTexture(crt_cpu_tex, NULL, px, w * 4);
+    SDL_free(px);
+    SDL_SetTextureBlendMode(crt_cpu_tex, SDL_BLENDMODE_MOD);
+    SDL_SetTextureScaleMode(crt_cpu_tex, SDL_SCALEMODE_NEAREST);
+    return true;
 }
 
 /* 1 when the shader filters can run (the GPU renderer is up) */
@@ -915,12 +962,16 @@ static void LbScreenPresent1(void)
      * game's own size (one pixel per GUI pixel, `lines` high) into orig_tex,
      * for the NTSC stage and CRT Guest; out_fx: an output-size shader (CRT,
      * CRT Pro) at the end, over fx_tex */
-    int filt = lbScreenFilter >= 2 && !gpu_dev ? 0 : lbScreenFilter;
+    /* with the GPU renderer: CRT Pro for CRT; without: the CPU CRT for all three */
+    int filt = lbScreenFilter;
+    if (gpu_dev && filt == 2) filt = 3;
+    if (!gpu_dev && filt >= 2) filt = 2;
+    bool crt_cpu = !gpu_dev && filt == 2;
     int ntsc = gpu_dev ? lbScreenNtsc : 0;
     float lines = v->gui_panel_rows > 0 ? v->gui_panel_rows : v->gui_rows > 0 ? v->gui_rows : lh;
     SDL_Texture *fx_prev = SDL_GetRenderTarget(lbSdlRenderer);
     SDL_FRect area_full = area;
-    bool out_fx = (filt == 2 || filt == 3) && fx_ready(filt - 2);
+    bool out_fx = filt == 3 && fx_ready(0);
     bool lowres = gpu_dev && (ntsc || filt == 4) && lines >= 1;
     if (lowres) {
         /* a zoomed-in map (more than one line per map row) would be
@@ -1085,10 +1136,10 @@ static void LbScreenPresent1(void)
         area = area_full;
         SDL_Texture *src = orig_tex;
         int sw = orig_w, sh = orig_h;
-        if (ntsc == 1 && fx_ready(2) && ensure_target(&ntsc_tex, &ntsc_w, &ntsc_h, sw, sh)) {   /* NTSC simple */
+        if (ntsc == 1 && fx_ready(1) && ensure_target(&ntsc_tex, &ntsc_w, &ntsc_h, sw, sh)) {   /* NTSC simple */
             SDL_SetRenderTarget(lbSdlRenderer, ntsc_tex);
             SDL_FRect a0 = { 0, 0, (float)sw, (float)sh };
-            apply_fx(2, src, &a0, (float)sw, (float)sh, (float)sh);
+            apply_fx(1, src, &a0, (float)sw, (float)sh, (float)sh);
             src = ntsc_tex;
         }
         Chain *c = filt == 4 ? (ntsc == 2 ? &chain_gn : &chain_g) : ntsc == 2 ? &chain_n : NULL;
@@ -1105,7 +1156,7 @@ static void LbScreenPresent1(void)
             SDL_RenderClear(lbSdlRenderer);
             draw_sharp(5, src, &s_r, &area_full, false);
             SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
-            apply_fx(filt - 2, fx_tex, &area_full, (float)ow, (float)oh, lines);
+            apply_fx(0, fx_tex, &area_full, (float)ow, (float)oh, lines);
         } else {
             SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
             SDL_SetRenderDrawColor(lbSdlRenderer, 0, 0, 0, 255);
@@ -1119,9 +1170,16 @@ static void LbScreenPresent1(void)
         }
     } else if (out_fx) {
         SDL_SetRenderTarget(lbSdlRenderer, fx_prev);
-        apply_fx(filt - 2, fx_tex, &area, (float)ow, (float)oh, lines);
+        apply_fx(0, fx_tex, &area, (float)ow, (float)oh, lines);
+    } else if (crt_cpu) {   /* the pointer under the pattern too */
+        draw_cursor(v, area, area, out_k);
+        int pw = (int)SDL_roundf(area.w), ph = (int)SDL_roundf(area.h);
+        if (crt_cpu_pattern(pw, ph, lines)) {
+            SDL_FRect pr = { area.x, area.y, (float)pw, (float)ph };
+            SDL_RenderTexture(lbSdlRenderer, crt_cpu_tex, NULL, &pr);
+        }
     }
-    if (!(lowres || out_fx))   /* else drawn before the filter, so it is filtered too */
+    if (!(lowres || out_fx || crt_cpu))   /* else drawn before the filter, so it is filtered too */
         draw_cursor(v, area, area, out_k);
     /* debug text: top right of the output at a fixed size (the 8x8 debug font x2) */
     if (v->overlay && v->overlay[0]) {

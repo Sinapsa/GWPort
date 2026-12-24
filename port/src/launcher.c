@@ -193,19 +193,19 @@ static int save_settings(const GwSettings *s)
                "; 0 = start the game directly (hold Shift or use --launcher to see this window)\n"
                "launcher = %d\n"
                "; level effects, 1 = on (only the picture changes): ripples and glints on the sea,\n"
-               "; waves rolling onto the coast, a shine on GOOP (Numpad 1 / 2 / 3 while playing)\n"
+               "; waves rolling onto the coast, a shine on GOOP (Ctrl + Numpad 1 / 2 / 3 while playing)\n"
                "water_ripples = %d\n"
                "shore_waves = %d\n"
                "goop_shine = %d\n"
-               "; map scroll speed: slow, medium, fast (Numpad + and - change it while playing)\n"
+               "; map scroll speed: slow, medium, fast (Ctrl + Numpad + and - change it while playing)\n"
                "scroll_speed = %s\n"
                "; 1 = smooth scrolling: in-between pictures glide the map between game turns; 0 = whole steps as v1.1\n"
                "smooth_scroll = %d\n"
-               "; screen filter: sharp, crt, crtpro, guest (Numpad 7 changes it while playing)\n"
+               "; screen filter: sharp, crtpro, guest (graphics card), crt (without one) (Ctrl + Numpad 7 changes it while playing)\n"
                "filter = %s\n"
-               "; 1 = EPX smoothing under sharp, crt or crtpro (Numpad 9 changes it while playing)\n"
+               "; 1 = EPX smoothing under sharp, crt or crtpro (Ctrl + Numpad 9 changes it while playing)\n"
                "epx = %d\n"
-               "; NTSC colour under the filter: off, simple, guest (Numpad 8 changes it while playing)\n"
+               "; NTSC colour under the filter: off, simple, guest (Ctrl + Numpad 8 changes it while playing)\n"
                "ntsc = %s\n"
                "; side panel in Modern wide: original (its size next to the map), fit (the screen's height)\n"
                "panel = %s\n"
@@ -1000,23 +1000,30 @@ static void draw_options(void)
                 L"Off: pictures as soon as they are ready (a little less delay).", vs, 2, s->vsync, 0);
     if (c >= 0) { s->vsync = c; changed(); }
     static const wchar_t *const filters[4] = {L"Sharp", L"CRT", L"CRT Pro", L"CRT Guest"};
+    /* v0.9.78: CRT (on the CPU) only without the GPU renderer; with it a
+     * saved CRT shows as CRT Pro (sscreen.cpp does the same) */
+    int shown_filter = s->filter == 1 ? 0 : s->filter;
+    if (shaders_ok() && shown_filter == 2) shown_filter = 3;
+    if (!shaders_ok() && shown_filter > 2) shown_filter = 2;
     c = opt_row(L"Filter", L"How the picture is shown. Sharp: square pixels with softened seams. "
-                L"CRT: scanlines and a colour stripe. CRT Pro: a fuller picture tube: glowing scanlines that "
+                L"CRT Pro: a picture tube: glowing scanlines that "
                 L"widen on bright colours, an aperture grille and a soft glow. CRT Guest: guest(r)'s "
                 L"crt-guest-advanced, the shader under the CyberLab presets (beam, mask, glow, bloom). "
-                L"The last three run on the graphics card (Direct3D 12) and are greyed out without one. "
-                L"Numpad 7 changes it while playing.", filters, 4, s->filter ? s->filter - 1 : 0, shaders_ok() ? 0 : 0xe);
+                L"These two run on the graphics card (Direct3D 12). CRT: simple scanlines and a colour "
+                L"stripe without one, in their place (greyed out when they can run). "
+                L"Ctrl + Numpad 7 changes it while playing.", filters, 4, shown_filter ? shown_filter - 1 : 0,
+                shaders_ok() ? 0x2 : 0xc);
     if (c >= 0) { s->filter = c ? c + 1 : 0; changed(); }
     static const wchar_t *const epxs[2] = {L"Off", L"On"};
     c = opt_row(L"EPX", L"Rounds off the stair steps of diagonal edges, when the picture is shown at least twice "
                 L"its size. Works under Sharp, CRT and CRT Pro (not CRT Guest or NTSC, which work at the "
-                L"game's own size). Numpad 9 switches it while playing.", epxs, 2, s->epx, 0);
+                L"game's own size). Ctrl + Numpad 9 switches it while playing.", epxs, 2, s->epx, 0);
     if (c >= 0) { s->epx = c; changed(); }
     static const wchar_t *const ntscs[3] = {L"Off", L"Simple", L"Guest"};
     c = opt_row(L"NTSC", L"The colour of a composite TV signal, under any filter: colours bleed past edges, fine "
                 L"detail shows rainbow fringes. Simple: a light version of it. Guest: the NTSC passes of "
                 L"crt-guest-advanced-ntsc (with CRT Guest, its whole NTSC chain). Graphics card (Direct3D 12) "
-                L"only. Numpad 8 changes it while playing.", ntscs, 3, s->ntsc, shaders_ok() ? 0 : 0x6);
+                L"only. Ctrl + Numpad 8 changes it while playing.", ntscs, 3, s->ntsc, shaders_ok() ? 0 : 0x6);
     if (c >= 0) { s->ntsc = c; changed(); }
     static const wchar_t *const panels[2] = {L"Original", L"Fit height"};
     c = opt_row(L"Panel", L"The side panel in Modern wide. Original: its size next to the map, with a strip of map "
@@ -1045,12 +1052,12 @@ static void draw_options(void)
 
     opt_header(L"SPEED");
     c = opt_row(L"Game speed", L"Game ticks per second: Slow 30 for a calmer game, Normal 45 (the usual pace), Fast 60 "
-                L"for a quicker one. Numpad 4 changes it while playing.", speed_names, 3, s->speed, 0);
+                L"for a quicker one. Ctrl + Numpad 4 changes it while playing.", speed_names, 3, s->speed, 0);
     if (c >= 0) { s->speed = c; changed(); }
     static const wchar_t *const scrolls[3] = {L"Slow", L"Medium", L"Fast"};
     static const wchar_t *const onoff_s[2] = {L"Off", L"On"};
     c = opt_row(L"Scroll speed", L"How fast the map scrolls at the screen edge and with the arrow keys. Fast is the "
-                L"original speed at Fast game speed, and it is the same at every game speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. Numpad + and − change it while playing.", scrolls, 3, s->scroll, 0);
+                L"original speed at Fast game speed, and it is the same at every game speed. Zoomed in it slows down, so the map crosses the screen as fast as at 1×. Ctrl + Numpad + and − change it while playing.", scrolls, 3, s->scroll, 0);
     if (c >= 0) { s->scroll = c; changed(); }
     c = opt_row(L"Smooth scrolling", L"In Modern wide, pictures in between the game's turns glide the map while it scrolls, "
                 L"at your display's refresh rate. Off: the map moves in whole steps, once a turn, as in the original. "
@@ -1080,15 +1087,15 @@ static void draw_options(void)
      * (1984 x 1112 canvas): the time each adds to the worst picture */
     c = opt_row(L"Water ripples", L"Ripples and drifting glints on the sea. Only the picture changes. "
                 L"Cost: about 2 ms a picture, up to 10 ms zoomed out to 0.5× — turn it off if the game stutters. "
-                L"Numpad 1 while playing.", onoff, 2, s->ripples, 0);
+                L"Ctrl + Numpad 1 while playing.", onoff, 2, s->ripples, 0);
     if (c >= 0) { s->ripples = c; changed(); }
     c = opt_row(L"Shore waves", L"Foam lines rolling in onto the coast. Only the picture changes. "
-                L"Cost: about 2 ms a picture, up to 10 ms zoomed out, more while scrolling. Numpad 2 while playing.",
+                L"Cost: about 2 ms a picture, up to 10 ms zoomed out, more while scrolling. Ctrl + Numpad 2 while playing.",
                 onoff, 2, s->waves, 0);
     if (c >= 0) { s->waves = c; changed(); }
     c = opt_row(L"GOOP shine", L"A soft shine on the GOOP specks. Only the picture changes. "
-                L"Cost: up to 14 ms a picture zoomed out to 0.5× where there is much GOOP. Numpad 3 while playing. "
-                L"Numpad 0 turns all three effects on and off.", onoff, 2, s->goop, 0);
+                L"Cost: up to 14 ms a picture zoomed out to 0.5× where there is much GOOP. Ctrl + Numpad 3 while playing. "
+                L"Ctrl + Numpad 0 turns all three effects on and off.", onoff, 2, s->goop, 0);
     if (c >= 0) { s->goop = c; changed(); }
 
     opt_header(L"LAUNCHER");
@@ -1126,17 +1133,17 @@ static void draw_options(void)
 static void draw_help(void)
 {
     text(cv.f_head, 260, 24, C_TEXT, L"Help", 0);
-    text(cv.f_small, 261, 58, C_DIM, L"Keys while playing, besides the game's own.", 0);
+    text(cv.f_small, 261, 58, C_DIM, L"Keys while playing, besides the game's own. Hold Ctrl for the numpad keys.", 0);
     rr_fill(260, 92, 676, 420, 12, C_CARD, C_CARD2, 0.94f);
     rr_line(260, 92, 676, 420, 12, 1.5f, C_LINE, 1);
     static const wchar_t *const keys[][2] = {
-        {L"Numpad 7 / 8 / 9", L"filter / NTSC colour / EPX (picture)"},
-        {L"Numpad 4", L"game speed: slow, normal, fast"},
-        {L"Numpad 5 (hold)", L"turbo: up to 4 times the game speed"},
-        {L"Numpad +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
-        {L"Numpad 0", L"all water and GOOP effects on or off"},
-        {L"Numpad 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
-        {L"Numpad /", L"cheat mode (SALMONAXE) off"},
+        {L"Ctrl + Num 7 / 8 / 9", L"filter / NTSC colour / EPX (picture)"},
+        {L"Ctrl + Num 4", L"game speed: slow, normal, fast"},
+        {L"Ctrl + Num 5 (hold)", L"turbo: up to 4 times the game speed"},
+        {L"Ctrl + Num +  /  −", L"scroll speed: slow, medium, fast (in a level)"},
+        {L"Ctrl + Num 0", L"all water and GOOP effects on or off"},
+        {L"Ctrl + Num 1 / 2 / 3", L"water ripples / shore waves / GOOP shine"},
+        {L"Ctrl + Num /", L"cheat mode (SALMONAXE) off"},
         {L"W A S D", L"scroll the map (option; not in the cheat mode)"},
         {L"Letters", L"engineer's buildings: E F X G R V U L H C O B I N"},
         {L"Space", L"gene buildings: make the creature shown"},
@@ -1147,7 +1154,7 @@ static void draw_help(void)
         float y = 104 + i * 28;   /* 15 rows fit the card */
         rr_fill(284, y + 9, 6, 6, 3, C_PINK, C_PINK, 1);
         text(cv.f_key, 300, y, C_LIME, keys[i][0], 0);
-        text(cv.f_body, 470, y + 1, C_TEXT, keys[i][1], 0);
+        text(cv.f_body, 500, y + 1, C_TEXT, keys[i][1], 0);
     }
     text(cv.f_small, 262, 528, C_DIM, L"Hold Shift while starting gwport.exe to open this window when it is set to start directly.", 0);
 }

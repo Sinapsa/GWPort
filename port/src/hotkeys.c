@@ -1,13 +1,17 @@
 /* Keys for the port (not the game's), the short notices they show, and the
  * debug overlay.
  *
- * Keys (taken through lbKeyHook before the game sees them), all on the
+ * Keys (taken through lbKeyHook before the game sees them), all Ctrl +
  * numpad, clear of the game's keys and of the SALMONAXE cheat keys (letters
- * and F5..F10; GOALS "Keys clear of the cheat keys"):
+ * and F5..F10; GOALS "Keys clear of the cheat keys"). Since v0.9.78 Ctrl
+ * must be held (the user: typing numbers on the numpad switched the
+ * effects); without it the game gets the key. The turbo ends when Numpad 5
+ * is let go, with or without Ctrl. Below "Numpad N" means Ctrl + Numpad N:
  * By kind, a row each (v0.9.3; GOALS "group the numpad keys by kind"):
  *   picture (top row)
- *   Numpad 7      screen filter: Sharp / CRT / CRT Pro / CRT Guest
- *                 (lbScreenFilter, ER sscreen.cpp; the last three GPU only)
+ *   Numpad 7      screen filter: Sharp / CRT Pro / CRT Guest with the GPU
+ *                 renderer, Sharp / CRT (on the CPU) without it
+ *                 (lbScreenFilter, ER sscreen.cpp; filter_shown, er.h)
  *   Numpad 8      NTSC colour: off / simple / Guest (GPU only)
  *   Numpad 9      EPX on / off (lbScreenEpx; since v0.9.56 apart from the
  *                 filter, so it stays on under CRT and CRT Pro)
@@ -140,6 +144,7 @@ int net_speed_locked(void);
 int net_paste(int act);   /* net.c */
 int net_frame(void);
 void buildkeys_poll(void);
+int hotkeys_as_ctrl;   /* 1: as if Ctrl were held (the debug command hotkey, debugcmd.c) */
 static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
 {
     SDL_Keymod mod = SDL_GetModState();
@@ -155,6 +160,15 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         return 0;   /* the game still gets the letter (SALMONAXE, the cheat keys) */
     }
     if (pb && !down) pan_held &= ~(unsigned)pb;
+    switch (sc) {   /* the port's numpad keys need Ctrl (v0.9.78) */
+    case SDL_SCANCODE_KP_0: case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
+    case SDL_SCANCODE_KP_4: case SDL_SCANCODE_KP_5: case SDL_SCANCODE_KP_7: case SDL_SCANCODE_KP_8:
+    case SDL_SCANCODE_KP_9: case SDL_SCANCODE_KP_DIVIDE: case SDL_SCANCODE_KP_PLUS: case SDL_SCANCODE_KP_MINUS:
+        if (!(mod & SDL_KMOD_CTRL) && !hotkeys_as_ctrl && !(sc == SDL_SCANCODE_KP_5 && !down && turbo_base))
+            return 0;
+        break;
+    default: break;
+    }
     switch (sc) {
     case SDL_SCANCODE_KP_5:   /* turbo while held */
     case SDL_SCANCODE_KP_4:   /* game speed */
@@ -199,8 +213,9 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
     case SDL_SCANCODE_KP_7:   /* the scaling filter */
         if (down && !repeat) {
             if (lbScreenFilter == 1) { lbScreenFilter = 0; lbScreenEpx = 1; }   /* the old Sharp + EPX */
-            lbScreenFilter = LbScreenShaders() ? (lbScreenFilter + 1) % LB_SCREEN_FILTERS : 0;
-            if (lbScreenFilter == 1) lbScreenFilter = 2;   /* EPX is Numpad 9 */
+            int sh = LbScreenShaders(), f = filter_shown(lbScreenFilter, sh);
+            /* GPU: Sharp, CRT Pro, CRT Guest; no GPU: Sharp, CRT (CPU) */
+            lbScreenFilter = sh ? (f == 0 ? 3 : f == 3 ? 4 : 0) : (f == 0 ? 2 : 0);
             show_notice("Filter: %s%s", filter_name(lbScreenFilter),
                         lbScreenEpx && lbScreenFilter < 4 ? " + EPX" : "");
         }
@@ -218,8 +233,7 @@ static unsigned char key_hook(int sc, unsigned char down, unsigned char repeat)
         if (down && !repeat) {
             if (lbScreenFilter == 1) { lbScreenFilter = 0; lbScreenEpx = 1; }
             lbScreenEpx = !lbScreenEpx;
-            show_notice(lbScreenFilter == 4 && lbScreenEpx ? "EPX: on (not under CRT Guest)" : "EPX: %s",
-                        lbScreenEpx ? "on" : "off");
+            show_notice("EPX: %s", lbScreenEpx ? "on" : "off");
         }
         return 1;
     case SDL_SCANCODE_KP_1: case SDL_SCANCODE_KP_2: case SDL_SCANCODE_KP_3:
