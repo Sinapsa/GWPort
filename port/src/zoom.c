@@ -564,7 +564,9 @@ static void radar_box(void)
 {
     const uint8_t *pb = (const uint8_t *)(uintptr_t)D32(MAP_DISPLAY + 0x28);
     rad_x0 = rad_y0 = rad_x1 = rad_y1 = 0;
-    if (!pb) return;
+    /* v1.1's Tab hides the panel (leftEdge 0) and the minimap with it; its
+     * PixBuffer stays, and its box showed the unzoomed canvas (v0.9.80) */
+    if (!pb || (int16_t)D16(MAP_DISPLAY + MD_LEFT_EDGE) <= 0) return;
     int16_t x = *(const int16_t *)pb, y = *(const int16_t *)(pb + 2);
     int16_t w = *(const int16_t *)(pb + 4), h = *(const int16_t *)(pb + 6);
     if (w <= 0 || h <= 0 || w > GUI_W || h > GUI_H) return;

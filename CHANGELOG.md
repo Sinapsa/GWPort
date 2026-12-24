@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.79, 2026-12-24)
+## v0.9 - Release (v0.9.0 - v0.9.80, 2026-12-24)
+- Tab (hide the side panel) in the wide views no longer leaves an enlarged square of map where the minimap was.
 - Modern controls: a click on the side panel straight after moving the pointer there no longer counts as a click on the ground (which deselected the engineer instead of picking the building).
 - The port's numpad keys now need Ctrl (Ctrl + Numpad 7 the filter, Ctrl + Numpad 5 turbo, and so on), so typing numbers on the numpad no longer switches effects.
 - Filters: with a graphics card (Direct3D 12) Ctrl + Numpad 7 goes Sharp, CRT Pro, CRT Guest; the plain CRT shader is gone. Without one there is now a CRT filter too: simple scanlines and a colour stripe drawn without shaders, about as fast as Sharp. A saved CRT shows as CRT Pro with a graphics card.

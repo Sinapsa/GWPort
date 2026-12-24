@@ -1071,6 +1071,11 @@ static void run(char *line)
         out("findptr: %d found", hits);
     } else if (!_stricmp(a[0], "strs") && n >= 2) {
         cmd_strs((uint32_t)strtoul(a[1], NULL, 16), n > 2 ? atoi(a[2]) : 16);
+    } else if (!_stricmp(a[0], "sidepanel")) {
+        /* v1.1's Tab: hide (0x684b0, leftEdge 0) or show (0x685c0) the side panel */
+        int hide = n >= 2 ? !_stricmp(a[1], "off") : (int16_t)D16(MD_LEFT_EDGE) > 0;
+        GAME_CALL(hide ? 0x684b0 : 0x685c0, g_data_base + MAP_DISPLAY, 0, 0, 0);
+        out("sidepanel: %s (leftEdge %d)", hide ? "hidden" : "shown", (int16_t)D16(MD_LEFT_EDGE));
     } else if (!_stricmp(a[0], "zoom") && n >= 2) {
         /* the mouse wheel: +1 zooms in a step, -1 out (0.5x = 5 steps out from 1x) */
         zoom_left = atoi(a[1]);
