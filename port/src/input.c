@@ -515,6 +515,7 @@ static void mouse_button_raw(int button, unsigned char pressed)
 #define ROCKET_Y0 52
 #define ROCKET_Y1 92
 #define IFC_LEVEL      0x85e9a
+#define MAP_LEFT_EDGE  0x6cd8d   /* mapDisplay.leftEdge: 128, 0 while v1.1's Tab hides the panel */
 #define GADGET_HIT     0x15816   /* s16: the level's gadget under the pointer, 5 = the map */
 #define MD_FLAGS       0x6cd8c   /* MapDisplay +0x1c: bit 0x40 while a building is being placed */
 #define MD_HOVER       0x6cd88   /* MapDisplay +0x18: the thing under the pointer (DrawMapSprites
@@ -548,8 +549,15 @@ static int modern_on_map(void)
         modern = e && !_stricmp(e, "modern");
         if (modern) gw_log("controls: modern (right click moves, left click on ground deselects)");
     }
-    return modern && D32(CUR_IFC) == g_data_base + IFC_LEVEL && !D32(PEND_IFC)
-        && (int16_t)D16(GADGET_HIT) == 5;
+    if (!(modern && D32(CUR_IFC) == g_data_base + IFC_LEVEL && !D32(PEND_IFC)
+          && (int16_t)D16(GADGET_HIT) == 5))
+        return 0;
+    /* v0.9.79: the gadget hit is the game's, made at its last turn for the
+     * pointer it had then; the pointer sent since may be over the panel
+     * (moved there and clicked before the next turn): not the map then,
+     * else the click counted as ground and deselected (bugs.md) */
+    int left = (int16_t)D16(MAP_LEFT_EDGE);
+    return !(left > 0 && ptr_x < left && ptr_y < 480);
 }
 
 /* a right click on the hovered thing is an order (v1.1's left on it): for
@@ -894,6 +902,20 @@ void LbInputMouseButton(int button, unsigned char pressed)
     if (button < 2 && modern_on_map() && !(D8(MD_FLAGS) & 0x40) && !buildkeys_armed()) {
         uint32_t hover = D32(MD_HOVER);
         if (button == 0 && !hover) {
+            /* bugs.md "can't pick a building with the mouse": the click
+             * counts as ground (it deselects) though the pointer is where
+             * the panel is, or the panel is hidden (v1.1's Tab). Logged
+             * with the state, to find the cause the next time */
+            int left = (int16_t)D16(MAP_LEFT_EDGE);
+            if (left == 0 || (ptr_x < left && ptr_y < 480)) {
+                const uint8_t *ol = (const uint8_t *)DPTR(0x8595f);
+                uint32_t mp = D32(0x17668);
+                const int16_t *m = mp ? (const int16_t *)(uintptr_t)mp : NULL;
+                gw_log("modern: ground click in the panel's place: pointer %d,%d, game's %d,%d, leftEdge %d, "
+                       "gadget %d, list mode %d slide %d locked %d, MapDisplay flags %02x",
+                       ptr_x, ptr_y, m ? m[0] : -1, m ? m[1] : -1, left, (int16_t)D16(GADGET_HIT),
+                       ol[4], (int8_t)ol[0x4e], D8(0x69f0) & 1, D8(MD_FLAGS));
+            }
             left_wait = 1;
             wait_x = ptr_x;
             wait_y = ptr_y;

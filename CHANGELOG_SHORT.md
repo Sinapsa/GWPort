@@ -2,7 +2,7 @@
 
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
-## v0.9 - Release (v0.9.0 - v0.9.78, 2026-12-24)
+## v0.9 - Release (v0.9.0 - v0.9.79, 2026-12-24)
 - The port's numpad keys now need Ctrl, so typing numbers is safe; a simple CRT filter for computers without Direct3D 12.
 - The hidden shooter Night of the Earthlings, with its music: click the little rocket at the top of the main menu (W A S D or the arrows move, click or Ctrl fires). Winning the last level shows its credits.
 - Order queues: hold Shift and click to line up orders for specialists, creatures and groups; queued buildings wait as blue blueprints.
