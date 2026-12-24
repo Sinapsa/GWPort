@@ -21,7 +21,7 @@
 #include <windows.h> // include for version info constants
 #include "bio_ver.h" // define values for version info
 
-A ICON MOVEABLE PURE LOADONCALL DISCARDABLE "genewars-64.ico"
+// The icon (genewars-64.ico, made of the game's creature art) was removed by GWPort.
 
 // Create version info block, using defines from the header file
 1 VERSIONINFO

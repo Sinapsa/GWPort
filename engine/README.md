@@ -32,6 +32,10 @@ the rewritten functions filled in): `bflibrary/include/bfmouse.h`,
 `bflibrary/src/general/poly.c`, `bfsoundlib/include/listsamp.h`,
 `bio/include/map.hpp`, `mapdisp.hpp`, `bio/src/map.cpp`.
 
+**Removed by GWPort**: `bio/res/genewars-64.png`, `genewars-64.ico` and
+`genewars-128.png` (the upstream icon, made of the game's creature art), and
+the icon line of `bio/res/bio_stdres.rc`.
+
 ---
 
 # Genewars engine re-implementation

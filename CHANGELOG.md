@@ -2,7 +2,8 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v1.0 - Release (v1.0.0 - v1.0.3, 2026-12-24)
+## v1.0 - Release (v1.0.0 - v1.0.4, 2026-12-24)
+- The release README names Bullfrog / Electronic Arts as the game's owners; the engine's unused upstream icon (made of the game's creature art) is removed.
 - The launcher's title is now "GENEWARS" in bold Audiowide lettering, in place of the wordmark traced from the game's intro.
 - GWPort has its own icon (a rocket carrying DNA) on gwport.exe, the launcher and the game window.
 - Version 1.0: the first full release of GWPort. It is v0.9.80 under its release number; the lists below are how it got there.

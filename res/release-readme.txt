@@ -92,3 +92,6 @@ The animated water and GOOP effects started as a port of the water effects
 of GWRecomp (Polocop and the GWRecomp contributors, MIT License), and
 several of GWRecomp's findings about the game (addresses, data layouts,
 the camera smoothing) helped this port: see LICENSE-GWRecomp.txt.
+
+Gene Wars is (c) Bullfrog Productions / Electronic Arts. GWPort is not
+affiliated with them.
