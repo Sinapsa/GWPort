@@ -10,6 +10,7 @@
 #include "gwv11.h"
 #include "hook.h"
 #include "launcher.h"
+#include "patch11.h"
 #include "version.h"
 #include "le.h"
 #include "trap.h"
@@ -314,6 +315,7 @@ int main(int argc, char **argv)
     logf = fopen(log_name, "w");
     if (log_name == debug_log) gw_log("debug console: %s; log %s", console_state, debug_log);
     gw_log("gwport %s", GWPORT_VERSION);
+    game_clear_readonly(".");   /* files copied from the CD keep the flag; the saves fail on it */
     if (GetFileAttributesA("GW.EXE") == INVALID_FILE_ATTRIBUTES)
         gw_fatal("GW.EXE not found.\n\nInstall this port into your Gene Wars folder, or start it with --game-dir <folder>.");
     if (check_version("GW.EXE"))

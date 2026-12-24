@@ -5,8 +5,9 @@ widescreen and map zoom, modern mouse controls, order queues, network play
 over the internet, screen filters, CD music from MP3 files and a launcher for
 all settings.
 
-It contains no game files. You need your own copy of Gene Wars, patched to
-version 1.1; `gwport.exe` loads its `GW.EXE` at startup.
+It contains no game files. You need your own copy of Gene Wars at version
+1.1; `gwport.exe` loads its `GW.EXE` at startup. A 1.0 copy is patched by the
+launcher from the official 1.1 patch, which you supply.
 
 - Download: the [Releases](../../releases) page (unzip, start `gwport.exe`,
   choose your Gene Wars GAME folder). `README.txt` in the zip explains the rest.

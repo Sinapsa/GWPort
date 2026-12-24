@@ -2,8 +2,8 @@ GWPort - Gene Wars for modern Windows
 =====================================
 
 GWPort runs Bullfrog's Gene Wars (1996) natively on Windows, without DOSBox.
-It contains no game files: you need your own copy of Gene Wars, patched to
-version 1.1 (the official GWP.EXE / PATCH.EXE update).
+It contains no game files: you need your own copy of Gene Wars at version
+1.1. A copy at version 1.0 is patched by the launcher (see below).
 
 Starting
 --------
@@ -11,7 +11,13 @@ Starting
 2. Start gwport.exe. The launcher opens.
 3. Press Browse... and choose the GAME folder of your Gene Wars installation
    (picking the CD or install folder above it also works). The checks under
-   the path turn on when the folder is right.
+   the path turn on when the folder is right. Files copied from the CD are
+   made writable (their read-only flag is cleared).
+   If it says "GW.EXE is not v1.1", press "Patch to 1.1..." and choose the
+   official Gene Wars 1.1 patch: gwpatch1.exe, its Gwp.exe, or a zip holding
+   one of them. The launcher unpacks the patch's files itself (the DOS
+   PATCH.EXE is not run), checks them, keeps the old files in
+   GAME\_prepatch_backup and installs the English version.
 4. Choose view, screen, game speed and films (Options), then press START.
    CONTINUE loads your newest save. PLAY FROM LEVEL starts a new game at
    any of the 24 levels, from its briefing or straight on the planet.
@@ -19,7 +25,8 @@ Starting
 Your choices are saved in gwport.ini next to gwport.exe (the first start
 writes it with the defaults). With "Start directly"
 the game starts at once next time; hold Shift while starting gwport.exe to
-see the launcher again.
+see the launcher again. Options > Launcher size makes the launcher window
+twice as large.
 
 While playing
 -------------

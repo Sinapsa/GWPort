@@ -3,6 +3,8 @@
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
 ## v1.0 - Release (2026-12-24)
+- The launcher patches Gene Wars 1.0 to 1.1 from the official patch file, and makes files copied from the CD writable.
+- Options > Launcher size: a twice as large launcher window.
 - The first full release: all 24 levels of Gene Wars 1.1 run natively on modern Windows, with widescreen and zoom, modern mouse controls, order queues, network play over the internet, screen filters, CD music from MP3s, the hidden shooter and a launcher for all settings.
 
 ## v0.9 - Release candidates (v0.9.0 - v0.9.80, 2026-12-24)

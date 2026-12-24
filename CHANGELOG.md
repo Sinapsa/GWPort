@@ -2,7 +2,10 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v1.0 - Release (v1.0.0 - v1.0.4, 2026-12-24)
+## v1.0 - Release (v1.0.0 - v1.0.6, 2026-12-24)
+- The launcher patches Gene Wars 1.0 to 1.1: when GW.EXE is not v1.1, "Patch to 1.1…" takes the official patch (gwpatch1.exe, Gwp.exe or a zip with one) and installs its files itself, without running the DOS PATCH.EXE. Every file is checked first, the replaced ones are kept in GAME\_prepatch_backup, the English text is installed.
+- The read-only flag of the game's files is cleared when a folder is chosen and at each start (files copied from the CD keep it).
+- Options > Launcher size: Large opens the launcher window twice as large (as far as the desktop allows). The normal size now follows Windows' display scale too.
 - The release README names Bullfrog / Electronic Arts as the game's owners; the engine's unused upstream icon (made of the game's creature art) is removed.
 - The launcher's title is now "GENEWARS" in bold Audiowide lettering, in place of the wordmark traced from the game's intro.
 - GWPort has its own icon (a rocket carrying DNA) on gwport.exe, the launcher and the game window.

@@ -32,6 +32,7 @@
 #include "audiowide.h"
 #include "version.h"
 #include "changelog.h"
+#include "patch11.h"
 
 int check_version(const char *path);   /* main.c: 0 = Gene Wars v1.1 */
 
@@ -166,6 +167,7 @@ void launcher_load(GwSettings *s)
         else if (!_stricmp(k, "start_level")) { int l = atoi(v); if (l >= 1 && l <= 24) s->start_level = l; }
         else if (!_stricmp(k, "start_briefing")) s->start_brief = atoi(v) != 0;
         else if (!_stricmp(k, "launcher_stars")) s->stars = atoi(v) != 0;
+        else if (!_stricmp(k, "launcher_size")) s->big = !_stricmp(v, "large");
         else if (!_stricmp(k, "debug_console")) s->debug = atoi(v) != 0;
     }
     fclose(f);
@@ -229,12 +231,14 @@ static int save_settings(const GwSettings *s)
                "start_briefing = %d\n"
                "; 1 = the launcher's stars drift and twinkle\n"
                "launcher_stars = %d\n"
+               "; the launcher window: normal, or large (twice the size, as far as the desktop allows)\n"
+               "launcher_size = %s\n"
                "; 1 = a console window with the log (errors in red), and the logs of the last 5 starts in logs\\ beside gwport.exe\n"
                "debug_console = %d\n",
             s->game_dir, view_ini[s->view], s->fullscreen, speed_fps[s->speed], s->vsync, videos_ini[s->videos], s->show,
             s->ripples, s->waves, s->goop, scroll_ini[s->scroll], s->smooth, filter_ini[s->filter], s->epx, ntsc_ini[s->ntsc], panel_ini[s->panel],
             controls_ini[s->controls], s->wasd, s->plants, pathfind_ini[s->pathfind], group_queue_ini[s->group_wait], s->net_address, s->net_port, s->net_internet ? "internet" : "local",
-            s->start_level, s->start_brief, s->stars, s->debug);
+            s->start_level, s->start_brief, s->stars, s->big ? "large" : "normal", s->debug);
     fclose(f);
     return 1;
 }
@@ -857,7 +861,9 @@ static void draw_play(void)
         s->load_slot = ui.st.save_slot;
         ui.result = 1;
     }
-    if (!ui.st.ready) text(cv.f_body, 266, 168, C_WARN, L"Choose your Gene Wars folder below.", 0);
+    if (!ui.st.ready)
+        text(cv.f_body, 266, 168, C_WARN, ui.st.exe == 2 && ui.st.data && ui.st.levels
+             ? L"Patch your Gene Wars to 1.1 below." : L"Choose your Gene Wars folder below.", 0);
 
     /* Play from level: a new game at level N, its briefing shown or skipped.
      * The level box takes typing after a click (Enter or a click elsewhere
@@ -1102,6 +1108,11 @@ static void draw_options(void)
     c = opt_row(L"Animated stars", L"The stars behind this window drift slowly and twinkle, like the space of the "
                 L"briefing screen, with now and then a shooting star. Off: still stars.", onoff, 2, s->stars, 0);
     if (c >= 0) { s->stars = c; ui.rebuild_bg = 1; changed(); }
+    static const wchar_t *const sizes[2] = {L"Normal", L"Large"};
+    c = opt_row(L"Launcher size", L"The size of this window. Normal: fitted to the desktop and Windows' display scale. "
+                L"Large: twice that, as far as the desktop allows. The window opens again at the new size.",
+                sizes, 2, s->big, 0);
+    if (c >= 0) { s->big = c; changed(); ui.result = 5; }   /* launcher_run opens the window again */
 
     opt_header(L"DEBUG");
     c = opt_row(L"Debug console", L"Opens a console window beside the game that shows its log as it plays, errors in "
@@ -1180,6 +1191,8 @@ static void draw_folder(void)
     }
     text(cv.f_body, 280, 506, ui.s->game_dir[0] ? C_TEXT : C_DIM, p, 0);
     if (button(796, 488, 124, 36, L"Browse…", B_GHOST, cv.f_button)) ui.result = 2;
+    /* GW.EXE is there but not v1.1: the official patch, applied by patch11.c */
+    if (ui.st.exe == 2 && button(796, 532, 124, 34, L"Patch to 1.1…", B_PRIMARY, cv.f_button)) ui.result = 3;
 
     struct { const wchar_t *name; int state; } it[5] = {   /* 0 bad, 1 ok, 2 warn */
         {ui.st.exe == 2 ? L"GW.EXE is not v1.1" : L"GW.EXE v1.1", ui.st.exe == 1},
@@ -1325,12 +1338,48 @@ static void browse(SDL_Window *win)
                     if (!launcher_folder_ok(p) && launcher_folder_ok(g) && strlen(g) < MAX_PATH)
                         snprintf(p, sizeof p, "%s", g);
                     snprintf(ui.s->game_dir, sizeof ui.s->game_dir, "%s", p);
+                    game_clear_readonly(ui.s->game_dir);   /* files copied from the CD */
                     scan_folder(ui.s->game_dir, &ui.st);
                     changed();
                     toast(ui.st.ready ? L"Folder saved" :
                           ui.st.exe == 2 ? L"That GW.EXE is not v1.1: apply the official 1.1 patch" :
                                            L"That folder is not a Gene Wars GAME folder");
                 }
+                CoTaskMemFree(wp);
+            }
+            IShellItem_Release(it);
+        }
+        IFileOpenDialog_Release(dlg);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+/* the official 1.1 patch (Gwp.exe, gwpatch1.exe or a zip with it), applied to the game folder */
+static void pick_patch(SDL_Window *win)
+{
+    HWND owner = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    IFileOpenDialog *dlg = NULL;
+    if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                   (void **)&dlg))) {
+        static const COMDLG_FILTERSPEC types[2] = {
+            {L"Gene Wars 1.1 patch (Gwp.exe, gwpatch1.exe, .zip)", L"*.exe;*.zip"}, {L"All files", L"*.*"}};
+        DWORD opt = 0;
+        IFileOpenDialog_GetOptions(dlg, &opt);
+        IFileOpenDialog_SetOptions(dlg, opt | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        IFileOpenDialog_SetFileTypes(dlg, 2, types);
+        IFileOpenDialog_SetTitle(dlg, L"Choose the official Gene Wars 1.1 patch (Gwp.exe, gwpatch1.exe or its zip)");
+        IShellItem *it = NULL;
+        if (SUCCEEDED(IFileOpenDialog_Show(dlg, owner)) && SUCCEEDED(IFileOpenDialog_GetResult(dlg, &it))) {
+            PWSTR wp = NULL;
+            if (SUCCEEDED(IShellItem_GetDisplayName(it, SIGDN_FILESYSPATH, &wp))) {
+                char msg[160];
+                patch11_apply(ui.s->game_dir, wp, msg, sizeof msg);
+                scan_folder(ui.s->game_dir, &ui.st);
+                wchar_t w[160];
+                MultiByteToWideChar(CP_ACP, 0, msg, -1, w, 160);
+                toast(w);
+                ui.toast_until = SDL_GetTicks() + 6000;
                 CoTaskMemFree(wp);
             }
             IShellItem_Release(it);
@@ -1350,21 +1399,29 @@ static void save_shot(const char *prefix, const char *name)
     if (sf) { SDL_SaveBMP(sf, p); SDL_DestroySurface(sf); }
 }
 
-int launcher_run(GwSettings *s)
+static int run_window(GwSettings *s, int page, float oscroll, float oscroll_max)
 {
     memset(&ui, 0, sizeof ui);
+    ui.page = page;
+    ui.oscroll = oscroll;
+    ui.oscroll_max = oscroll_max;   /* in units: the same in the new window */
     ui.s = s;
     ui.rebuild_bg = 1;   /* the stars as set */
     scan_folder(s->game_dir, &ui.st);
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) return 1;   /* no window: start with the saved settings */
 
     /* 960 x 600 units at half the largest scale that fits 85% of the desktop
-     * (a quarter of that area), in quarter steps, at least 1 */
+     * (a quarter of that area), but at least Windows' display scale (the
+     * process is per-monitor DPI aware: SDL3), in quarter steps, at least 1;
+     * Large (launcher_size): twice that, up to the largest that fits */
     float k = 1;
-    const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    SDL_DisplayID disp = SDL_GetPrimaryDisplay();
+    const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(disp);
     if (dm) {
-        k = SDL_min(dm->w * 0.85f / UW, dm->h * 0.85f / UH);
-        k = floorf(k / 2 * 4) / 4;
+        float fit = floorf(SDL_min(dm->w * 0.85f / UW, dm->h * 0.85f / UH) * 4) / 4;
+        float dpi = SDL_GetDisplayContentScale(disp);
+        k = floorf(SDL_min(SDL_max(fit / 2, dpi), fit) * 4) / 4;
+        if (s->big) k = SDL_min(k * 2, fit);
         if (k < 1) k = 1;
     }
     SDL_Window *win = SDL_CreateWindow("Gene Wars", (int)(UW * k), (int)(UH * k), 0);
@@ -1494,6 +1551,11 @@ int launcher_run(GwSettings *s)
             browse(win);
             continue;
         }
+        if (ui.result == 3) {
+            ui.result = 0;
+            pick_patch(win);
+            continue;
+        }
         SDL_UpdateTexture(tex, NULL, cv.px, cv.w * 4);
         SDL_RenderTexture(ren, tex, NULL, NULL);
         SDL_RenderPresent(ren);
@@ -1511,5 +1573,12 @@ int launcher_run(GwSettings *s)
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
-    return ui.result == 1;
+    return ui.result == 5 ? 5 : ui.result == 1;
+}
+
+int launcher_run(GwSettings *s)
+{
+    int r = run_window(s, 0, 0, 0);
+    while (r == 5) r = run_window(s, 1, ui.oscroll, ui.oscroll_max);   /* Launcher size: the window again, on Options */
+    return r;
 }
