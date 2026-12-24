@@ -2,7 +2,10 @@
 
 The full list of changes is in CHANGELOG.txt next to gwport.exe.
 
-## v0.9 - Release (v0.9.0 - v0.9.80, 2026-12-24)
+## v1.0 - Release (2026-12-24)
+- The first full release: all 24 levels of Gene Wars 1.1 run natively on modern Windows, with widescreen and zoom, modern mouse controls, order queues, network play over the internet, screen filters, CD music from MP3s, the hidden shooter and a launcher for all settings.
+
+## v0.9 - Release candidates (v0.9.0 - v0.9.80, 2026-12-24)
 - The port's numpad keys now need Ctrl, so typing numbers is safe; a simple CRT filter for computers without Direct3D 12.
 - The hidden shooter Night of the Earthlings, with its music: click the little rocket at the top of the main menu (W A S D or the arrows move, click or Ctrl fires). Winning the last level shows its credits.
 - Order queues: hold Shift and click to line up orders for specialists, creatures and groups; queued buildings wait as blue blueprints.

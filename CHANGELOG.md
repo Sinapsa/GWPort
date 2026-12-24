@@ -2,7 +2,10 @@
 
 Versions are v0.X.Y: X counts major milestones, Y the changes since. Newest first.
 
-## v0.9 - Release (v0.9.0 - v0.9.80, 2026-12-24)
+## v1.0 - Release (v1.0.0, 2026-12-24)
+- Version 1.0: the first full release of GWPort. It is v0.9.80 under its release number; the lists below are how it got there.
+
+## v0.9 - Release candidates (v0.9.0 - v0.9.80, 2026-12-24)
 - Tab (hide the side panel) in the wide views no longer leaves an enlarged square of map where the minimap was.
 - Modern controls: a click on the side panel straight after moving the pointer there no longer counts as a click on the ground (which deselected the engineer instead of picking the building).
 - The port's numpad keys now need Ctrl (Ctrl + Numpad 7 the filter, Ctrl + Numpad 5 turbo, and so on), so typing numbers on the numpad no longer switches effects.
