@@ -87,3 +87,8 @@ Credits
 The launcher's titles and buttons use the Audiowide font by Astigmatic
 (Brian J. Bonislawsky), under the SIL Open Font License 1.1: see
 OFL-Audiowide.txt.
+
+The animated water and GOOP effects started as a port of the water effects
+of GWRecomp (Polocop and the GWRecomp contributors, MIT License), and
+several of GWRecomp's findings about the game (addresses, data layouts,
+the camera smoothing) helped this port: see LICENSE-GWRecomp.txt.

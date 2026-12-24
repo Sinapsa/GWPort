@@ -114,6 +114,7 @@ dist:
 	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
 	cp dist-README.txt $(DISTDIR)/README.txt
 	cp res/OFL-Audiowide.txt $(DISTDIR)/OFL-Audiowide.txt
+	cp res/LICENSE-GWRecomp.txt $(DISTDIR)/LICENSE-GWRecomp.txt
 	cp ../CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
 
 clean:
