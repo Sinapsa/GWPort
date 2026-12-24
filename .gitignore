@@ -25,3 +25,6 @@ EngineRewrite/**/*~
 __pycache__/
 *.pyc
 build-dist/
+
+# the user's own bug list (never committed)
+docs/bugs.md
