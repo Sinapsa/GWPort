@@ -13,6 +13,36 @@ version 1.1; `gwport.exe` loads its `GW.EXE` at startup.
 - How the port works and how to build it: [docs/BUILDING.md](docs/BUILDING.md).
 - Changes: [CHANGELOG.md](CHANGELOG.md).
 
+## Screenshots
+
+**Modern wide, zoomed out.** The map fills the screen and the mouse wheel
+zooms from 0.5× to 2×; here the whole island fits, with a specialist's route.
+
+![Modern wide view zoomed out, with a specialist's route across the island](docs/shots/ModernWideWithPaths.png)
+
+**Order queues.** Hold Shift and click to line up orders. Queued buildings wait
+as blue blueprints on their sites, and a line shows the way between them.
+
+![An engineer with two queued buildings shown as blue blueprints](docs/shots/BuildingQueue.png)
+
+**Screen filters.** CRT Guest with NTSC colour, drawn on the graphics card
+(a crop of a 4K screen at full size). Sharp, CRT Pro and EPX smoothing are
+also there.
+
+![The game under the CRT Guest filter with NTSC colour](docs/shots/CRTandNTSCFilter.png)
+
+**Network play.** Host or join over TCP/IP from the game's own Multiplay
+screen, on your own network or over the internet.
+
+![The Multiplay screen hosting a game](docs/shots/MultiplayerScreen.png)
+
+**The launcher.** Continue your newest save, start any of the 24 levels, and
+set every option before the game starts.
+
+| Play | Options |
+|---|---|
+| ![The launcher's Play page](docs/shots/LauncherPlay.png) | ![The launcher's Options page](docs/shots/LauncherOptions.png) |
+
 ## Licence
 
 GWPort is free software under the GNU General Public License, version 2 or
