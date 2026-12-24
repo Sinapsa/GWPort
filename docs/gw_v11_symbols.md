@@ -49,7 +49,7 @@ Prototypes corrected to the v1.1 signatures: LbScreenSetup (4 args, not 6), LbSc
 | 0x9fc41 | code | `saved_ds` | u16 | patched | Set to the flat DS at load. When it was 0, every interrupt handler ran with DS = null. |
 | 0xb871c | code | `__InitRtns` | wc(0xFF) | verified | |
 | 0xb86cd | code | `__CMain` | wc() | verified | |
-| 0xb75c.. | data | `_dynend`, `_curbrk`, `_LpCmdLine`, `_LpPgmName`, `_psp`, `_STACKLOW`, `_STACKTOP` | | verified | See `port/src/gwv11.h`. |
+| 0xb75c.. | data | `_dynend`, `_curbrk`, `_LpCmdLine`, `_LpPgmName`, `_psp`, `_STACKLOW`, `_STACKTOP` | | verified | See `src/gwv11.h`. |
 | 0xb78c / 0xb78e / 0xb78f | data | `__no87`, `__Extender`, `__ExtenderSubtype` | u8 | patched | |
 | 0x14ca8 | data | `*SCRATCH` pointer | ptr | patched | Gets an early 8 KB buffer. The original wrote to DOS address 0. |
 | 0x9def6 | code | `int386(int, in, out)` | wc | verified | Watcom. Goes through 0xabb43 `int386x` → the `int N; ret` table at 0xc2392. |
@@ -217,7 +217,7 @@ They are patched at load to `vga_window` (see `video.c`, `window_refs[]`).
 
 ## Sound (Miles AIL 3.03): replaced by ER `bfsoundlib/src/x86-win-sdl/ail_sdl.c`
 
-The game's linked Miles AIL is replaced at its API: every entry below is hooked (`port/src/sound.c`, cdecl thunks) to `AILSDL_*`, which mixes into one SDL3 float stream (44.1 kHz stereo, linear interpolation). There is no MIDI driver (install_MDI_INI returns "no INI"), and the sequence calls are no-ops. AIL callbacks (EOS, timers) are game cdecl functions; a service thread runs them with the game thread stopped in game code (`irq_call_in_game`, irq.c), as the timer interrupt did on DOS. All AIL entries are cdecl and 16-byte aligned; the debug-trace strings at data 0xefd0–0xfebc name them.
+The game's linked Miles AIL is replaced at its API: every entry below is hooked (`src/sound.c`, cdecl thunks) to `AILSDL_*`, which mixes into one SDL3 float stream (44.1 kHz stereo, linear interpolation). There is no MIDI driver (install_MDI_INI returns "no INI"), and the sequence calls are no-ops. AIL callbacks (EOS, timers) are game cdecl functions; a service thread runs them with the game thread stopped in game code (`irq_call_in_game`, irq.c), as the timer interrupt did on DOS. All AIL entries are cdecl and 16-byte aligned; the debug-trace strings at data 0xefd0–0xfebc name them.
 
 | Offset | Obj | Name | Status |
 |---|---|---|---|
@@ -566,7 +566,7 @@ Field offsets (EngineRewrite `smvthing.hpp`, checked against the code): Thing lo
 | 0x622d6 | data | `gw_plspecs` | PlSpec[20], 200 bytes | verified | Vtable 0x12060. |
 | 0x63276 | data | `gw_buildings` | Building[256], 67 bytes | verified | |
 
-## Network (Bullfrog dos_net library; the port's driver: `port/src/net.c`)
+## Network (Bullfrog dos_net library; the port's driver: `src/net.c`)
 
 The "IPX" service talks to an external real-mode driver through a shared command block, not to IPX itself. The port is that driver, over TCP. symbols_v11.csv's addresses for these library functions are wrong; the ones below are from the code.
 

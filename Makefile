@@ -2,8 +2,8 @@
 # with the 32-bit MinGW toolchain:
 #   make            (uses C:/msys64/mingw32 and SDL3 from D:/Dev/Tools/sdl3 by default)
 #
-# The executable is the port's runtime glue (port/src) plus the rewritten
-# functions from EngineRewrite, linked to the game's own data and code through
+# The executable is the port's runtime glue (src/) plus the rewritten
+# functions from engine/ (EngineRewrite), linked to the game's own data and code through
 # symbols generated from docs/gw_v11_symbols.md.
 MINGW   ?= /c/msys64/mingw32
 SDL3    ?= /d/Dev/Tools/sdl3/SDL3-3.4.18/i686-w64-mingw32
@@ -11,17 +11,17 @@ PYTHON  ?= py -3.11
 CC      := $(MINGW)/bin/gcc
 CXX     := $(MINGW)/bin/g++
 # make dist: the build for players - no console window (Windows subsystem),
-# no debug info, own object folder; packaged into ../dist/GWPort with
+# no debug info, own object folder; packaged into dist/GWPort with
 # SDL3.dll and README.txt (never any game files). Logs are still written.
 DIST    ?= 0
 ifeq ($(DIST),1)
-BUILD   := ../build-dist
+BUILD   := build-dist
 else
-BUILD   := ../build
+BUILD   := build
 endif
 OUT    := $(BUILD)/gwport.exe
-ER      := ../EngineRewrite
-SYMS    := ../docs/gw_v11_symbols.md
+ER      := engine
+SYMS    := docs/gw_v11_symbols.md
 GEN     := $(BUILD)/gen
 
 CFLAGS   := -pipe -m32 -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -I$(SDL3)/include \
@@ -67,15 +67,15 @@ $(GEN)/version.h: FORCE | $(GEN)
 FORCE:
 
 # the launcher shows the short changelog; the full one goes into the release
-$(GEN)/changelog.h: ../CHANGELOG_SHORT.md res/changelog2h.py | $(GEN)
-	$(PYTHON) -I res/changelog2h.py $< $@
+$(GEN)/changelog.h: res/changelog_short.md tools/changelog2h.py | $(GEN)
+	$(PYTHON) -I tools/changelog2h.py $< $@
 
 $(BUILD)/obj/launcher.o: $(GEN)/changelog.h
 $(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: $(GEN)/version.h
 $(BUILD)/obj/launcher.o $(BUILD)/obj/main.o: CFLAGS += -I$(GEN)
 
-$(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S: $(SYMS) ../tools/gen_gwlink.py | $(GEN)
-	$(PYTHON) -I ../tools/gen_gwlink.py $(SYMS) $(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S
+$(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S: $(SYMS) tools/gen_gwlink.py | $(GEN)
+	$(PYTHON) -I tools/gen_gwlink.py $(SYMS) $(GEN)/gwv11_syms.ld $(GEN)/gwv11_calls.S
 
 $(BUILD)/obj/gwv11_calls.o: $(GEN)/gwv11_calls.S | $(BUILD)/obj
 	$(CC) -pipe -m32 -c -o $@ $<
@@ -102,20 +102,20 @@ $(BUILD)/obj/er/%.o: $(ER)/%.c $(wildcard $(ER)/bflibrary/include/*.h)
 $(BUILD)/obj $(GEN):
 	mkdir -p $@
 
-DISTDIR := ../dist/GWPort
+DISTDIR := dist/GWPort
 
 dist:
 	$(MAKE) DIST=1 all
 	# keep the settings (gwport.ini) of the dist folder across the rebuild
-	-cp $(DISTDIR)/gwport.ini ../build-dist/gwport.ini.keep 2>/dev/null
+	-cp $(DISTDIR)/gwport.ini build-dist/gwport.ini.keep 2>/dev/null
 	rm -rf $(DISTDIR)
 	mkdir -p $(DISTDIR)
-	-mv ../build-dist/gwport.ini.keep $(DISTDIR)/gwport.ini 2>/dev/null
-	cp ../build-dist/gwport.exe ../build-dist/SDL3.dll $(DISTDIR)/
-	cp dist-README.txt $(DISTDIR)/README.txt
+	-mv build-dist/gwport.ini.keep $(DISTDIR)/gwport.ini 2>/dev/null
+	cp build-dist/gwport.exe build-dist/SDL3.dll $(DISTDIR)/
+	cp res/release-readme.txt $(DISTDIR)/README.txt
 	cp res/OFL-Audiowide.txt $(DISTDIR)/OFL-Audiowide.txt
 	cp res/LICENSE-GWRecomp.txt $(DISTDIR)/LICENSE-GWRecomp.txt
-	cp ../CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
+	cp CHANGELOG.md $(DISTDIR)/CHANGELOG.txt
 
 clean:
 	rm -rf $(BUILD)/obj $(GEN) $(OUT)

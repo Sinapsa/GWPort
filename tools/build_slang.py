@@ -2,7 +2,7 @@
 
     py -3.11 tools/build_slang.py
 
-Reads the presets listed in CHAINS (EngineRewrite/bflibrary/src/x86-win-sdl/
+Reads the presets listed in CHAINS (engine/bflibrary/src/x86-win-sdl/
 shaders/slang/, copied from libretro/slang-shaders) and writes, per chain,
 shaders/chain_<name>.h: one DXIL fragment shader per pass plus a table of the
 passes (scale rules, filtering, float targets, aliases, the textures each pass
@@ -38,7 +38,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHADERS = os.path.normpath(os.path.join(HERE, "..", "EngineRewrite", "bflibrary", "src", "x86-win-sdl", "shaders"))
+SHADERS = os.path.normpath(os.path.join(HERE, "..", "engine", "bflibrary", "src", "x86-win-sdl", "shaders"))
 SLANG = os.path.join(SHADERS, "slang")
 GLSLANG = r"C:\msys64\mingw64\bin\glslangValidator.exe"
 SPVCROSS = r"C:\msys64\mingw64\bin\spirv-cross.exe"

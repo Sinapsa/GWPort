@@ -16,7 +16,7 @@ usage: gen_gwlink.py <symbols.md> <out.ld> <out.S>
 import re
 import sys
 
-# must match port/src/gwv11.h
+# must match src/gwv11.h
 OBJ_OFFSET = {'code': 0x000000, 'data': 0x0F0000}
 
 IDENT = re.compile(r'`\.?([A-Za-z_]\w*)')

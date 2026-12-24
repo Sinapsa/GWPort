@@ -1,6 +1,6 @@
 """Turns CHANGELOG.md into a header for the launcher's Changes page.
 
-    py -3.11 res/changelog2h.py ../CHANGELOG.md <out.h>
+    py -3.11 tools/changelog2h.py res/changelog_short.md <out.h>
 
 "## " lines become headings ('H'), "- " lines bullets ('B'), other text lines
 paragraphs ('P'); the "# " title is dropped. Non-ASCII goes out as \\u escapes.
@@ -32,7 +32,7 @@ for line in open(sys.argv[1], encoding="utf-8"):
     else:
         rows.append(("P", line))
 with open(sys.argv[2], "w", newline="\n") as f:
-    f.write("/* Generated from CHANGELOG.md by port/res/changelog2h.py - do not edit. */\n")
+    f.write("/* Generated from res/changelog_short.md by tools/changelog2h.py - do not edit. */\n")
     f.write("static const struct { char kind; const wchar_t *text; } changelog[] = {\n")
     for k, t in rows:
         f.write("    {'%s', %s},\n" % (k, wide(t.replace("**", "").replace("`", ""))))

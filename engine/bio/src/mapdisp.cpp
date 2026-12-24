@@ -605,7 +605,7 @@ void MapDisplay::DrawRefreshColumns()
 }
 
 /* v1.1 0x6c610: the per-frame map draw. */
-/* Port addition, for the presentation effects (port/src/fx.c): the view's
+/* Port addition, for the presentation effects (src/fx.c): the view's
  * position in b_screen as last drawn, and the terrain under the side panel
  * (DrawUnderPanel's band: screen rows 480.., x < leftEdge, at the screen's
  * pitch; NULL when there is none). Together with b_screen they give the
@@ -713,7 +713,7 @@ void MapDisplay::DrawUnderPanel()
 }
 
 /* Port addition: map sprites in the strip under the side panel (wide mode).
- * The port's patches (port/src/mapsprites.c) let StaticSetZones and
+ * The port's patches (src/mapsprites.c) let StaticSetZones and
  * DrawMapSprites draw from screen x = 0 when map_strip_dx = leftEdge, and
  * keep things down to x = -(leftEdge + 40) in the buckets. The panel itself
  * (x < leftEdge, y < 480) is saved before the sprite passes and restored

@@ -1,6 +1,6 @@
 """Compile the screen filter shaders to DXIL headers.
 
-EngineRewrite/bflibrary/src/x86-win-sdl/shaders/*.frag.hlsl ->
+engine/bflibrary/src/x86-win-sdl/shaders/*.frag.hlsl ->
 <name>.frag.dxil.h (a byte array for SDL_CreateGPUShader, Direct3D 12).
 Needs the Windows SDK's dxc.exe (dxil.dll beside it signs the DXIL). The
 headers are committed, so the normal build does not need the SDK.
@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHADERS = os.path.join(HERE, "..", "EngineRewrite", "bflibrary", "src", "x86-win-sdl", "shaders")
+SHADERS = os.path.join(HERE, "..", "engine", "bflibrary", "src", "x86-win-sdl", "shaders")
 
 
 def find_dxc():
